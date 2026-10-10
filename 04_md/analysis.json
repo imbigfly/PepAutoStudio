@@ -1,0 +1,61 @@
+{
+  "discard_ns": 5.0,
+  "stride": 10,
+  "ss_method": "DSSP 八类（H G I E B T S C）",
+  "items": [
+    "RMSD",
+    "RMSF",
+    "SASA",
+    "回转半径",
+    "原子距离",
+    "二级结构"
+  ],
+  "pairs": [
+    {
+      "name": "Y702-K707",
+      "res1": 702,
+      "atom1": "OH",
+      "res2": 707,
+      "atom2": "NZ"
+    },
+    {
+      "name": "Y702-D709",
+      "res1": 702,
+      "atom1": "OH",
+      "res2": 709,
+      "atom2": "CG"
+    },
+    {
+      "name": "S703-K707",
+      "res1": 703,
+      "atom1": "OG",
+      "res2": 707,
+      "atom2": "NZ"
+    },
+    {
+      "name": "E704-K707",
+      "res1": 704,
+      "atom1": "CD",
+      "res2": 707,
+      "atom2": "NZ"
+    },
+    {
+      "name": "T700-R706",
+      "res1": 700,
+      "atom1": "OG1",
+      "res2": 706,
+      "atom2": "CZ"
+    },
+    {
+      "name": "V701-R706",
+      "res1": 701,
+      "atom1": "CA",
+      "res2": 706,
+      "atom2": "CA"
+    }
+  ],
+  "fig": {
+    "tool": "PyMOL",
+    "dpi": 300
+  }
+}

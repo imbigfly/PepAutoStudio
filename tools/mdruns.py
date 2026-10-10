@@ -1,0 +1,696 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+跨平台 MD 调度器（macOS / WSL2-Linux 共用）。
+
+替代原来 04_md/ 下那几个平台绑定的 bash 脚本：
+
+    launch.sh       -> mdruns.py start / dispatch
+    run_replica.sh  -> dispatch 内部的 _run_one()
+    daemon.sh       -> start|stop|status（后台托管见 mdplatform.procman）
+    pause.sh/resume -> pause / resume（见 mdplatform.procsig）
+    stop.sh         -> stop
+
+04_md/*.sh 保留为转发壳，老命令照旧能用。
+
+用法:
+    python tools/mdruns.py start            # 后台启动（脱离终端，推荐）
+    python tools/mdruns.py start --foreground
+    python tools/mdruns.py status [--json]
+    python tools/mdruns.py stop | pause | resume
+    python tools/mdruns.py one --rep 1 --slug p1     # 只跑一条（调试用）
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _HERE)
+
+from mdplatform import load_profile, physical_cores        # noqa: E402
+from mdplatform import gmx as gmxmod                        # noqa: E402
+from mdplatform import procman, procsig                     # noqa: E402
+import mdlayout                                             # noqa: E402
+
+STEP_RE = re.compile(r"^\s+(\d+)\s+([\d.]+)\s*$")
+START_BANNER = "=== ITIM2 MD 调度启动  %s ==="
+DONE_BANNER = "=== 全部轨迹完成  %s ==="
+LOCK_NAME = ".nvt_lock"
+LOCK_WAIT_S = 4 * 3600
+
+
+# ------------------------------------------------------------------ 小工具
+def _now():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+class Log(object):
+    """同时打屏 + 追加写 logs/launch.out。
+
+    时间锚点（调度启动/全部完成）必须写成固定格式，mdstatus.py 靠它算
+    "已运行 / 预计剩余"，格式改了这个功能就断。
+    """
+
+    def __init__(self, root, echo=True):
+        self.path = os.path.join(root, "logs", "launch.out")
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self.echo = echo
+        self._lock = threading.Lock()
+        self._same = None          # stdout 是否已经指向本日志文件（见 _stdout_is_log）
+
+    def _stdout_is_log(self):
+        """stdout 已经是这个日志文件本身吗？
+
+        后台托管（launchd / setsid）启动时会把 stdout 重定向到 logs/launch.out，
+        而 Log 自己又要往同一个文件写一份 —— 不判断就会每行写两遍，日志全是重影。
+        用 inode 比较来判断，最省事也最准。
+        """
+        if self._same is None:
+            try:
+                a, b = os.fstat(1), os.stat(self.path)
+                self._same = (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+            except OSError:
+                self._same = False
+        return self._same
+
+    def __call__(self, msg=""):
+        line = str(msg)
+        if not self._stdout_is_log():
+            with self._lock:
+                try:
+                    with open(self.path, "a", encoding="utf-8") as f:
+                        f.write(line + "\n")
+                except OSError:
+                    pass
+        if self.echo:
+            print(line, flush=True)
+
+    def banner(self, fmt, ts=None):
+        self(fmt % (ts or _now()))
+
+
+def read_nsteps(mdp_path):
+    """从 mdp 里取 nsteps；取不到或非法返回 0。"""
+    try:
+        with open(mdp_path, errors="replace") as f:
+            for line in f:
+                s = line.split(";")[0].split("#")[0].strip()
+                if s.startswith("nsteps"):
+                    val = s.split("=", 1)[1].strip()
+                    n = int(float(val))
+                    return n if n > 0 else 0
+    except Exception:
+        pass
+    return 0
+
+
+def last_step(log_path):
+    """从 mdrun 日志里取最后一个已完成的步数。"""
+    if not os.path.exists(log_path):
+        return 0
+    step = 0
+    try:
+        with open(log_path, errors="replace") as f:
+            for line in f:
+                m = STEP_RE.match(line)
+                if m:
+                    step = int(m.group(1))
+    except OSError:
+        return 0
+    return step
+
+
+def read_done(path):
+    """读 .done 标记。返回 (有标记, 步数)；旧式空文件 -> (True, 0)。"""
+    if not os.path.exists(path):
+        return False, None
+    try:
+        with open(path) as f:
+            raw = (f.read() or "").strip()
+    except OSError:
+        return True, 0
+    return True, int(raw) if raw.isdigit() else 0
+
+
+# ------------------------------------------------------------------ 上下文
+class Ctx(object):
+    def __init__(self, root):
+        self.root = os.path.realpath(root)
+        self.md = os.path.join(self.root, "04_md")
+        self.sys = os.path.join(self.root, "03_system")
+        self.mdp = os.path.join(self.md, "mdp")
+        with open(os.path.join(self.md, "run_meta.json"), encoding="utf-8") as f:
+            self.meta = json.load(f)
+        self.profile = load_profile(self.meta.get("runtime"))
+        self.conds = [c["slug"] for c in (self.meta.get("conditions") or [])]
+        self.refp = {c["slug"]: c.get("ref_p")
+                     for c in (self.meta.get("conditions") or [])}
+        self.labels = {c["slug"]: c.get("label", c["slug"])
+                       for c in (self.meta.get("conditions") or [])}
+        self.reps = max(int(self.meta.get("replicas") or 1), 1)
+        self.dt = float(self.meta.get("dt_ps") or 0.002)
+        self.ntomp = int(self.meta.get("nthreads") or 4)
+        # 界面「断点续跑」开关。默认 1（旧版 run_meta 里没有这个键也按开启处理）
+        self.resume = int(self.meta.get("resume", 1) or 0)
+        self.project_name = str(self.meta.get("project_name") or "")
+        self.gmx = gmxmod.gmx_bin(self.root, self.profile.gmx_path)
+        self.env = dict(os.environ)
+        self.env["MAMBA_ROOT_PREFIX"] = os.path.join(self.root, "01_setup", "mamba")
+        self.env = gmxmod.env_with_gmx(self.root, self.env, self.profile.gmx_path)
+
+    def reps_list(self):
+        return list(range(1, self.reps + 1))
+
+
+# ------------------------------------------------------------------ 加锁
+class RepLock(object):
+    """每个重复一把锁：保证 NVT/NPT 预平衡只被一个进程做。
+
+    两个压强条件如果同时在同一个 rep 目录里跑 NVT，就会抢同一份 nvt.log，
+    GROMACS 直接报 "Failed to lock: nvt.log. Already running simulation?"。
+    加了锁之后，后到的那个会等前面的把预平衡做完（有 .done 标记，等到了就秒过）。
+    """
+
+    def __init__(self, path, log, timeout_s=LOCK_WAIT_S):
+        self.path = path
+        self.log = log
+        self.timeout = timeout_s
+        self.fd = None
+
+    def _pid_alive(self, pid):
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+
+    def acquire(self):
+        t0 = time.time()
+        warned = False
+        while True:
+            try:
+                self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+                os.write(self.fd, str(os.getpid()).encode())
+                return True
+            except FileExistsError:
+                # 陈旧锁：持有者已经不在了 -> 抢过来
+                try:
+                    with open(self.path) as f:
+                        holder = int((f.read() or "0").strip() or 0)
+                except (OSError, ValueError):
+                    holder = 0
+                if holder and not self._pid_alive(holder):
+                    self.log("        [lock] 发现陈旧锁（pid=%d 已不存在），接管" % holder)
+                    try:
+                        os.remove(self.path)
+                    except OSError:
+                        pass
+                    continue
+                if time.time() - t0 > self.timeout:
+                    raise RuntimeError("等待 %s 上的预平衡锁超时（%.0f 分钟）"
+                                       % (self.path, self.timeout / 60.0))
+                if not warned:
+                    self.log("        [lock] 同一条重复正被另一个条件占用，等它做完预平衡…")
+                    warned = True
+                time.sleep(10)
+
+    def release(self):
+        try:
+            if self.fd is not None:
+                os.close(self.fd)
+        except OSError:
+            pass
+        self.fd = None
+        try:
+            os.remove(self.path)
+        except OSError:
+            pass
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+        return False
+
+
+# ------------------------------------------------------------------ mdrun
+def _run_proc(argv, cwd, env, log, echo=True):
+    """跑一个子进程，输出实时回显并落日志。"""
+    if echo:
+        log("$ " + " ".join(argv))
+    try:
+        p = subprocess.Popen(argv, cwd=cwd, env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, bufsize=1)
+    except OSError as ex:
+        raise RuntimeError("启动失败：%s（%s）" % (" ".join(argv), ex))
+    for line in p.stdout:
+        line = line.rstrip()
+        if line:
+            log("    " + line)
+    p.wait()
+    return p.returncode
+
+
+def grompp(ctx, workdir, mdp, out, struct, ref=None, traj=None, log=None):
+    argv = [ctx.gmx, "grompp", "-f", mdp, "-c", struct]
+    if ref:
+        argv += ["-r", ref]
+    if traj:
+        argv += ["-t", traj]
+    argv += ["-p", os.path.join(ctx.sys, "topol.top"), "-o", out, "-maxwarn", "2"]
+    rc = _run_proc(argv, workdir, ctx.env, log)
+    if rc != 0 or not os.path.exists(os.path.join(workdir, out)):
+        raise RuntimeError("grompp 失败（%s -> %s）" % (os.path.basename(mdp), out))
+    return rc
+
+
+def md_run(ctx, workdir, name, mdp_path, log, ntomp, flags):
+    """跑一段带断点续跑的 mdrun。跑满返回 True，被打断返回 False。
+
+    "已完成"两层保护（沿用 bash 版踩坑后的结论）:
+      1) 用显式标记文件 <name>.done，并记下"上次跑满的步数"。
+         不用比较 .gro/.tpr 时间戳——每次重启都会重跑 grompp 重写 .tpr，
+         时间戳法会把已完成的阶段误判成未完成。
+      2) 标记只在"日志里实际跑满 nsteps"时才写。mdrun 被信号打断时也会
+         正常收尾并返回 0，只看退出码就会给没跑完的轨迹盖上完成章，
+         以后再也续不上（这是修过的 bug，别退回去）。
+    """
+    total = read_nsteps(mdp_path)
+    has_done, done_steps = read_done(os.path.join(workdir, name + ".done"))
+    if has_done:
+        if not done_steps:
+            log("[skip  ] %s 已完成（旧式标记，不延长）" % name)
+            return True
+        if not total or total <= done_steps:
+            log("[skip  ] %s 已完成（%d/%d 步）" % (name, done_steps, total or -1))
+            return True
+        log("[extend] %s 已跑 %d 步，目标提高到 %d 步 -> 从检查点继续"
+            % (name, done_steps, total))
+
+    argv = [ctx.gmx, "mdrun", "-deffnm", name]
+    cpt = os.path.join(workdir, name + ".cpt")
+    if not getattr(ctx, "resume", 1):
+        # 界面把「断点续跑」关掉了 -> 丢弃本段的检查点与完成标记，从头重跑。
+        # 注意：已经完全跑满的段在上面就 return 了，不会走到这里，所以不会白重做。
+        dropped = []
+        for suffix in (".cpt", ".done"):
+            p = os.path.join(workdir, name + suffix)
+            if os.path.exists(p):
+                try:
+                    os.remove(p)
+                    dropped.append(name + suffix)
+                except OSError as ex:
+                    log("[warn  ] 删除 %s 失败：%s" % (os.path.basename(p), ex))
+        if dropped:
+            log("[fresh ] 断点续跑已关闭 -> 丢弃 %s，本段从头重跑" % "、".join(dropped))
+    elif os.path.exists(cpt) and os.path.getsize(cpt) > 0:
+        argv += ["-cpi", name + ".cpt"]
+        log("[resume] %s 从检查点续跑" % name)
+    argv += ["-ntmpi", "1", "-ntomp", str(ntomp), "-cpt", "5"]
+    argv += list(flags)
+    log("[run   ] %s 开始  %s" % (name, _now()))
+    _run_proc(argv, workdir, ctx.env, log)
+
+    step = last_step(os.path.join(workdir, name + ".log"))
+    if total and step >= total:
+        with open(os.path.join(workdir, name + ".done"), "w") as f:
+            f.write("%d\n" % total)
+        log("[done  ] %s  %s   已跑满 %d/%d 步" % (name, _now(), step, total))
+        return True
+    log("[pause ] %s 中断, 停在第 %d/%d 步（检查点已存, 下次自动续跑）  %s"
+        % (name, step, total or 0, _now()))
+    return False
+
+
+# ------------------------------------------------------------------ 单条轨迹
+def ensure_equilibration(ctx, rep, log, ntomp, flags):
+    """NVT -> NPT。每个重复只做一次（靠 .done + 锁）。"""
+    w = mdlayout.rep_dir(ctx.md, rep)
+    os.makedirs(w, exist_ok=True)
+    seed_base = int(ctx.meta.get("seed_base") or 42)
+    manual = int(ctx.meta.get("manual_seed") or 0)
+    seed = seed_base if manual else seed_base + rep - 1
+
+    with RepLock(os.path.join(w, LOCK_NAME), log):
+        # ---- NVT ----
+        src = os.path.join(ctx.mdp, "nvt.mdp")
+        dst = os.path.join(w, "nvt.mdp")
+        with open(src, errors="replace") as f:
+            text = f.read()
+        # gen_seed 决定初始速度；逐条递增才能保证重复之间彼此独立
+        text = re.sub(r"^gen_seed.*$", "gen_seed            = %d" % seed,
+                      text, count=1, flags=re.M)
+        with open(dst, "w") as f:
+            f.write(text)
+        log("--- rep%d NVT 预平衡（seed=%d）" % (rep, seed))
+        grompp(ctx, w, "nvt.mdp", "nvt.tpr",
+               os.path.join(ctx.sys, "em.gro"),
+               ref=os.path.join(ctx.sys, "em.gro"), log=log)
+        if not md_run(ctx, w, "nvt", dst, log, ntomp, flags):
+            return False
+
+        # ---- NPT ----
+        npt_src = os.path.join(ctx.mdp, "npt.mdp")
+        npt_dst = os.path.join(w, "npt.mdp")
+        with open(npt_src, errors="replace") as f:
+            npt_text = f.read()
+        with open(npt_dst, "w") as f:
+            f.write(npt_text)
+        log("--- rep%d NPT 预平衡" % rep)
+        grompp(ctx, w, "npt.mdp", "npt.tpr", "nvt.gro",
+               ref="nvt.gro", traj="nvt.cpt", log=log)
+        if not md_run(ctx, w, "npt", npt_dst, log, ntomp, flags):
+            return False
+    return True
+
+
+def run_one(ctx, rep, slug, log, ntomp, flags):
+    """跑完 (rep, slug) 这一条生产轨迹。"""
+    if not ensure_equilibration(ctx, rep, log, ntomp, flags):
+        return False
+
+    d = mdlayout.run_dir(ctx.md, rep, slug)
+    os.makedirs(d, exist_ok=True)
+    log("--- rep%d / %s (%s bar) 生产模拟" % (rep, slug, ctx.refp.get(slug)))
+    tmpl = os.path.join(ctx.mdp, "prod_template.mdp")
+    with open(tmpl, errors="replace") as f:
+        text = f.read()
+    text = text.replace("__REFP__", str(ctx.refp.get(slug)))
+    mdp_dst = os.path.join(d, "prod.mdp")
+    with open(mdp_dst, "w") as f:
+        f.write(text)
+    grompp(ctx, d, "prod.mdp", "prod.tpr", os.path.join(ctx.md, "rep%d" % rep, "npt.gro"),
+           traj=os.path.join(ctx.md, "rep%d" % rep, "npt.cpt"), log=log)
+    return md_run(ctx, d, "prod", mdp_dst, log, ntomp, flags)
+
+
+# ------------------------------------------------------------------ 体系就绪
+def system_ready(ctx):
+    def sig(name):
+        p = os.path.join(ctx.sys, name)
+        try:
+            with open(p) as f:
+                return (f.read() or "").strip()
+        except OSError:
+            return ""
+    return (os.path.getsize(os.path.join(ctx.sys, "em.gro"))
+            if os.path.exists(os.path.join(ctx.sys, "em.gro")) else 0) and \
+        sig(".system_sig") == str(ctx.meta.get("system_sig", "")) and \
+        sig(".em_sig") == str(ctx.meta.get("em_sig", ""))
+
+
+def ensure_system(ctx, log):
+    if system_ready(ctx):
+        return True
+    log("--- 体系需要构建/更新，先跑 build_system.sh ---")
+    rc = subprocess.run(["bash", os.path.join(ctx.root, "04_md", "build_system.sh")],
+                        cwd=ctx.root, env=ctx.env).returncode
+    if rc != 0:
+        log("【失败】体系构建未通过（退出码 %d），已中止" % rc)
+        return False
+    log("--- 体系就绪 ---")
+    return True
+
+
+# ------------------------------------------------------------------ 调度
+def _scheduler_procs(root):
+    """找到正在跑的 mdruns.py 进程（排除自己）。"""
+    me = os.getpid()
+    out = []
+    try:
+        text = subprocess.run(["ps", "-Ao", "pid=,command="],
+                              capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return out
+    needle = os.path.join("tools", "mdruns.py")
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        pid, _, cmd = line.partition(" ")
+        if needle in cmd and "dispatch" in cmd and pid.isdigit() and int(pid) != me:
+            out.append(int(pid))
+    return out
+
+
+def dispatch(root, echo=True):
+    """调度主循环。"""
+    log = Log(root, echo=echo)
+    ctx = Ctx(root)
+    if not ctx.conds:
+        log("【失败】run_meta.json 里没有压强条件")
+        return 1
+    if not os.path.exists(os.path.join(ctx.mdp, "nvt.mdp")):
+        log("【失败】找不到 04_md/mdp/nvt.mdp。请先在界面点「开始运行」生成 mdp。")
+        return 1
+
+    gpu_ok, gpu_detail = gmxmod.has_gpu(root, ctx.profile, gmx=ctx.gmx, env=ctx.env)
+    if ctx.profile.want_gpu and not gpu_ok:
+        log("【失败】界面要求强制 GPU，但检测不通过：%s" % gpu_detail)
+        return 1
+    if ctx.profile.forbid_gpu:
+        gpu_ok = False
+    flags = gmxmod.mdrun_flags(ctx.profile, gpu_ok)
+    plan = ctx.profile.plan(len(ctx.conds) * ctx.reps, gpu_ok,
+                            meta_parallel=int(ctx.meta.get("parallel") or 0),
+                            meta_ntomp=int(ctx.meta.get("nthreads") or 0))
+    ntomp = plan["ntomp"]
+
+    log.banner(START_BANNER)
+    if ctx.project_name:
+        log("项目: %s" % ctx.project_name)
+    log("平台: %s" % ctx.profile.system_cn)
+    log("GROMACS: %s" % ctx.gmx)
+    log("设备: %s -> %s" % (ctx.profile.device, "GPU 加速" if plan["gpu"] else "纯 CPU"))
+    log("GPU 探测: %s" % gpu_detail)
+    if flags:
+        log("mdrun GPU 参数: %s" % " ".join(flags))
+    log("轨迹: %d 重复 x %d 压强 = %d 条"
+        % (ctx.reps, len(ctx.conds), ctx.reps * len(ctx.conds)))
+    log("并发: %d   每轨线程: %d" % (plan["parallel"], ntomp))
+    log("")
+
+    if not ensure_system(ctx, log):
+        return 1
+
+    # 任务顺序：按"条件"在外、"重复"在内 —— 这样并发的一对总是不同 rep，
+    # 天然避开同一个 rep 里两个条件抢 nvt.log 的坑（那个坑让 4 条只跑了 1 条）。
+    tasks = [(rep, slug) for slug in ctx.conds for rep in ctx.reps_list()]
+    sem = threading.Semaphore(plan["parallel"])
+    state = {"abort": False, "failed": 0}
+    lock = threading.Lock()
+    threads = []
+
+    def worker(rep, slug):
+        sem.acquire()
+        if state["abort"]:
+            sem.release()
+            return
+        t0 = time.time()
+        try:
+            ok = run_one(ctx, rep, slug, log, ntomp, flags)
+        except Exception as ex:
+            log("[error] rep%d/%s 异常：%s" % (rep, slug, ex))
+            ok = False
+        finally:
+            sem.release()
+        with lock:
+            if ok:
+                log("[ok    ] rep%d/%s 完成  用时 %s"
+                    % (rep, slug, time.strftime("%H:%M:%S", time.gmtime(time.time() - t0))))
+            else:
+                state["failed"] += 1
+                state["abort"] = True
+                log("[stop  ] rep%d/%s 未跑完 -> 不再派发新任务。"
+                    "重新 start 会从检查点续跑。" % (rep, slug))
+
+    for rep, slug in tasks:
+        if state["abort"]:
+            log("[skip  ] rep%d/%s 已取消派发" % (rep, slug))
+            continue
+        th = threading.Thread(target=worker, args=(rep, slug), daemon=True)
+        th.start()
+        threads.append(th)
+    for th in threads:
+        th.join()
+
+    if state["failed"] == 0:
+        log.banner(DONE_BANNER)
+        log("[出图] 全部完成，自动出图…")
+        try:
+            subprocess.run(["bash", os.path.join(ctx.root, "04_md", "make_figures.sh")],
+                           cwd=ctx.root, env=ctx.env)
+        except Exception as ex:
+            log("[出图] 跳过：%s" % ex)
+        return 0
+    log("=== 本轮结束（有未完成轨迹）  %s ===" % _now())
+    return 1
+
+
+# ------------------------------------------------------------------ 命令
+def cmd_start(root, foreground=False):
+    mgr = procman.get_manager(root)
+    if mgr.is_active():
+        print("【已拒绝】调度器已在运行（%s）。" % mgr.kind)
+        print("  查看进度: python tools/mdruns.py status")
+        print("  强制重启: python tools/mdruns.py stop 然后 start")
+        return 1
+    if procsig.mdrun_procs():
+        print("【已拒绝】检测到已有 gmx mdrun 在跑，避免写坏同一批文件。")
+        for pid, st in procsig.mdrun_procs():
+            print("    pid=%s stat=%s" % (pid, st))
+        return 1
+    argv = [sys.executable, os.path.join(_HERE, "mdruns.py"), "dispatch"]
+    if foreground:
+        return dispatch(root, echo=True)
+    keep = procman.keepawake_prefix()
+    if keep:
+        argv = keep + argv
+    msg = mgr.start(argv, cwd=root)
+    print(msg)
+    print("  查看进度: python tools/mdruns.py status")
+    return 0
+
+
+def cmd_stop(root):
+    log = Log(root, echo=False)
+    # 顺序很关键（反了可能丢掉最多 5 分钟进度）:
+    #   1) 先冻结调度进程 —— 否则 mdrun 一退出，调度器会立刻拉起下一条轨迹
+    #   2) 再给 mdrun 发 TERM，让它把检查点写完整、干净退出
+    #   3) 最后摘掉托管，回收残余子进程
+    for pid in _scheduler_procs(root):
+        try:
+            os.kill(pid, 19)                 # SIGSTOP
+            print("已冻结调度进程 pid=%d" % pid)
+        except OSError as ex:
+            print("冻结 pid=%d 失败：%s" % (pid, ex))
+    _wait_mdrun_done(log, root)
+    mgr = procman.get_manager(root)
+    try:
+        mgr.stop()
+        print("已停止后台托管（%s）" % mgr.kind)
+    except Exception as ex:
+        print("(停止托管失败：%s)" % ex)
+    for pid in _scheduler_procs(root):
+        try:
+            os.kill(pid, 18)                 # SIGCONT
+            os.kill(pid, 15)                 # SIGTERM
+            print("已结束调度进程 pid=%d" % pid)
+        except OSError:
+            pass
+    if procsig.mdrun_procs():
+        print("注意: 仍有 mdrun 存活，等几秒后再看一次 status")
+    else:
+        print("全部计算进程已停止。检查点已保存，可用 start 续跑")
+    return 0
+
+
+def _wait_mdrun_done(log, root, timeout=30):
+    pids = [p for p, _ in procsig.mdrun_procs()]
+    if not pids:
+        print("没有正在运行的 mdrun")
+        return
+    ok, bad = procsig.terminate(pids)
+    print("已发送停止信号: %s（等待写检查点…）" % ", ".join(ok))
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if not procsig.mdrun_procs():
+            break
+        time.sleep(1)
+    left = procsig.mdrun_procs()
+    if left:
+        print("仍有 %d 个 mdrun 未退出" % len(left))
+
+
+def cmd_pause(root):
+    ok, bad = procsig.pause()
+    for p in ok:
+        print("已暂停 pid=%s" % p)
+    for b in bad:
+        print("  %s" % b)
+    if ok:
+        print("用  python tools/mdruns.py resume  继续")
+    return 0
+
+
+def cmd_resume(root):
+    ok, bad = procsig.resume()
+    for p in ok:
+        print("已继续 pid=%s" % p)
+    for b in bad:
+        print("  %s" % b)
+    return 0
+
+
+def cmd_status(root, as_json=False, args=()):
+    argv = [sys.executable, os.path.join(_HERE, "mdstatus.py"), "--root", root] + list(args)
+    if as_json:
+        argv.append("--json")
+    return subprocess.run(argv, cwd=root).returncode
+
+
+def cmd_one(root, rep, slug):
+    log = Log(root, echo=True)
+    ctx = Ctx(root)
+    gpu_ok, detail = gmxmod.has_gpu(root, ctx.profile, gmx=ctx.gmx, env=ctx.env)
+    if ctx.profile.forbid_gpu:
+        gpu_ok = False
+    flags = gmxmod.mdrun_flags(ctx.profile, gpu_ok)
+    plan = ctx.profile.plan(1, gpu_ok,
+                            meta_parallel=int(ctx.meta.get("parallel") or 0),
+                            meta_ntomp=int(ctx.meta.get("nthreads") or 0))
+    log("GROMACS: %s" % ctx.gmx)
+    log("设备: %s（%s）" % ("GPU 加速" if plan["gpu"] else "纯 CPU", detail))
+    ok = run_one(ctx, int(rep), slug, log, plan["ntomp"], flags)
+    return 0 if ok else 1
+
+
+def main():
+    ap = argparse.ArgumentParser(description="ITIM-2 跨平台 MD 调度器")
+    ap.add_argument("--root", default=None)
+    sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("start", help="启动调度（后台）")
+    p.add_argument("--foreground", action="store_true")
+    sub.add_parser("dispatch", help="调度主循环（后台进程用）")
+    p = sub.add_parser("status")
+    p.add_argument("--json", action="store_true")
+    sub.add_parser("stop")
+    sub.add_parser("pause")
+    sub.add_parser("resume")
+    p = sub.add_parser("one")
+    p.add_argument("--rep", required=True)
+    p.add_argument("--slug", required=True)
+
+    a = ap.parse_args()
+    root = a.root or os.path.realpath(os.path.join(_HERE, ".."))
+    if a.cmd in (None, "status"):
+        extra = ["--json"] if getattr(a, "json", False) else []
+        return cmd_status(root, as_json=getattr(a, "json", False), args=extra)
+    if a.cmd == "start":
+        return cmd_start(root, foreground=a.foreground)
+    if a.cmd == "dispatch":
+        return dispatch(root, echo=True)
+    if a.cmd == "stop":
+        return cmd_stop(root)
+    if a.cmd == "pause":
+        return cmd_pause(root)
+    if a.cmd == "resume":
+        return cmd_resume(root)
+    if a.cmd == "one":
+        return cmd_one(root, a.rep, a.slug)
+    ap.print_help()
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,247 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+轨迹 -> 分析数据（05_analysis/data/*.csv）
+
+每条轨迹两步：
+  1) gmx trjconv：去掉水与离子，只留肽段（187 原子）-> <tag>_pep.xtc
+     这一步不能省：analyze.py 的回转半径 / SASA / DSSP 都是按"只有肽段"来算的，
+     直接把 21,000 原子的含水体系统喂进去，DSSP 占比会被 6,985 个残基稀释成
+     毫无意义的数字（"卷曲"会假性接近 100%）。
+  2) analyze.py：RMSD / RMSF / 回转半径 / SASA / 关键原子对距离 / DSSP 八类
+     -> 05_analysis/data/<tag>_*.csv
+
+用法:
+  python tools/mdanalysis.py --root <项目根>                 # 全部轨迹（已算过的跳过）
+  python tools/mdanalysis.py --root <项目根> --force         # 强制重算
+  python tools/mdanalysis.py --root <项目根> --discard-ns 5 --stride 10
+  # 也可单独指定一条（用于验证）：
+  python tools/mdanalysis.py --root <项目根> --trj X.xtc --tpr X.tpr --tag demo
+"""
+import argparse, glob, json, os, subprocess, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gmxpick          # 挑对架构的 gmx，别走会误判的 bin/gmx 包装脚本
+import mdlayout         # 生产轨迹目录布局的唯一真相源（新旧布局都认）
+
+PROTEIN_GROUP = 1          # tpr 默认组里 1 = Protein（187 原子）——实测确认
+
+DEFAULTS = {"discard_ns": 5.0, "stride": 10,
+            "ss_method": "DSSP 八类（H G I E B T S C）",
+            "items": ["RMSD", "RMSF", "SASA", "回转半径", "原子距离", "二级结构"],
+            "pairs": [], "fig": {"tool": "PyMOL", "dpi": 300}}
+
+
+def load_analysis_cfg(root):
+    """读 04_md/analysis.json —— 界面第 ⑥ 页的参数（丢弃平衡段/抽帧步长/
+    二级结构算法/分析项目/原子对表）就是通过这个文件生效的。"""
+    cfg = dict(DEFAULTS)
+    p = os.path.join(root, "04_md", "analysis.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                cfg.update(json.load(f) or {})
+        except Exception as ex:
+            print(f"[warn] 读取 {p} 失败，改用默认分析参数：{ex}")
+    return cfg
+
+
+def ss_flag(name):
+    """界面上的中文选项 -> analyze.py 的 --ss-method 取值。"""
+    return "dssp3" if "简化" in str(name) else "dssp8"
+
+
+def env_for(root):
+    """子进程的环境变量。
+
+    额外做一件事：把"架构正确的那份 gmx 目录"（bin.ARM_NEON_ASIMD 之类）
+    插到 PATH 最前面。conda 的 activate.d 也干这件事，但它内部同样靠
+    `uname -m` 猜目录，在从 Finder 启动的 app 里会失手；这里用 Python 的
+    platform.machine() 自己挑，稳定。
+    """
+    e = dict(os.environ)
+    e["MAMBA_ROOT_PREFIX"] = os.path.join(root, "01_setup", "mamba")
+    return gmxpick.env_with_gmx(root, e)
+
+
+def gmx(root):
+    """真实 gmx 可执行文件（跳过 bin/gmx 包装脚本）。"""
+    return gmxpick.gmx_bin(root)
+
+
+def mamba(root, *cmd):
+    return [os.path.join(root, "01_setup", "bin", "micromamba"), "run", "-p",
+            os.path.join(root, "01_setup", "envs", "md")] + list(cmd)
+
+
+def find_runs(root):
+    """列出所有生产轨迹（新布局 04_md/rep<N>/<slug>/prod.* 与旧布局都认）。
+
+    返回 [{rep, slug, tag, xtc, tpr}, ...]。目录布局由 tools/mdlayout.py 统一
+    决定，分析/状态/报告三处共用同一套规则，避免各写一份 glob 走岔。
+    """
+    runs = []
+    md = os.path.join(root, "04_md")
+    for r in mdlayout.iter_runs(md):
+        xtc = r["prefix"] + ".xtc"
+        tpr = r["prefix"] + ".tpr"
+        if not (os.path.exists(xtc) and os.path.exists(tpr)):
+            continue
+        runs.append({"rep": "rep%d" % r["rep"], "slug": r["slug"],
+                     "tag": mdlayout.tag_of(r), "xtc": xtc, "tpr": tpr})
+    return runs
+
+
+def datadir(root):
+    d = os.path.join(root, "05_analysis", "data")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def cleanup_backups(d):
+    """GROMACS 覆盖写文件时会留下 `#文件名#` 备份，别让它污染数据目录。"""
+    for f in glob.glob(os.path.join(d, "#*#")):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+
+
+def strip_protein(root, run, force=False, log=print):
+    """去水去离子，抽成只含肽段的轨迹。返回 pep.xtc 路径。"""
+    out = os.path.join(datadir(root), f"{run['tag']}_pep.xtc")
+    if os.path.exists(out) and not force:
+        log(f"[skip] {run['tag']} 肽段轨迹已存在")
+        return out
+    log(f"[strip] {run['tag']} 去水去离子中 ...")
+    # 直接用真实二进制，不用 micromamba run gmx：包装脚本会按 uname 猜 SIMD
+    # 目录，猜错就 exec 一个不存在的 bin.SSE2/gmx。
+    cmd = [gmx(root), "trjconv", "-s", run["tpr"], "-f", run["xtc"],
+           "-o", out, "-pbc", "mol", "-center"]
+    p = subprocess.run(cmd, input=f"{PROTEIN_GROUP}\n{PROTEIN_GROUP}\n",
+                       capture_output=True, text=True, env=env_for(root))
+    if p.returncode != 0 or not os.path.exists(out):
+        log(p.stdout[-1500:])
+        log(p.stderr[-1500:])
+        raise RuntimeError(f"trjconv 失败：{run['tag']}")
+    cleanup_backups(os.path.dirname(out))
+    log(f"        -> {out}")
+    return out
+
+
+ANALYSIS_SUFFIXES = ["_rmsd.csv", "_rmsf.csv", "_rg.csv", "_sasa_total.csv",
+                      "_sasa_perres.csv", "_distances.csv", "_dssp_summary.csv",
+                      "_dssp_perframe.csv", "_meta.json"]
+
+
+def purge_outputs(prefix, log=print):
+    """重算前清掉这一条轨迹的旧产物。
+    否则界面上取消勾选某个分析项目后，上一次算出来的 CSV 会留在目录里，
+    报告和结果页会把它当作本次结果继续展示。"""
+    n = 0
+    for suf in ANALYSIS_SUFFIXES:
+        p = prefix + suf
+        if os.path.exists(p):
+            try:
+                os.remove(p)
+                n += 1
+            except OSError:
+                pass
+    if n:
+        log(f"[clean] 已清理 {n} 个旧分析产物")
+
+
+def run_analyze(root, run, pep, acfg, force=False, log=print):
+    """调用 analyze.py，产出 <tag>_*.csv。
+    "要不要重算"用 <tag>_meta.json 里的参数指纹判断——
+    界面上改了分析项目/原子对/步长，已有结果会自动重算，而不是被跳过。"""
+    prefix = os.path.join(datadir(root), run["tag"])
+    items = acfg.get("items") or DEFAULTS["items"]
+    ss = ss_flag(acfg.get("ss_method"))
+    pairs = acfg.get("pairs") or []
+    want = {"items": sorted(items), "stride": int(acfg["stride"]),
+            "discard_ns": float(acfg["discard_ns"]), "ss_method": ss,
+            "pairs": [str(p.get("name", "")) for p in pairs]}
+    meta_p = prefix + "_meta.json"
+    if os.path.exists(meta_p) and not force:
+        try:
+            with open(meta_p, encoding="utf-8") as f:
+                got = json.load(f)
+            if all(got.get(k) == want[k] for k in want):
+                log(f"[skip] {run['tag']} 分析结果已存在且参数未变")
+                return prefix
+            log(f"[redo] {run['tag']} 分析参数已变，重新计算")
+        except Exception:
+            pass
+
+    script = os.path.join(root, "05_analysis", "scripts", "analyze.py")
+    top = os.path.join(root, "03_system", "pep.gro")
+    purge_outputs(prefix, log=log)
+    log(f"[analyze] {run['tag']} 计算 {'、'.join(items)} ...")
+    cmd = mamba(root, "python", script, "--top", top, "--trj", pep,
+                "--out", prefix, "--discard-ns", str(acfg["discard_ns"]),
+                "--stride", str(acfg["stride"]), "--ss-method", ss,
+                "--items", ",".join(items))
+    if pairs:
+        cmd += ["--pairs-json", json.dumps(pairs, ensure_ascii=False)]
+    p = subprocess.run(cmd, capture_output=True, text=True, env=env_for(root))
+    tail = [l for l in p.stdout.splitlines() if l.strip()][-16:]
+    for l in tail:
+        log("        " + l)
+    if p.returncode != 0:
+        log((p.stderr or "")[-1500:])
+        raise RuntimeError(f"analyze.py 失败：{run['tag']}")
+    return prefix
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", required=True)
+    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--trj", help="只分析这一条轨迹")
+    ap.add_argument("--tpr", help="上面轨迹对应的 tpr")
+    ap.add_argument("--tag", default="demo", help="--trj 模式下使用的标签")
+    ap.add_argument("--discard-ns", type=float, default=None,
+                    help="不传则用 04_md/analysis.json 里的界面设置")
+    ap.add_argument("--stride", type=int, default=None,
+                    help="不传则用 04_md/analysis.json 里的界面设置")
+    a = ap.parse_args()
+
+    root = os.path.realpath(a.root)
+    acfg = load_analysis_cfg(root)
+    if a.discard_ns is not None:
+        acfg["discard_ns"] = a.discard_ns
+    if a.stride is not None:
+        acfg["stride"] = a.stride
+    print(f"[mdanalysis] 分析参数：丢弃前 {acfg['discard_ns']} ns、抽帧步长 {acfg['stride']}、"
+          f"二级结构 {ss_flag(acfg.get('ss_method'))}、"
+          f"项目 {'、'.join(acfg.get('items') or [])}、"
+          f"原子对 {len(acfg.get('pairs') or [])} 对")
+    if a.trj:
+        runs = [{"rep": "-", "slug": a.tag, "tag": a.tag,
+                 "xtc": os.path.abspath(a.trj),
+                 "tpr": os.path.abspath(a.tpr or (a.trj[:-4] + ".tpr"))}]
+    else:
+        runs = find_runs(root)
+
+    if not runs:
+        print("[mdanalysis] 没找到任何轨迹（04_md/rep<N>/<压强>/prod.xtc）。")
+        print("             正式跑之前这是正常的：生产模拟还没开始。")
+        return 1
+
+    print(f"[mdanalysis] 共 {len(runs)} 条轨迹待处理")
+    print(f"[mdanalysis] GROMACS：{gmx(root)}")
+    ok = 0
+    for r in runs:
+        try:
+            pep = strip_protein(root, r, force=a.force)
+            run_analyze(root, r, pep, acfg, force=a.force)
+            ok += 1
+        except Exception as ex:
+            print(f"[FAIL] {r['tag']}: {ex}")
+    print(f"[mdanalysis] 完成 {ok}/{len(runs)} 条")
+    return 0 if ok == len(runs) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

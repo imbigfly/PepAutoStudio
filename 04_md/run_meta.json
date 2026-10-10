@@ -1,0 +1,40 @@
+{
+  "schema": 2,
+  "project_name": "ITIM2_MD",
+  "resume": 1,
+  "replicas": 2,
+  "parallel": 2,
+  "nthreads": 4,
+  "prod_ns": 100.0,
+  "dt_ps": 0.002,
+  "n_tasks": 4,
+  "system_sig": "68c8d07af6235f0c",
+  "em_sig": "2272a5f47bc42710",
+  "seed_base": 42,
+  "manual_seed": 0,
+  "nvt_ps": 500.0,
+  "npt_ps": 500.0,
+  "config_yaml": "/Users/dafei/ITIM2_MD/08_gui/config.yaml",
+  "runtime": {
+    "device": "自动（有 GPU 就用）",
+    "gpu_id": 0,
+    "ntomp": 0,
+    "parallel": 0,
+    "gmx_path": "",
+    "mdrun_flags": ""
+  },
+  "conditions": [
+    {
+      "slug": "p1",
+      "label": "常压",
+      "ref_p": 1.0,
+      "note": "对照组"
+    },
+    {
+      "slug": "p1p16",
+      "label": "加压",
+      "ref_p": 1.16,
+      "note": "确认单的加压条件"
+    }
+  ]
+}

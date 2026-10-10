@@ -1,0 +1,29 @@
+{
+  "system_sig": "68c8d07af6235f0c",
+  "em_sig": "2272a5f47bc42710",
+  "built_at": "2026-10-09 17:55:31",
+  "seq": "TVYSEIRKVDP",
+  "first_resid": 700,
+  "ff": "amber14sb",
+  "water": "tip3p",
+  "termini": "charged",
+  "ignh": true,
+  "box": {
+    "type": "cubic",
+    "distance": 1.0,
+    "center": true
+  },
+  "ions": {
+    "conc": 0.15,
+    "pname": "NA",
+    "nname": "CL",
+    "neutralize": true
+  },
+  "em": {
+    "integrator": "steep",
+    "emtol": 1000.0,
+    "emstep": 0.01,
+    "nsteps": 50000
+  },
+  "ion_count": 38
+}

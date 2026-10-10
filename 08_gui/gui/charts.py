@@ -1,0 +1,266 @@
+# -*- coding: utf-8 -*-
+"""结果曲线图：从 05_analysis/data/*.csv 读数据并画图。
+
+结果页承诺了"数值表 + 曲线图"，这里把曲线图真正做出来：
+    RMSD 时间序列 / 回转半径 / 总 SASA / 每残基 RMSF /
+    原子对距离（均值±标准差）/ 二级结构占比（堆叠）
+"""
+import glob
+import os
+
+import pandas as pd
+from PyQt5 import QtWidgets, QtCore
+from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.figure import Figure
+
+from . import schema
+
+# matplotlib 默认字体不含中文，指定一个 macOS 常见中文字体，避免方框
+import matplotlib
+matplotlib.rcParams["font.sans-serif"] = ["PingFang SC", "Heiti SC", "Arial Unicode MS",
+                                          "Hiragino Sans GB", "STHeiti", "DejaVu Sans"]
+matplotlib.rcParams["axes.unicode_minus"] = False
+
+SS_ORDER = [("H", "α-螺旋"), ("G", "3₁₀-螺旋"), ("I", "π-螺旋"), ("E", "β-折叠"),
+            ("B", "β-桥"), ("T", "转角"), ("S", "弯曲"), ("C", "卷曲")]
+
+CHARTS = ["Y702 溶剂暴露 (SASA)", "RMSD 时间序列", "回转半径 Rg", "总 SASA",
+          "每残基 RMSF", "原子对距离（均值±标准差）", "二级结构占比"]
+
+
+class ChartPanel(QtWidgets.QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.tags = []
+        self.data_dir = None
+
+        v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(8)
+
+        bar = QtWidgets.QHBoxLayout()
+        self.combo = QtWidgets.QComboBox()
+        self.combo.addItems(CHARTS)
+        self.combo.currentIndexChanged.connect(lambda *_: self.redraw())
+        self.btn_png = QtWidgets.QPushButton("保存当前图 (PNG)")
+        self.btn_png.clicked.connect(lambda: self.save_png())
+        self.btn_all = QtWidgets.QPushButton(f"导出全部 {len(CHARTS)} 张")
+        self.btn_all.clicked.connect(lambda: self.export_all_clicked())
+        self.lbl = QtWidgets.QLabel("")
+        self.lbl.setObjectName("GroupNote")
+        bar.addWidget(QtWidgets.QLabel("图形："))
+        bar.addWidget(self.combo)
+        bar.addWidget(self.btn_png)
+        bar.addWidget(self.btn_all)
+        bar.addWidget(self.lbl, 1)
+        v.addLayout(bar)
+
+        self.fig = Figure(figsize=(7.2, 3.0), dpi=100)
+        self.fig.subplots_adjust(left=0.10, right=0.97, top=0.90, bottom=0.16)
+        self.canvas = FigureCanvas(self.fig)
+        self.canvas.setMinimumHeight(300)
+        v.addWidget(self.canvas, 1)
+        self.redraw()
+
+    # ---------------------------------------------------------- 数据
+    def refresh(self, data_dir, tags):
+        self.data_dir = data_dir
+        self.tags = list(tags or [])
+        self.redraw()
+
+    def _csv(self, tag, suffix):
+        if not self.data_dir:
+            return None
+        p = os.path.join(self.data_dir, f"{tag}_{suffix}.csv")
+        if not os.path.exists(p):
+            return None
+        try:
+            return pd.read_csv(p)
+        except Exception:
+            return None
+
+    # ---------------------------------------------------------- 绘图
+    def redraw(self):
+        self.fig.clear()
+        ax = self.fig.add_subplot(111)
+        kind = self.combo.currentText()
+        tags = [t for t in self.tags]
+        if not tags:
+            ax.text(0.5, 0.5, "尚无分析数据", ha="center", va="center",
+                    transform=ax.transAxes, color="#9ca3af", fontsize=13)
+            ax.set_axis_off()
+            self.lbl.setText("先运行分析（轨迹 → 数据），这里就会出现曲线")
+            self.canvas.draw()
+            return
+        try:
+            getattr(self, "_draw_" + {
+                "Y702 溶剂暴露 (SASA)": "y702", "RMSD 时间序列": "rmsd",
+                "回转半径 Rg": "rg", "总 SASA": "sasa",
+                "每残基 RMSF": "rmsf", "原子对距离（均值±标准差）": "dist",
+                "二级结构占比": "ss"}[kind])(ax, tags)
+            self.lbl.setText(f"{len(tags)} 条轨迹：" + "、".join(tags))
+        except Exception as ex:
+            ax.text(0.5, 0.5, f"绘图失败：{ex}", ha="center", va="center",
+                    transform=ax.transAxes, color="#b91c1c", fontsize=10, wrap=True)
+            self.lbl.setText("")
+        self.canvas.draw()
+
+    def _ts(self, ax, tags, suffix, ycol, ylabel):
+        n = 0
+        for t in tags:
+            df = self._csv(t, suffix)
+            if df is None or ycol not in df:
+                continue
+            ax.plot(df.get("time_ps", range(len(df))), df[ycol], lw=1.1, label=t)
+            n += 1
+        ax.set_xlabel("时间 (ps)")
+        ax.set_ylabel(ylabel)
+        ax.grid(alpha=.25, lw=.6)
+        if n:
+            ax.legend(fontsize=8, ncol=2, frameon=False)
+        else:
+            ax.text(0.5, 0.5, f"没有 {ylabel} 数据（分析时可能未勾选该项）",
+                    ha="center", va="center", transform=ax.transAxes,
+                    color="#9ca3af", fontsize=11)
+
+    def _draw_y702(self, ax, tags):
+        """Y702 的溶剂可及面积随时间变化 —— 方案第 2 页点名的核心指标：
+        酪氨酸残基在力作用下的溶剂暴露程度。"""
+        n = 0
+        for t in tags:
+            df = self._csv(t, "sasa_perres")
+            if df is None:
+                continue
+            cols = [c for c in df.columns if c != "time_ps"]
+            ycol = "Y702" if "Y702" in cols else next(
+                (c for c in cols if c.startswith("Y") and any(ch.isdigit() for ch in c)), None)
+            if ycol is None:
+                continue
+            x = df["time_ps"] if "time_ps" in df else range(len(df))
+            ax.plot(x, df[ycol], lw=1.3, label=f"{t}（{ycol}）")
+            n += 1
+        ax.set_xlabel("时间 (ps)")
+        ax.set_ylabel("Y702 溶剂可及面积 (Å²)")
+        ax.grid(alpha=.25, lw=.6)
+        if n:
+            ax.legend(fontsize=8, frameon=False)
+        else:
+            ax.text(.5, .5, "没有逐残基 SASA 数据（分析时未勾选 SASA？）",
+                    ha="center", va="center", transform=ax.transAxes,
+                    color="#9ca3af", fontsize=11)
+
+    def _draw_rmsd(self, ax, tags):
+        self._ts(ax, tags, "rmsd", "rmsd_A", "骨架 RMSD (Å)")
+
+    def _draw_rg(self, ax, tags):
+        self._ts(ax, tags, "rg", "rg_A", "回转半径 (Å)")
+
+    def _draw_sasa(self, ax, tags):
+        self._ts(ax, tags, "sasa_total", "sasa_total_A2", "总 SASA (Å²)")
+
+    def _draw_rmsf(self, ax, tags):
+        n = 0
+        for t in tags:
+            df = self._csv(t, "rmsf")
+            if df is None or "rmsf_A" not in df:
+                continue
+            ax.plot(df["resid"], df["rmsf_A"], marker="o", ms=3, lw=1.0, label=t)
+            n += 1
+        ax.set_xlabel("残基编号")
+        ax.set_ylabel("RMSF (Å)")
+        ax.grid(alpha=.25, lw=.6)
+        if n:
+            ax.legend(fontsize=8, frameon=False)
+        else:
+            ax.text(.5, .5, "没有 RMSF 数据", ha="center", va="center",
+                    transform=ax.transAxes, color="#9ca3af", fontsize=11)
+
+    def _draw_dist(self, ax, tags):
+        rows = {}
+        for t in tags:
+            df = self._csv(t, "distances")
+            if df is None:
+                continue
+            cols = [c for c in df.columns if c != "time_ps"]
+            rows[t] = (cols, [df[c].mean() for c in cols], [df[c].std() for c in cols])
+        if not rows:
+            ax.text(.5, .5, "没有原子对距离数据", ha="center", va="center",
+                    transform=ax.transAxes, color="#9ca3af", fontsize=11)
+            return
+        names = list(next(iter(rows.values()))[0])
+        k = len(rows)
+        w = 0.8 / max(k, 1)
+        for i, (t, (cols, mean, std)) in enumerate(rows.items()):
+            x = [j + (i - (k - 1) / 2.0) * w for j in range(len(names))]
+            ax.bar(x, mean, width=w, yerr=std, capsize=2, label=t, alpha=.85)
+        ax.set_xticks(range(len(names)))
+        ax.set_xticklabels(names, rotation=20, ha="right", fontsize=8)
+        ax.set_ylabel("距离 (Å)")
+        ax.grid(alpha=.25, lw=.6, axis="y")
+        ax.legend(fontsize=8, frameon=False)
+
+    def _draw_ss(self, ax, tags):
+        codes, labels = zip(*SS_ORDER)
+        xs, bottoms = [], None
+        vals = {}
+        for t in tags:
+            df = self._csv(t, "dssp_summary")
+            if df is None:
+                continue
+            row = df.iloc[0].to_dict()
+            vals[t] = [float(row.get(c, 0.0) or 0.0) for c in codes]
+        if not vals:
+            ax.text(.5, .5, "没有二级结构数据", ha="center", va="center",
+                    transform=ax.transAxes, color="#9ca3af", fontsize=11)
+            return
+        names = list(vals.keys())
+        xs = range(len(names))
+        bottoms = [0.0] * len(names)
+        for ci, c in enumerate(codes):
+            h = [vals[t][ci] for t in names]
+            ax.bar(xs, h, bottom=bottoms, label=labels[ci], width=.5)
+            bottoms = [b + x for b, x in zip(bottoms, h)]
+        ax.set_xticks(list(xs))
+        ax.set_xticklabels(names, rotation=15, ha="right", fontsize=8)
+        ax.set_ylabel("占比 (%)")
+        ax.set_ylim(0, 100)
+        ax.legend(fontsize=7.5, ncol=4, frameon=False, loc="upper center",
+                  bbox_to_anchor=(.5, -.22))
+        ax.grid(alpha=.25, lw=.6, axis="y")
+
+    # ---------------------------------------------------------- 导出
+    def export_all_clicked(self):
+        from PyQt5.QtWidgets import QFileDialog, QMessageBox
+        d = QFileDialog.getExistingDirectory(self, "选择曲线图输出目录",
+                                             self.data_dir or ".")
+        if not d:
+            return
+        made = self.save_all(d)
+        QMessageBox.information(self, "已导出",
+                                f"共 {len(made)} 张：\n\n" + "\n".join(made))
+
+    def save_png(self):
+        from PyQt5.QtWidgets import QFileDialog
+        name = self.combo.currentText().replace(" ", "_").replace("（", "(").replace("）", ")")
+        default = os.path.join(self.data_dir or ".", f"曲线_{name}.png")
+        p, _ = QFileDialog.getSaveFileName(self, "保存曲线图", default, "PNG (*.png)")
+        if not p:
+            return None
+        self.fig.savefig(p, dpi=300, bbox_inches="tight")
+        return p
+
+    def save_all(self, outdir, dpi=300):
+        """把 6 张图全部导出到 outdir（报告/交付用）。"""
+        os.makedirs(outdir, exist_ok=True)
+        made = []
+        cur = self.combo.currentIndex()
+        for i, name in enumerate(CHARTS):
+            self.combo.setCurrentIndex(i)
+            self.redraw()
+            safe = name.replace(" ", "_").replace("（", "(").replace("）", ")")
+            p = os.path.join(outdir, f"曲线_{i+1}_{safe}.png")
+            self.fig.savefig(p, dpi=dpi, bbox_inches="tight")
+            made.append(p)
+        self.combo.setCurrentIndex(cur)
+        self.redraw()
+        return made

@@ -1,0 +1,47 @@
+# ============================================================
+# ITIM-2 分子模拟项目 .gitignore
+# 规则：入库 = 源码 / 脚本 / 配置 / 文档 / 小型结构输入
+#       排除 = 下载的运行时与安装包、缓存、日志、大体积轨迹产物
+# ============================================================
+
+# ---------- 1. 下载/安装的运行时环境（体积大，可由 01_setup/install.sh 重建）----------
+01_setup/envs/
+01_setup/mamba/
+01_setup/pkgs/
+01_setup/bin/
+01_setup/micromamba.tar.bz2
+
+# ---------- 2. Python / 平台缓存 ----------
+__pycache__/
+*.py[cod]
+*.so
+.DS_Store
+*~
+
+# ---------- 3. 运行时日志与状态 ----------
+logs/
+*.log
+04_md/.status_cache.json
+04_md/.run_timer.json
+
+# ---------- 4. 大体积模拟二进制产物 ----------
+*.xtc
+*.trr
+*.edr
+*.tpr
+*.cpt
+*.gro.bak
+
+# ---------- 5. 归档 / 测试运行 / 打包产物 ----------
+**/_archive_*/
+03_system/_legacy_from_manual_build/
+05_analysis/data/_archive_*/
+08_gui/_test_run_done/
+08_gui/_backup/
+08_gui/build/
+08_gui/*.app/
+08_gui/gui_errors.log
+
+# ---------- 6. 编辑器临时文件 ----------
+\#*\#
+.\#*

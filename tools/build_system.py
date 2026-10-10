@@ -1,0 +1,420 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+从 config.yaml 构建可跑的 MD 体系（界面第 ①②③ 页对应的真实动作）。
+
+流程:
+  1) 按序列建模（PyMOL fab）           -> 02_structure/peptide.pdb
+  2) pdb2gmx 生成拓扑（力场/水模型/端基/补氢） -> 03_system/pep.gro, topol.top
+  3) editconf 加盒（形状/边界距离/居中）  -> 03_system/box.gro
+  4) solvate 加水                        -> 03_system/solv.gro
+  5) genion 加盐（浓度/离子种类/中和）    -> 03_system/ionized.gro
+  6) 能量最小化（算法/emtol/emstep/步数） -> 03_system/em.gro
+
+两条指纹（写进 03_system/.system_sig 与 .em_sig）:
+  - 体系指纹变了（序列/力场/盒子/离子…）  -> 重建 03_system，并**归档**旧的 04_md/rep*
+  - 只改 EM 参数                          -> 只重跑能量最小化（不白费溶剂化时间）
+
+用法:
+  python tools/build_system.py --config 08_gui/config.yaml --root <项目根> [--force]
+  python tools/build_system.py ... --only-structure     # 只建模，不跑 MD 前的准备
+"""
+import argparse, glob, hashlib, json, os, shutil, subprocess, sys, time
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(_HERE), "08_gui"))
+try:
+    from gui.config_io import to_engine
+except Exception:
+    to_engine = None
+
+# 体系/EM 指纹从 tools/signatures.py 统一导入（以前这里另写一份，导致与
+# mdconfig 的指纹永远不相等，进而每次开跑都误判"需要重建"并归档掉已有轨迹）。
+sys.path.insert(0, _HERE)                            # noqa: E402
+from signatures import system_signature, em_signature   # noqa: E402,F401
+import gmxpick      # noqa: E402  见 tools/gmxpick.py：绕开会误判 SIMD 目录的 bin/gmx 包装脚本
+
+
+def log(msg):
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+class BuildError(Exception):
+    pass
+
+
+# ------------------------------------------------------------------ 环境
+class Gmx:
+    def __init__(self, root, nthreads=4):
+        self.root = root
+        self.r = os.path.join(root, "01_setup")
+        self.env = dict(os.environ)
+        self.env["MAMBA_ROOT_PREFIX"] = os.path.join(self.r, "mamba")
+        self.env = gmxpick.env_with_gmx(root, self.env)
+        self.nt = nthreads
+
+    def cmd(self, *args):
+        # 直接用真实二进制，别走 envs/md/bin/gmx 那个按 uname 猜 SIMD 目录的包装脚本
+        return [gmxpick.gmx_bin(self.root)] + [str(a) for a in args]
+
+    def run(self, args, cwd, stdin="", allow_fail=False, quiet=False):
+        p = subprocess.run(self.cmd(*args), cwd=cwd, input=stdin,
+                           capture_output=True, text=True, env=self.env)
+        out = (p.stdout or "") + (p.stderr or "")
+        if not quiet:
+            for ln in out.splitlines():
+                if ln.strip():
+                    log("    " + ln)
+        if p.returncode != 0 and not allow_fail:
+            raise BuildError(f"gmx {args[0]} 失败（退出码 {p.returncode}）：\n"
+                             + "\n".join(out.splitlines()[-18:]))
+        return p.returncode, out
+
+
+# ------------------------------------------------------------------ 端基
+def parse_terminus_menu(out):
+    """从 pdb2gmx -ter 的输出里解析两个端基菜单。
+    返回 (n_menu, c_menu)；菜单是 [(序号, 标签), ...]。没菜单返回 (None, None)。
+    """
+    n_menu = c_menu = None
+    cur = None
+    for ln in out.splitlines():
+        s = ln.strip()
+        if s.startswith("Select start terminus"):
+            cur = "n"; n_menu = []
+            continue
+        if s.startswith("Select end terminus"):
+            cur = "c"; c_menu = []
+            continue
+        if cur and s and s[0].isdigit() and ":" in s:
+            idx, lab = s.split(":", 1)
+            try:
+                i = int(idx.strip())
+            except ValueError:
+                cur = None
+                continue
+            (n_menu if cur == "n" else c_menu).append((i, lab.strip()))
+            continue
+        if cur and s.startswith(("Start terminus", "End terminus", "Checking")):
+            cur = None
+    return n_menu, c_menu
+
+
+def pick_index(menu, want):
+    """按标签挑序号。want: 'charged' / 'neutral'，side: 'n' / 'c'。"""
+    for i, lab in menu:
+        base = lab.split("(")[0].strip().upper()
+        if want == "n_charged" and base in ("NH3+", "NH3"):
+            return i
+        if want == "n_neutral" and base == "NH2":
+            return i
+        if want == "c_charged" and base.endswith("COO-"):
+            return i
+        if want == "c_neutral" and base == "COOH":
+            return i
+    return None
+
+
+def _read(p):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def _count_ions(topol, *names):
+    """从 topol.top 的 [ molecules ] 段里数离子分子个数。"""
+    want = {str(n).upper() for n in names if n}
+    total, in_mol = 0, False
+    try:
+        with open(topol, encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                t = line.strip()
+                if t.startswith("["):
+                    in_mol = t.replace(" ", "").lower() == "[molecules]"
+                    continue
+                if not in_mol or not t or t.startswith(";"):
+                    continue
+                parts = t.split()
+                if len(parts) >= 2 and parts[0].upper() in want:
+                    try:
+                        total += int(parts[1])
+                    except ValueError:
+                        pass
+    except OSError:
+        return 0
+    return total
+
+
+def _write(p, s):
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(s)
+
+
+# ------------------------------------------------------------------ 主流程
+class Builder:
+    def __init__(self, root, cfg_engine, force=False):
+        self.root = os.path.realpath(root)
+        self.e = cfg_engine
+        self.force = force
+        self.sys = os.path.join(self.root, "03_system")
+        self.struct = os.path.join(self.root, "02_structure")
+        self.md = os.path.join(self.root, "04_md")
+        self.mdp = os.path.join(self.md, "mdp")
+        self.g = Gmx(self.root, nthreads=int(cfg_engine["run"]["nthreads"]))
+        for d in (self.sys, self.struct, self.md, self.mdp):
+            os.makedirs(d, exist_ok=True)
+
+    # ---- 归档 ----
+    def archive_old_runs(self, why):
+        reps = [d for d in os.listdir(self.md)
+                if d.startswith("rep") and os.path.isdir(os.path.join(self.md, d))]
+        if not reps:
+            return None
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        dst = os.path.join(self.md, f"_archive_{ts}")
+        os.makedirs(dst, exist_ok=True)
+        for d in reps:
+            shutil.move(os.path.join(self.md, d), os.path.join(dst, d))
+        note = os.path.join(dst, "README.txt")
+        _write(note, f"这些轨迹是在体系参数变化前跑的，已自动归档。\n原因：{why}\n"
+                     f"若要恢复：把它们移回 04_md/ 即可（脚本会按 .done 标记续跑/跳过）。\n")
+        log(f"[归档] {len(reps)} 个旧轨迹目录 -> {dst}（{why}）")
+        return dst
+
+    # ---- 1. 建模 ----
+    def build_structure(self):
+        pdb = os.path.join(self.struct, "peptide.pdb")
+        seq = self.e["seq"]["sequence"]
+        first = int(self.e["seq"]["first_resid"])
+        log(f"[建模] 序列 {seq}（编号 {first}–{first+len(seq)-1}）-> {pdb}")
+        code = (
+            "from pymol import cmd\n"
+            "cmd.fab(%r, 'pep')\n"
+            "cmd.alter('pep', 'resi=str(int(resi)+%d)')\n"
+            "cmd.save(%r, 'pep')\n" % (seq, first - 1, pdb)
+        )
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                           text=True, env=self.g.env)
+        if p.returncode != 0 or not os.path.exists(pdb):
+            raise BuildError("建模失败：\n" + ((p.stdout or "") + (p.stderr or ""))[-800:])
+        log(f"[建模] 完成，{os.path.getsize(pdb)} 字节")
+        return pdb
+
+    # ---- 2. 拓扑 ----
+    def make_topology(self, pdb):
+        ff = self.e["forcefield"]["ff"]
+        water = self.e["forcefield"]["water"]
+        ignh = self.e["forcefield"]["ignh"]
+        term = self.e["forcefield"]["termini"]      # charged / neutral / capped
+        args = ["pdb2gmx", "-f", os.path.abspath(pdb), "-o", "pep.gro",
+                "-p", "topol.top", "-i", "posre.itp", "-ff", ff, "-water", water,
+                "-nobackup"]
+        if ignh:
+            args.append("-ignh")
+
+        if term == "capped":
+            raise BuildError(
+                "「封端 ACE / NME」在当前 GROMACS 的 pdb2gmx 里无法自动完成：\n"
+                "ACE/NME 需要出现在输入结构里才能被识别。请在界面「端基处理」里\n"
+                "改选「带电端基」或「中性端基」。")
+
+        if term == "charged":
+            # 默认就是带电端基（NH3+/COO-）；先探测该力场认不认 -ter 菜单
+            rc, out = self.g.run(args + ["-ter"], self.sys, stdin="0\n0\n",
+                                 allow_fail=True, quiet=True)
+            n_menu, c_menu = parse_terminus_menu(out)
+            if n_menu:
+                i_n = pick_index(n_menu, "n_charged")
+                i_c = pick_index(c_menu, "c_charged")
+                if i_n is None or i_c is None:
+                    raise BuildError("无法在该力场的端基菜单里找到 NH3+/COO-")
+                rc, out = self.g.run(args + ["-ter"], self.sys,
+                                     stdin=f"{i_n}\n{i_c}\n", quiet=True)
+            log(f"[拓扑] 端基 = 带电（NH3+ / COO-）"
+                + ("（该力场 -ter 无菜单，用默认端基）" if not n_menu else ""))
+        else:  # neutral
+            rc, out = self.g.run(args + ["-ter"], self.sys, stdin="0\n0\n",
+                                 allow_fail=True, quiet=True)
+            n_menu, c_menu = parse_terminus_menu(out)
+            if not n_menu:
+                raise BuildError(
+                    f"力场 {ff} 没有端基菜单（`pdb2gmx -ter` 不询问），无法改成中性端基。\n"
+                    "经核查，本机 GROMACS 的全部力场目录里都没有 `[ termini ]` 定义，"
+                    "所以「中性端基」在当前环境下任何力场都跑不通。\n"
+                    "请在界面「端基处理」里改回「带电端基 NH3+ / COO-」（pH 7 下也是正确的）。")
+            i_n = pick_index(n_menu, "n_neutral")
+            i_c = pick_index(c_menu, "c_neutral")
+            if i_n is None or i_c is None:
+                raise BuildError(f"力场 {ff} 的端基菜单里没有 NH2 / COOH 选项")
+            rc, out = self.g.run(args + ["-ter"], self.sys, stdin=f"{i_n}\n{i_c}\n")
+            log(f"[拓扑] 端基 = 中性（NH2 / COOH），菜单序号 {i_n}/{i_c}")
+
+        if rc != 0:
+            raise BuildError(f"pdb2gmx 失败（退出码 {rc}）：\n"
+                             + "\n".join(out.splitlines()[-18:]))
+        # 校验产物
+        gro = os.path.join(self.sys, "pep.gro")
+        top = os.path.join(self.sys, "topol.top")
+        if not (os.path.exists(gro) and os.path.exists(top)):
+            raise BuildError("pdb2gmx 没有产出 pep.gro / topol.top")
+        nterm = cterm = None
+        for ln in open(top, encoding="utf-8"):
+            if ln.startswith("; residue") and "rtp" in ln:
+                parts = ln.split()
+                if len(parts) >= 5:
+                    if nterm is None:
+                        nterm = parts[4]
+                    cterm = parts[4]
+        n_atoms = sum(1 for _ in open(gro, encoding="utf-8")) - 2
+        log(f"[拓扑] 完成：{n_atoms} 个原子，N 端 {nterm} / C 端 {cterm}")
+        return top
+
+    # ---- 3~5. 加盒 / 溶剂化 / 加离子 ----
+    def build_box(self):
+        b = self.e["box"]
+        log(f"[加盒] {b['type']}，边界 {b['distance']} nm，"
+            f"{'居中' if b['center'] else '不居中'}")
+        self.g.run(["editconf", "-f", "pep.gro", "-o", "box.gro",
+                    "-c" if b["center"] else "-noc",
+                    "-d", b["distance"], "-bt", b["type"]], self.sys)
+
+        log("[溶剂化] 加水 (spc216)")
+        self.g.run(["solvate", "-cp", "box.gro", "-cs", "spc216.gro",
+                    "-o", "solv.gro", "-p", "topol.top"], self.sys)
+
+        ion = self.e["ions"]
+        src = "solv.gro"
+        if ion["conc"] > 0 or ion["neutralize"]:
+            log(f"[加离子] {ion['pname']}{ion['nname']} "
+                f"{ion['conc']} mol/L，中和={ion['neutralize']}")
+            self.g.run(["grompp", "-f", os.path.join(self.mdp, "em.mdp"),
+                        "-c", "solv.gro", "-p", "topol.top", "-o", "ions.tpr",
+                        "-maxwarn", "2"], self.sys, allow_fail=True, quiet=True)
+            args = ["genion", "-s", "ions.tpr", "-o", "ionized.gro",
+                    "-p", "topol.top", "-pname", ion["pname"], "-nname", ion["nname"]]
+            if ion["neutralize"]:
+                args.append("-neutral")
+            if ion["conc"] > 0:
+                args += ["-conc", ion["conc"]]
+            self.g.run(args, self.sys, stdin="SOL\n")
+            src = "ionized.gro"
+        else:
+            shutil.copy(os.path.join(self.sys, "solv.gro"),
+                        os.path.join(self.sys, "ionized.gro"))
+            log("[加离子] 跳过（浓度 0 且不中和）")
+
+        # 核对体系里实际有几个离子。mdconfig 是按"预期有没有离子"来写 mdp 控温组的
+        # （有离子 -> Water_and_ions，纯水 -> Water），这两者必须一致，否则 grompp
+        # 会在跑到一半时报 "Group ... was not found"，白等一场。
+        self.ion_count = _count_ions(os.path.join(self.sys, "topol.top"),
+                                     ion["pname"], ion["nname"])
+        expect_ions = (ion["conc"] > 0.0 or
+                       (ion["neutralize"] and
+                        int(self.e["seq"].get("net_charge", 0) or 0) != 0))
+        log(f"[核对] 体系实际离子数 = {self.ion_count}；"
+            f"按参数预期{'有' if expect_ions else '无'}离子")
+        if expect_ions != (self.ion_count > 0):
+            log("【警告】预期与实际不一致！mdp 里的控温组会与实际存在的组名对不上，"
+                "grompp 将报错 'Group ... was not found'。"
+                "请检查「盐浓度 / 中和体系电荷」后重建体系。")
+
+        # 体系参数一变（盒子/离子/力场…），之前跑出来的能量最小化与预平衡产物
+        # 全部作废——它们是用旧体系算的。
+        # 只删 em.* 而把 nvt/npt 留下，会让「平衡质量检查」读到旧体系的能量文件，
+        # 得出一个"看着正常、其实对不上当前体系"的结论。
+        for pat in ("em.*", "em_*", "nvt.*", "nvt_*", "npt.*", "npt_*",
+                    "ions.*", "mdout.mdp", "#*.gro.*#", "#*.tpr.*#", "#*.top.*#"):
+            for p in glob.glob(os.path.join(self.sys, pat)):
+                try:
+                    os.remove(p)
+                    log(f"[清理] 旧体系的产物已删除：{os.path.basename(p)}")
+                except OSError:
+                    pass
+        return src
+
+    # ---- 6. 能量最小化 ----
+    def run_em(self):
+        e = self.e["em"]
+        log(f"[EM] {e['integrator']}，emtol={e['emtol']}，emstep={e['emstep']}，"
+            f"nsteps={e['nsteps']}")
+        self.g.run(["grompp", "-f", os.path.join(self.mdp, "em.mdp"),
+                    "-c", "ionized.gro", "-p", "topol.top", "-o", "em.tpr",
+                    "-maxwarn", "2"], self.sys)
+        self.g.run(["mdrun", "-deffnm", "em", "-ntmpi", "1",
+                    "-ntomp", self.g.nt, "-cpt", "5"], self.sys)
+        if not os.path.exists(os.path.join(self.sys, "em.gro")):
+            raise BuildError("能量最小化没有产出 em.gro")
+        log("[EM] 完成 -> 03_system/em.gro")
+
+    # ---- 总入口 ----
+    def build(self, only_structure=False):
+        need_sys = self.force or _read(os.path.join(self.sys, ".system_sig")) != system_signature(self.e)
+        need_em = self.force or _read(os.path.join(self.sys, ".em_sig")) != em_signature(self.e)
+
+        if only_structure:
+            self.build_structure()
+            return 0
+
+        if not need_sys and not need_em:
+            log("[跳过] 体系与 EM 参数都没变（指纹一致），03_system 可直接使用")
+            return 0
+
+        if need_sys:
+            if _read(os.path.join(self.sys, ".system_sig")) is not None:
+                self.archive_old_runs("体系参数（序列/力场/盒子/离子）发生变化")
+            pdb = self.build_structure()
+            self.make_topology(pdb)
+            self.build_box()
+            _write(os.path.join(self.sys, ".system_sig"), system_signature(self.e))
+            # 体系变了，EM 必然要重做
+            _write(os.path.join(self.sys, ".em_sig"), "")
+            need_em = True
+        else:
+            log("[跳过] 体系未变，只重跑能量最小化")
+
+        if need_em:
+            self.run_em()
+            _write(os.path.join(self.sys, ".em_sig"), em_signature(self.e))
+
+        info = {"system_sig": system_signature(self.e), "em_sig": em_signature(self.e),
+                "built_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "seq": self.e["seq"]["sequence"], "first_resid": self.e["seq"]["first_resid"],
+                "ff": self.e["forcefield"]["ff"], "water": self.e["forcefield"]["water"],
+                "termini": self.e["forcefield"]["termini"], "ignh": self.e["forcefield"]["ignh"],
+                "box": self.e["box"], "ions": self.e["ions"], "em": self.e["em"],
+                "ion_count": getattr(self, "ion_count", None)}
+        _write(os.path.join(self.sys, ".build_info.json"),
+               json.dumps(info, ensure_ascii=False, indent=2))
+        log("[完成] 体系已就绪：03_system/em.gro")
+        return 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--root", required=True)
+    ap.add_argument("--force", action="store_true", help="忽略指纹，强制重建")
+    ap.add_argument("--only-structure", action="store_true", help="只建模")
+    a = ap.parse_args()
+
+    if to_engine is None:
+        sys.exit("无法导入 gui.config_io，请确认 08_gui/gui/ 完整")
+    import yaml
+    with open(a.config, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+    eng = to_engine(cfg)
+    eng["project"]["workdir"] = os.path.realpath(a.root)
+
+    if not eng["seq"]["sequence"]:
+        sys.exit("[build_system] config.yaml 里 seq.sequence 为空，无法建模")
+    try:
+        return Builder(a.root, eng, force=a.force).build(only_structure=a.only_structure)
+    except BuildError as ex:
+        print("\n[错误] " + str(ex), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

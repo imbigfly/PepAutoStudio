@@ -1,0 +1,32 @@
+{
+  "frames": 11,
+  "dt_ps": 5.0,
+  "stride": 10,
+  "discard_ns": 0.0,
+  "items": [
+    "DIST",
+    "RMSD",
+    "RMSF",
+    "Rg",
+    "SASA",
+    "SS"
+  ],
+  "ss_method": "dssp8",
+  "pairs": [
+    "Y702-K707",
+    "Y702-D709",
+    "S703-K707",
+    "E704-K707",
+    "T700-R706",
+    "V701-R706"
+  ],
+  "outputs": [
+    "rmsd",
+    "rmsf",
+    "rg",
+    "sasa",
+    "distances",
+    "dssp_summary"
+  ],
+  "ts": "2026-10-09 16:36:35"
+}

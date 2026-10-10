@@ -1,0 +1,105 @@
+# ITIM-2 分子模拟配置  (由图形界面生成)
+project.name: ENGINE_TEST
+project.workdir: /Users/dafei/ITIM2_MD/08_gui/_test_run
+project.resume: true
+seq.sequence: TVYSEIRKVDP
+seq.first_resid: 700
+seq.net_charge: 0
+ff.forcefield: amber14sb
+ff.water: TIP3P
+ff.termini: 带电端基 NH3+ / COO-
+ff.ignh: true
+box.type: 立方体 cubic
+box.distance: 1.0
+box.center: true
+ion.conc: 0.0
+ion.cation: Na+
+ion.anion: Cl-
+ion.neutralize: true
+em.integrator: 最陡下降 steep
+em.emtol: 1000.0
+em.emstep: 0.01
+em.nsteps: 50000
+eq.temperature: 298.15
+eq.tcoupl: V-rescale
+eq.tau_t: 0.1
+eq.nvt_time: 500.0
+eq.pcoupl: C-rescale
+eq.ref_p: 1.0
+eq.tau_p: 2.0
+eq.compress: 4.5e-05
+eq.npt_time: 500.0
+common.dt: 0.002
+common.constraints: h-bonds
+common.coulombtype: PME
+common.rcoulomb: 1.0
+common.rvdw: 1.0
+common.dispcorr: EnerPres
+common.nstlist: 20
+common.pbc: xyz
+prod.time: 50.0
+prod.nstxout: 5.0
+prod.pcoupl: Parrinello-Rahman
+prod.tau_p: 5.0
+prod.nstenergy: 5.0
+prod.nstlog: 25000
+run.replicas: 1
+run.seed_mode: 自动（按重复编号递增）
+run.nthreads: 4
+run.parallel: 2
+ana.discard_ns: 5.0
+ana.stride: 10
+ana.ss_method: DSSP 八类（H G I E B T S C）
+ana.items:
+- RMSD
+- RMSF
+- SASA
+- 回转半径
+- 原子距离
+- 二级结构
+fig.tool: PyMOL
+fig.dpi: 300
+pressure_conditions:
+- tag: 常压
+  ref_p: 1.0
+  note: 对照组，所有比较的基准
+- tag: 低压_复刻
+  ref_p: 0.20265
+  note: 严格按确认单字面值（0.2 atm）。预期与常压无差异，用于验证原报告
+- tag: 低压_复刻2
+  ref_p: 0.506625
+  note: 严格按确认单字面值（0.5 atm）
+- tag: 高压_有效
+  ref_p: 1500.0
+  note: 物理上真正能观察到构象响应的加压（≈1480 atm）
+dist_pairs:
+- name: Y702-K707
+  res1: 702
+  atom1: OH
+  res2: 707
+  atom2: NZ
+- name: Y702-D709
+  res1: 702
+  atom1: OH
+  res2: 709
+  atom2: CG
+- name: S703-K707
+  res1: 703
+  atom1: OG
+  res2: 707
+  atom2: NZ
+- name: E704-K707
+  res1: 704
+  atom1: CD
+  res2: 707
+  atom2: NZ
+- name: T700-R706
+  res1: 700
+  atom1: OG1
+  res2: 706
+  atom2: CZ
+- name: V701-R706
+  res1: 701
+  atom1: CA
+  res2: 706
+  atom2: CA

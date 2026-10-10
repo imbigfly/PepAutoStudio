@@ -1,0 +1,37 @@
+== ITIM2_MD environment snapshot ==
+Thu Oct  8 18:45:38 CST 2026
+
+-- GROMACS --
+                   :-) GROMACS - gmx, 2026.3-conda_forge (-:
+
+Executable:   /Users/dafei/ITIM2_MD/01_setup/envs/md/bin.ARM_NEON_ASIMD/gmx
+  gmx --version
+
+GROMACS version:     2026.3-conda_forge
+Precision:           mixed
+Memory model:        64 bit
+MPI library:         thread_mpi
+MPI version:         built in
+OpenMP support:      enabled (GMX_OPENMP_MAX_THREADS = 128)
+GPU support:         disabled
+SIMD instructions:   ARM_NEON_ASIMD
+CPU FFT library:     fftw-3.3.11
+GPU FFT library:     none
+Multi-GPU FFT:       none
+TNG support:         enabled
+
+-- Python / packages --
+Python 3.11.17
+MDAnalysis  2.10.0
+mdtraj      1.11.1
+numpy       2.4.6
+scipy       1.17.1
+matplotlib  3.11.2
+pandas      2.3.3
+
+-- DSSP --
+gmx dssp: available
+mkdssp version 4.6.1
+
+-- PyMOL --
+PyMOL 3.1.0
