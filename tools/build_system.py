@@ -59,7 +59,8 @@ class Gmx:
 
     def run(self, args, cwd, stdin="", allow_fail=False, quiet=False):
         p = subprocess.run(self.cmd(*args), cwd=cwd, input=stdin,
-                           capture_output=True, text=True, env=self.env)
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", env=self.env)
         out = (p.stdout or "") + (p.stderr or "")
         if not quiet:
             for ln in out.splitlines():
@@ -185,21 +186,17 @@ class Builder:
 
     # ---- 1. 建模 ----
     def build_structure(self):
-        pdb = os.path.join(self.struct, "peptide.pdb")
-        seq = self.e["seq"]["sequence"]
-        first = int(self.e["seq"]["first_resid"])
-        log(f"[建模] 序列 {seq}（编号 {first}–{first+len(seq)-1}）-> {pdb}")
-        code = (
-            "from pymol import cmd\n"
-            "cmd.fab(%r, 'pep')\n"
-            "cmd.alter('pep', 'resi=str(int(resi)+%d)')\n"
-            "cmd.save(%r, 'pep')\n" % (seq, first - 1, pdb)
-        )
-        p = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                           text=True, env=self.g.env)
-        if p.returncode != 0 or not os.path.exists(pdb):
-            raise BuildError("建模失败：\n" + ((p.stdout or "") + (p.stderr or ""))[-800:])
-        log(f"[建模] 完成，{os.path.getsize(pdb)} 字节")
+        try:
+            from structure_source import prepare_structure, StructureSourceError
+        except Exception as ex:
+            raise BuildError("无法加载初始结构管理模块：%s" % ex)
+        try:
+            pdb, rec = prepare_structure(self.root, self.e, force=self.force, log=log)
+        except StructureSourceError as ex:
+            raise BuildError("初始结构准备失败：\n%s" % ex)
+        log("[建模] %s -> %s（%d 字节；pLDDT=%s；初始 DSSP=%s）" % (
+            rec.get("source_type"), pdb, os.path.getsize(pdb),
+            rec.get("plddt_mean"), rec.get("initial_dssp") or "未计算"))
         return pdb
 
     # ---- 2. 拓扑 ----
@@ -350,6 +347,13 @@ class Builder:
 
     # ---- 总入口 ----
     def build(self, only_structure=False):
+        t0 = time.time()
+        info_path = os.path.join(self.sys, ".build_info.json")
+        try:
+            with open(info_path, encoding="utf-8") as f:
+                old_info = json.load(f) or {}
+        except Exception:
+            old_info = {}
         need_sys = self.force or _read(os.path.join(self.sys, ".system_sig")) != system_signature(self.e)
         need_em = self.force or _read(os.path.join(self.sys, ".em_sig")) != em_signature(self.e)
 
@@ -361,6 +365,8 @@ class Builder:
             log("[跳过] 体系与 EM 参数都没变（指纹一致），03_system 可直接使用")
             return 0
 
+        did_sys = bool(need_sys)
+        em_seconds = None
         if need_sys:
             if _read(os.path.join(self.sys, ".system_sig")) is not None:
                 self.archive_old_runs("体系参数（序列/力场/盒子/离子）发生变化")
@@ -375,7 +381,9 @@ class Builder:
             log("[跳过] 体系未变，只重跑能量最小化")
 
         if need_em:
+            t_em = time.time()
             self.run_em()
+            em_seconds = time.time() - t_em
             _write(os.path.join(self.sys, ".em_sig"), em_signature(self.e))
 
         info = {"system_sig": system_signature(self.e), "em_sig": em_signature(self.e),
@@ -385,7 +393,15 @@ class Builder:
                 "termini": self.e["forcefield"]["termini"], "ignh": self.e["forcefield"]["ignh"],
                 "box": self.e["box"], "ions": self.e["ions"], "em": self.e["em"],
                 "ion_count": getattr(self, "ion_count", None)}
-        _write(os.path.join(self.sys, ".build_info.json"),
+        if did_sys:
+            info["build_s"] = round(time.time() - t0, 1)
+        elif old_info.get("build_s"):
+            info["build_s"] = old_info["build_s"]
+        if em_seconds is not None:
+            info["em_s"] = round(em_seconds, 1)
+        elif old_info.get("em_s"):
+            info["em_s"] = old_info["em_s"]
+        _write(info_path,
                json.dumps(info, ensure_ascii=False, indent=2))
         log("[完成] 体系已就绪：03_system/em.gro")
         return 0

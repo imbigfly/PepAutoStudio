@@ -1,0 +1,153 @@
+version: 1
+presets:
+- name: 力扫描试点（3 档） 123
+  description: 0 pN 对照 + 200/600/1200 pN × 2 重复 × 50 ns（共 400 ns）。机械拉伸实验，不是垂直生理压力；先看
+    go/no-go 再决定是否扩到 6 档
+  mode: snapshot
+  created_at: '2026-10-26T21:53:44+08:00'
+  updated_at: '2026-10-26T21:54:56+08:00'
+  schema_version: 1
+  params:
+    project.name: ITIM2_MD
+    project.resume: true
+    seq.sequence: TVYSEIRKVDP
+    seq.first_resid: 700
+    ff.forcefield: amber14sb
+    ff.water: TIP3P
+    ff.termini: 带电端基 NH3+ / COO-
+    ff.ignh: true
+    box.type: 立方体 cubic
+    box.distance: 1.0
+    box.center: true
+    ion.conc: 0.15
+    ion.cation: Na+
+    ion.anion: Cl-
+    ion.neutralize: true
+    em.integrator: 最陡下降 steep
+    em.emtol: 1000.0
+    em.emstep: 0.01
+    em.nsteps: 50000
+    eq.temperature: 298.15
+    eq.tcoupl: V-rescale
+    eq.tau_t: 0.1
+    eq.nvt_time: 50.0
+    eq.pcoupl: C-rescale
+    eq.ref_p: 1.0
+    eq.tau_p: 2.0
+    eq.compress: 4.5e-05
+    eq.npt_time: 50.0
+    common.dt: 0.002
+    common.constraints: h-bonds
+    common.coulombtype: PME
+    common.rcoulomb: 1.0
+    common.rvdw: 1.0
+    common.dispcorr: EnerPres
+    common.nstlist: 20
+    common.pbc: xyz
+    prod.time: 50.0
+    prod.nstxout: 5.0
+    prod.pcoupl: Parrinello-Rahman
+    prod.tau_p: 5.0
+    prod.nstenergy: 5.0
+    prod.nstlog: 25000
+    run.label: ''
+    run.replicas: 2
+    run.seed_mode: 自动（按重复编号递增）
+    run.seed: 42
+    run.nthreads: 6
+    run.parallel: 1
+    runtime.device: 自动（有 GPU 就用）
+    runtime.gpu_id: 0
+    runtime.ntomp: 0
+    runtime.parallel: 0
+    runtime.gmx_path: ''
+    runtime.mdrun_flags: ''
+    ana.discard_ns: 5.0
+    ana.stride: 10
+    ana.ss_method: DSSP 八类（H G I E B T S C）
+    ana.items:
+    - RMSD
+    - RMSF
+    - SASA
+    - 回转半径
+    - 原子距离
+    - 二级结构
+    ana.hbond: true
+    ana.saltbridge: true
+    ana.cluster: true
+    ana.electrostatics: true
+    ana.apbs_frames: 3
+    fig.tool: PyMOL
+    fig.dpi: 800
+  pressure_conditions:
+  - kind: constant_force
+    tag: 0pN对照
+    ref_p: ''
+    p_xy: ''
+    p_z: ''
+    force_pN: 0.0
+    geometry: axial
+    axis: z
+    duration_ns: 50.0
+    note: 0 pN 对照
+  - kind: constant_force
+    tag: 200pN
+    ref_p: ''
+    p_xy: ''
+    p_z: ''
+    force_pN: 200.0
+    geometry: axial
+    axis: z
+    duration_ns: 50.0
+    note: 机械拉伸试点
+  - kind: constant_force
+    tag: 600pN
+    ref_p: ''
+    p_xy: ''
+    p_z: ''
+    force_pN: 600.0
+    geometry: axial
+    axis: z
+    duration_ns: 50.0
+    note: 机械拉伸试点
+  - kind: constant_force
+    tag: 1200pN
+    ref_p: ''
+    p_xy: ''
+    p_z: ''
+    force_pN: 1200.0
+    geometry: axial
+    axis: z
+    duration_ns: 50.0
+    note: 机械拉伸试点
+  dist_pairs:
+  - name: Y702-K707
+    res1: 702
+    atom1: OH
+    res2: 707
+    atom2: NZ
+  - name: Y702-D709
+    res1: 702
+    atom1: OH
+    res2: 709
+    atom2: CG
+  - name: S703-K707
+    res1: 703
+    atom1: OG
+    res2: 707
+    atom2: NZ
+  - name: E704-K707
+    res1: 704
+    atom1: CD
+    res2: 707
+    atom2: NZ
+  - name: T700-R706
+    res1: 700
+    atom1: OG1
+    res2: 706
+    atom2: CZ
+  - name: V701-R706
+    res1: 701
+    atom1: CA
+    res2: 706
+    atom2: CA

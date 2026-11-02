@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模拟结果与 CD 实验对不上：问题说明与优化路线图</title>
+<style>
+  :root{
+    --ink:#172033; --muted:#5b667a; --line:#dfe5ee; --paper:#ffffff;
+    --navy:#183153; --navy2:#244b73; --teal:#0f766e; --teal-soft:#e7f5f2;
+    --amber:#b45309; --amber-soft:#fff5e6; --red:#b42318; --red-soft:#fff0ee;
+    --green:#067647; --green-soft:#eaf7ef; --blue-soft:#eef4fb;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:#eef1f6;color:var(--ink);
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+    font-size:9.6pt;line-height:1.48;}
+  .page{width:210mm;min-height:297mm;margin:0 auto;background:var(--paper);padding:10mm 11mm 8mm;}
+  .hero{background:linear-gradient(135deg,var(--navy),var(--navy2));color:#fff;border-radius:10px;padding:14px 16px 13px;position:relative;overflow:hidden;}
+  .hero:after{content:"";position:absolute;right:-38px;top:-55px;width:190px;height:190px;border-radius:50%;
+    background:radial-gradient(circle at 30% 30%,rgba(255,255,255,.18),rgba(255,255,255,0) 62%);}
+  .eyebrow{font-size:8.2pt;letter-spacing:.14em;text-transform:uppercase;color:#b9d5ef;font-weight:700;margin-bottom:5px;}
+  h1{font-size:19pt;line-height:1.22;margin:0 0 6px;font-weight:800;letter-spacing:.01em;}
+  .sub{font-size:9.2pt;color:#cfe2f4;margin:0;}
+  .hero .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px;}
+  .tag{font-size:8pt;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.10);
+    color:#eaf4ff;border-radius:999px;padding:3px 8px;}
+  .tag.solid{background:#d9f5ec;color:#075e54;border-color:#d9f5ec;font-weight:700;}
+  .lead{display:grid;grid-template-columns:1.45fr .9fr;gap:10px;margin:10px 0 0;}
+  .lead-main{background:var(--blue-soft);border:1px solid #d4e2f3;border-radius:9px;padding:10px 12px;}
+  .lead-main b{color:var(--navy);}
+  .lead-side{background:var(--amber-soft);border:1px solid #f3d4a6;border-radius:9px;padding:10px 12px;}
+  .lead-side b{color:var(--amber);}
+  .section{margin-top:9px;}
+  .sec-head{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding-bottom:4px;margin-bottom:6px;}
+  .num{width:22px;height:22px;border-radius:7px;background:var(--navy);color:#fff;display:flex;align-items:center;justify-content:center;
+    font-weight:800;font-size:10pt;flex:0 0 auto;}
+  .sec-head h2{font-size:12.2pt;margin:0;color:var(--navy);font-weight:800;}
+  .sec-head .hint{margin-left:auto;color:var(--muted);font-size:8.3pt;}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+  .card{border:1px solid var(--line);border-radius:9px;padding:9px 10px;background:#fff;page-break-inside:avoid;}
+  .card h3{font-size:9.8pt;margin:0 0 4px;color:#1f3350;}
+  .card .kicker{font-size:7.7pt;font-weight:800;letter-spacing:.06em;color:var(--teal);text-transform:uppercase;margin-bottom:3px;}
+  .card p{margin:3px 0;color:#3c4659;}
+  .card .analogy{background:#f7f9fc;border-left:3px solid #9db4cc;border-radius:0 5px 5px 0;padding:5px 7px;color:#42506a;font-size:8.8pt;margin-top:5px;}
+  .verdict{display:inline-block;font-size:7.8pt;font-weight:800;border-radius:999px;padding:2px 7px;margin-top:5px;}
+  .ok{background:var(--green-soft);color:var(--green);}
+  .warn{background:var(--amber-soft);color:var(--amber);}
+  .bad{background:var(--red-soft);color:var(--red);}
+  .two-col{display:grid;grid-template-columns:1fr 1fr;gap:9px;}
+  .box{border:1px solid var(--line);border-radius:9px;padding:7px 9px;background:#fff;page-break-inside:avoid;}
+  .box h3{margin:0 0 5px;font-size:10pt;color:var(--navy);}
+  .box ul{margin:4px 0 0 0;padding-left:15px;}
+  .box li{margin:2px 0;color:#3c4659;font-size:8.4pt;line-height:1.4;}
+  .box.green{border-color:#c9e8d5;background:var(--green-soft);}
+  .box.amber{border-color:#f1d2a4;background:var(--amber-soft);}
+  .box.rose{border-color:#f0c4c0;background:var(--red-soft);}
+  .table{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#fff;page-break-inside:avoid;}
+  .table th{background:#f2f5fa;color:#31425c;font-size:8.2pt;text-align:left;padding:5px 7px;border-bottom:1px solid var(--line);}
+  .table td{font-size:8.4pt;padding:4px 7px;border-bottom:1px solid #edf0f5;vertical-align:top;color:#3c4659;line-height:1.4;}
+  .table tr:last-child td{border-bottom:0;}
+  .table .yes{color:var(--green);font-weight:800;}
+  .table .no{color:var(--red);font-weight:800;}
+  .table .part{color:var(--amber);font-weight:800;}
+  .callout{border-radius:9px;padding:7px 9px;margin-top:6px;border:1px solid #cfe0ef;background:#f3f8fd;font-size:9pt;}
+  .callout strong{color:var(--navy);}
+  .callout.warn{border-color:#f0d1a0;background:var(--amber-soft);}
+  .callout.warn strong{color:var(--amber);}
+  .reply{margin-top:8px;border:1px solid #bfe3da;border-left:5px solid var(--teal);border-radius:8px;background:var(--teal-soft);padding:8px 11px;}
+  .reply .label{font-size:7.8pt;font-weight:800;letter-spacing:.06em;color:#0b5f57;text-transform:uppercase;margin-bottom:3px;}
+  .reply p{margin:0;color:#24443f;font-size:9.3pt;line-height:1.52;}
+  .reply .no{margin-top:5px;color:#4d5f5b;font-size:8.4pt;}
+  .reply .no b{color:#0b5f57;}
+  .roadmap{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;}
+  .phase{border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#fff;page-break-inside:avoid;}
+  .phase .ph{padding:5px 8px;color:#fff;font-weight:800;font-size:8.8pt;}
+  .phase.p0 .ph{background:#0f766e;}
+  .phase.p1 .ph{background:#244b73;}
+  .phase.p2 .ph{background:#6b4c8a;}
+  .phase .body{padding:5px 7px 6px;}
+  .phase ul{margin:3px 0 0 0;padding-left:14px;}
+  .phase li{margin:1.8px 0;color:#3c4659;font-size:8.2pt;line-height:1.38;}
+  .phase .time{font-size:7.5pt;color:var(--muted);margin-top:3px;}
+  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px;}
+  .kpi{border:1px solid var(--line);border-radius:9px;padding:6px 8px;background:#fff;text-align:center;}
+  .kpi .big{font-size:13pt;font-weight:800;color:var(--navy);line-height:1.1;}
+  .kpi .small{font-size:7.4pt;color:var(--muted);margin-top:1px;}
+  .footer{margin-top:8px;border-top:1px solid var(--line);padding-top:5px;color:#7a8597;font-size:7.5pt;display:flex;justify-content:space-between;gap:10px;}
+  .pill{display:inline-block;font-size:7.8pt;font-weight:800;border-radius:999px;padding:2px 7px;background:#eef2f7;color:#40506a;}
+  .small-note{font-size:8.1pt;color:var(--muted);margin-top:5px;}
+  @page{size:A4;margin:9mm 10mm;}
+  @media print{html,body{background:#fff!important}.page{width:auto;min-height:auto;margin:0;padding:0;background:#fff!important}.hero{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="hero">
+    <div class="eyebrow">ITIM-2 · 分子动力学结果说明</div>
+    <h1>模拟结果与 CD 实验对不上：问题说明与优化路线图</h1>
+    <p class="sub">给项目组的简明版 · 2026-10-30 · 重点不是“软件能不能跑”，而是“结果能不能解释实验”</p>
+    <div class="tags">
+      <span class="tag solid">结论：不是软件 bug</span>
+      <span class="tag">β-折叠 0% vs CD 16.7 / 28%</span>
+      <span class="tag">1.16 bar 太小</span>
+      <span class="tag">恒力 + Bell 是加速实验</span>
+    </div>
+  </div>
+
+  <div class="lead">
+    <div class="lead-main">
+      <b>用户的核心诉求：</b>模拟里看不到 β-折叠，实验里有；常压/加压的差异又像随机噪声；建议用恒力把变化“加速”出来，再用 Bell 模型反推正常条件。
+      <div class="small-note">这不只是软件问题，而是“初始结构 + 实验口径 + 统计样本”三件事没有对齐。</div>
+    </div>
+    <div class="lead-side">
+      <b>先别急着跑 1 µs。</b>当前 Mac 约 58.8 ns/天，1 µs × 3 重复 × 2 条件约需 <b>102 天</b>。先做诊断批次，再决定是否延长或换力场。
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="sec-head"><span class="num">1</span><h2>用户到底在说什么</h2><span class="hint">三个问题，三种不同的“病”</span></div>
+    <div class="grid3">
+      <div class="card">
+        <div class="kicker">问题 1 · 结构对不上</div>
+        <h3>β-折叠：模拟 0%，CD 16.7% / 28%</h3>
+        <p>用户怀疑初始结构没有 β、100 ns 太短、Amber14SB/TIP3P 偏卷曲。</p>
+        <div class="analogy"><b>比喻：</b>CD 像看一锅汤的整体颜色；DSSP 像给每颗食材贴标签。两者可以对照趋势，但不能直接拿百分比相减。</div>
+        <span class="verdict warn">大方向成立，比较方法要修正</span>
+      </div>
+      <div class="card">
+        <div class="kicker">问题 2 · 信号像噪声</div>
+        <h3>常压/加压：一个升、一个降</h3>
+        <p>rep2 加压后 Y702 暴露度升高，rep3 却降低。两次独立重复方向相反。</p>
+        <div class="analogy"><b>比喻：</b>1 bar → 1.16 bar 只多了 0.16 bar，对 1 nm² 的肽合力约 0.002 pN，而室温热噪声约 4 pN。像游泳池里多倒一桶水。</div>
+        <span class="verdict ok">成立：1.16 bar 只能当阴性对照</span>
+      </div>
+      <div class="card">
+        <div class="kicker">问题 3 · 建议加速实验</div>
+        <h3>恒力拉伸 + Bell 模型外推</h3>
+        <p>用不同大小的力拉肽段，记录“多久发生结构变化”；力越大发生越快，再反推小力下的时间。</p>
+        <div class="analogy"><b>比喻：</b>像“加速寿命试验”：把产品加大负荷测试，再推算正常使用时的寿命。</div>
+        <span class="verdict ok">思路成立，但要先做预实验</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="sec-head"><span class="num">2</span><h2>哪些成立，哪些必须澄清</h2><span class="hint">不要被“百分比”和“加压”两个词带偏</span></div>
+    <div class="two-col">
+      <div class="box green">
+        <h3>✓ 成立的部分</h3>
+        <ul>
+          <li>初始结构、模拟时长、力场/水模型都可能是原因。</li>
+          <li>1.16 bar 确实太小，不足以驱动构象变化。</li>
+          <li>重复间趋势相反，说明样本量不够、信号未超过噪声。</li>
+          <li>恒力扫描 + Bell 外推，是合理的“加速实验”路线。</li>
+        </ul>
+      </div>
+      <div class="box amber">
+        <h3>⚠ 必须澄清的部分</h3>
+        <ul>
+          <li><b>CD ≠ DSSP：</b>一个是整体平均，一个是逐帧逐残基；短肽的 β 归属尤其不可靠。</li>
+          <li><b>不能强行造 16.7% β：</b>先把结果放进起点，再证明模拟对得上，是“先射箭再画靶子”。</li>
+          <li><b>加压 ≠ 拉力：</b>1.16 bar 静水压、0.2–0.5 atm 低压、500 pN 恒力拉伸，三者不是一回事。</li>
+          <li><b>单肽 ≠ 聚集：</b>如果 CD 的 β 来自多条肽聚集，只模拟一条 11 肽永远对不上。</li>
+        </ul>
+      </div>
+    </div>
+    <div class="callout warn">
+      <strong>先对齐“加压”的真实含义：</strong>项目文档里已经出现三种写法——确认单写 0.2–0.5 atm、DOCX 写 1 bar vs 1.16 bar、PPT 写 500 pN pull。实验里的“加压”到底是哪一种？不确认这一点，后面的对比没有意义。
+    </div>
+    <div class="reply">
+      <div class="label">给用户的直接答复 · 可直接复制</div>
+      <p>我们复核后认为，您指出的核心问题成立：当前模拟的起点是一条伸展链，1.16 bar 也不足以代表有效加压，因此“β-折叠 0%”不能直接用来反驳 CD。下一步我们先补齐三类数据——原始 CD 谱与拟合误差、实验“加压”的真实数值、完整的 3×2 轨迹；然后用 3–4 种起始结构做诊断批次。若确认起点或采样是主因，再决定延长到 500 ns–1 µs，或转入恒力 + Bell 的加速实验。</p>
+      <div class="no"><b>我们不会：</b>① 直接拿 CD 和 DSSP 百分比相减；② 强行把初始结构捏成 16.7% β；③ 不跑预实验就直接上 1 µs。</div>
+    </div>
+  </div>
+
+  <div class="section" style="page-break-before:always">
+    <div class="sec-head"><span class="num">3</span><h2>我们系统现在到哪</h2><span class="hint">能力不缺，缺的是“科学口径”和“生产级流程”</span></div>
+    <table class="table">
+      <tr><th style="width:23%">能力</th><th style="width:45%">现状</th><th>与用户要求的差距</th></tr>
+      <tr><td>MD 全流程</td><td><span class="yes">已有</span>：建模 → EM → NVT → NPT → 生产 → 分析 → 报告</td><td>流程本身不是瓶颈</td></tr>
+      <tr><td>压力 / 拉力</td><td><span class="yes">已有</span>：静水压、单轴应力、恒力拉伸三种条件</td><td>报告和界面仍容易都叫“加压”</td></tr>
+      <tr><td>力扫描 + Bell</td><td><span class="part">试点级</span>：0/200/600/1200 pN × 2 重复 × 50 ns，带 go/no-go</td><td>不是自动预实验；重复只有 2 次；事件只看首尾距离/螺旋</td></tr>
+      <tr><td>初始结构</td><td><span class="no">直链</span>：当前自动流程用 PyMOL 从序列拉一条伸展链</td><td>不能上传 PDB、不能多起始结构；起点没有 β</td></tr>
+      <tr><td>CD 对照</td><td><span class="no">没有</span>：报告只有 DSSP、SASA、距离等模拟指标</td><td>不能导入 CD 谱、拟合方法和误差</td></tr>
+      <tr><td>统计与收敛</td><td><span class="part">基础</span>：均值 ± SD；2 条重复时不做检验</td><td>缺置信区间、重复一致性、收敛性分析</td></tr>
+      <tr><td>算力</td><td><span class="part">本地</span>：Mac CPU / 单机 GPU 检测</td><td>远程/HPC 未接，1 µs 级计算不现实</td></tr>
+    </table>
+    <div class="callout">
+      <strong>最关键的一条：</strong>当前自动流程不是用 AlphaFold 结构，而是用 <span class="pill">cmd.fab</span> 从序列拉出一条伸展链。起始结构本身就是直链，100 ns 内没有 β-折叠并不奇怪。用户说“初始结构缺 β”，在我们这套系统上确实成立，而且比他说得更直接。
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="sec-head"><span class="num">4</span><h2>还要做哪些功能</h2><span class="hint">按“先修口径、再做生产、最后扩算力”排序</span></div>
+    <div class="roadmap">
+      <div class="phase p0">
+        <div class="ph">P0 · 先把科学口径修对</div>
+        <div class="body">
+          <ul>
+            <li>结构入口：PDB 上传、AlphaFold、多起始结构；记录 pLDDT / 初始 DSSP。</li>
+            <li>CD 对照：导入原始谱/表格、拟合方法、误差；只做区间/趋势对照。</li>
+            <li>条件命名：静水压、单轴应力、恒力拉伸分开写。</li>
+            <li>3+ 重复、均值 ± 置信区间、重复一致性检查。</li>
+          </ul>
+          <div class="time">建议优先，1–2 周</div>
+        </div>
+      </div>
+      <div class="phase p1">
+        <div class="ph">P1 · 力扫描生产化</div>
+        <div class="body">
+          <ul>
+            <li>自动预实验：3–5 档力，按事件数自动选区间。</li>
+            <li>每档 10 次重复可配置。</li>
+            <li>事件支持“β-折叠生成/消失”，不只看首尾距离。</li>
+            <li>生存分析 + Bell / DHS；零事件按删失处理。</li>
+            <li>GUI 暴露 pull group、拉伸轴、恒力/恒速。</li>
+          </ul>
+          <div class="time">建议第二优先，2–4 周</div>
+        </div>
+      </div>
+      <div class="phase p2">
+        <div class="ph">P2 · 采样与算力</div>
+        <div class="body">
+          <ul>
+            <li>多起始结构 + 增强采样（replica exchange / metadynamics）。</li>
+            <li>远程 / HPC / GPU 队列。</li>
+            <li>多肽聚集体系 + 实验约束，验证 CD 的 β 来源。</li>
+          </ul>
+          <div class="time">中期能力建设</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="sec-head"><span class="num">5</span><h2>建议先做的一件事</h2><span class="hint">用诊断批次代替盲目延长</span></div>
+    <div class="callout">
+      <strong>不要直接跑 1 µs。</strong>先做“诊断批次”：3–4 种起始结构（直链、AlphaFold、α-螺旋、β-发夹）× 3 条 × 100 ns，约 2–3 周。看哪种起始结构能自然维持/形成 β；如果所有起始结构都保持卷曲，才说明是力场/采样问题；如果 β-发夹能保持，说明初始结构是关键。
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="big">≈ 7 天</div><div class="small">100 ns × 2 条件 × 2 重复</div></div>
+      <div class="kpi"><div class="big">≈ 51 天</div><div class="small">500 ns × 2 条件 × 3 重复</div></div>
+      <div class="kpi"><div class="big">≈ 102 天</div><div class="small">1 µs × 2 条件 × 3 重复</div></div>
+    </div>
+    <div class="small-note">按当前 Mac 约 58.8 ns/天估算；不含分析、返工和排队时间。上 GPU/集群可显著缩短。</div>
+  </div>
+
+  <div class="section">
+    <div class="sec-head"><span class="num">6</span><h2>需要用户提供的数据</h2><span class="hint">没有这些，无法判断 16.7% / 28% 是否可比</span></div>
+    <div class="two-col">
+      <div class="box">
+        <h3>实验侧</h3>
+        <ul>
+          <li>原始 CD 谱 + 拟合方法 + 误差范围。</li>
+          <li>浓度、缓冲液、温度、比色皿光程；是否有聚集。</li>
+          <li>实验里的“加压”真实数值和装置。</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h3>模拟侧</h3>
+        <ul>
+          <li>明确是 1.16 bar、0.2–0.5 atm，还是 500 pN 拉伸。</li>
+          <li>用户表里 rep1 缺 p1；先补齐 3×2 设计。</li>
+          <li>当前本地仍是 1 ns 快速测试；100 ns 数据先对齐批次。</li>
+          <li>要回答“单肽折叠”，还是“多肽聚集”？</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>依据：项目可行性文档、当前代码状态与用户反馈 HTML。具体数据批次需先对齐。</span>
+    <span>ITIM-2 · MD 结果说明 · 2026-10-30</span>
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,8 +1,8 @@
 ;
 ;	File 'topol.top' was generated
 ;	By user: root (501)
-;	On host: dafeideMacBook-Air.local
-;	At date: Fri Oct  9 17:55:26 2026
+;	On host: 192.168.0.105
+;	At date: Sun Nov  1 20:41:35 2026
 ;
 ;	This is a standalone topology file
 ;
@@ -22,7 +22,7 @@
 
 [ moleculetype ]
 ; Name            nrexcl
-Protein             3
+Protein_chain_A     3
 
 [ atoms ]
 ;   nr       type  resnr residue  atom   cgnr     charge       mass  typeB    chargeB      massB
@@ -1821,7 +1821,7 @@ Protein in water
 
 [ molecules ]
 ; Compound        #mols
-Protein             1
-SOL         6927
-NA               19
-CL               19
+Protein_chain_A     1
+SOL         4904
+NA               14
+CL               14

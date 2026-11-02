@@ -26,17 +26,19 @@ def keepawake_prefix():
     """防休眠前缀命令。
 
     跑 7 天的任务如果被系统睡死，检查点不写、时间全白费。
-    macOS 用 caffeinate；Linux 有 systemd-inhibit 就用它。
+    macOS 用 caffeinate；Linux/WSL 不加前缀（WSL 里 inhibit 会因权限失败）。
     注意：两者都挡不住"合盖休眠"，那要靠电源设置。
     """
     kind = system_kind()
     if kind == MACOS:
         return ["caffeinate", "-i"]
     if kind == "linux":
-        from shutil import which
-        if which("systemd-inhibit"):
-            return ["systemd-inhibit", "--what=idle:sleep", "--why=ITIM-2 MD",
-                    "--mode=block"]
+        # 曾经想用 systemd-inhibit 防休眠，但在 WSL 里普通用户没有 polkit 权限，
+        # 它必然以 "Failed to inhibit: Access denied" 退出（退出码 1），
+        # 而它是命令前缀 —— 一旦失败，整个调度器就起不来。
+        # 所以 Linux/WSL 一律不加前缀：睡眠交给 Windows 电源设置 /
+        # 服务器侧的 systemd 策略（systemctl mask sleep.target）去管。
+        return []
     return []
 
 
@@ -109,7 +111,8 @@ class LaunchdManager(Manager):
                        capture_output=True)
         time.sleep(1)
         p = subprocess.run(["launchctl", "bootstrap", self._domain(), self.plist],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
         if p.returncode != 0:
             raise RuntimeError("launchctl bootstrap 失败：%s %s"
                                % (p.stdout.strip(), p.stderr.strip()))
@@ -121,7 +124,8 @@ class LaunchdManager(Manager):
     def _pid(self):
         try:
             out = subprocess.run(["launchctl", "list"], capture_output=True,
-                                 text=True, timeout=10).stdout
+                                 text=True, encoding="utf-8", errors="replace",
+                                 timeout=10).stdout
         except Exception:
             return None
         for line in out.splitlines():
@@ -157,13 +161,33 @@ class SetsidManager(Manager):
                                  stdin=subprocess.DEVNULL,
                                  cwd=cwd or self.root,
                                  start_new_session=True)     # == setsid
-        with open(self.pidfile, "w") as f:
+        with open(self.pidfile, "w", encoding="utf-8") as f:
             f.write(str(p.pid))
+
+        # 关键：启动后必须确认它真的活着。
+        # 以前写完 pid 就报"已启动"，即使子进程立刻退出（zombie 也能通过
+        # kill(pid,0) 检测），界面就会永远停在"待运行"。
+        time.sleep(1.2)
+        rc = p.poll()
+        if rc is not None:
+            tail = ""
+            try:
+                with open(self.log_path, encoding="utf-8", errors="replace") as f:
+                    tail = "".join(f.readlines()[-25:]).strip()
+            except OSError:
+                pass
+            try:
+                os.remove(self.pidfile)
+            except OSError:
+                pass
+            raise RuntimeError(
+                "后台调度启动后立即退出（退出码 %s）。日志 %s：\n%s"
+                % (rc, self.log_path, tail or "(空)"))
         return "已通过 setsid 脱离终端启动（pid=%d）\n  日志：%s" % (p.pid, self.log_path)
 
     def _pid(self):
         try:
-            with open(self.pidfile) as f:
+            with open(self.pidfile, encoding="utf-8", errors="replace") as f:
                 pid = int((f.read() or "0").strip())
         except Exception:
             return None
@@ -171,9 +195,27 @@ class SetsidManager(Manager):
             return None
         try:
             os.kill(pid, 0)
-            return pid
         except OSError:
             return None
+        # 僵尸进程对 kill(pid,0) 是"可见"的，必须单独判掉，
+        # 否则调度器早死了界面还显示在运行。
+        try:
+            with open("/proc/%d/stat" % pid, encoding="utf-8",
+                      errors="replace") as f:
+                state = f.read().rsplit(")", 1)[1].split()[0]
+            if state == "Z":
+                return None
+        except (OSError, IndexError):
+            pass
+        # 防 pid 复用：确认这个 pid 真的是 mdruns.py
+        try:
+            with open("/proc/%d/cmdline" % pid, "rb") as f:
+                cmd = f.read().replace(b"\0", b" ").decode("utf-8", "replace")
+            if "mdruns.py" not in cmd:
+                return None
+        except OSError:
+            pass
+        return pid
 
     def is_active(self):
         return self._pid() is not None

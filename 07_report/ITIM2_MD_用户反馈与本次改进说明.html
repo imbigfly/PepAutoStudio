@@ -1,0 +1,1533 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ITIM2-MD｜用户反馈与本次改进说明</title>
+  <style>
+    :root {
+      --paper: oklch(96.5% 0.014 82);
+      --paper-deep: oklch(92.5% 0.022 80);
+      --surface: oklch(99.2% 0.005 82);
+      --ink: oklch(22% 0.012 55);
+      --ink-soft: oklch(43% 0.018 55);
+      --ink-faint: oklch(59% 0.016 55);
+      --rule: oklch(82% 0.025 75);
+      --rule-strong: oklch(70% 0.035 70);
+      --accent: oklch(54% 0.17 35);
+      --accent-soft: oklch(91% 0.045 40);
+      --green: oklch(47% 0.095 170);
+      --green-soft: oklch(92% 0.035 170);
+      --amber: oklch(64% 0.13 78);
+      --amber-soft: oklch(94% 0.05 82);
+      --red: oklch(49% 0.17 25);
+      --red-soft: oklch(93% 0.04 28);
+      --blue: oklch(47% 0.09 245);
+      --blue-soft: oklch(93% 0.025 245);
+      --shadow: 0 14px 38px oklch(35% 0.02 70 / 0.08);
+      --serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", serif;
+      --sans: "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --mono: "SFMono-Regular", "Cascadia Code", "Menlo", monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.72;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; }
+    p { margin: 0 0 1em; }
+    strong { font-weight: 700; }
+    em { font-style: normal; color: var(--accent); }
+
+    .page {
+      display: grid;
+      grid-template-columns: 228px minmax(0, 1fr);
+      width: 100%;
+      max-width: 1440px;
+      margin: 0 auto;
+    }
+
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      padding: 40px 24px 28px 34px;
+      border-right: 1px solid var(--rule);
+      display: flex;
+      flex-direction: column;
+      gap: 30px;
+      background: var(--paper);
+      z-index: 4;
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border: 1px solid var(--ink);
+      display: grid;
+      place-items: center;
+      font: 700 13px/1 var(--mono);
+      letter-spacing: .08em;
+    }
+
+    .brand-name {
+      margin-top: 12px;
+      font-family: var(--serif);
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: .04em;
+    }
+
+    .brand-sub {
+      margin-top: 4px;
+      color: var(--ink-faint);
+      font-size: 10.5px;
+      letter-spacing: .055em;
+      white-space: nowrap;
+      text-transform: uppercase;
+    }
+
+    .nav {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 13px;
+    }
+
+    .nav a {
+      display: grid;
+      grid-template-columns: 30px 1fr;
+      gap: 8px;
+      align-items: baseline;
+      padding: 7px 0;
+      color: var(--ink-soft);
+      text-decoration: none;
+      border-bottom: 1px solid transparent;
+      transition: color .18s ease, border-color .18s ease;
+    }
+
+    .nav a:hover,
+    .nav a.active {
+      color: var(--ink);
+      border-color: var(--rule-strong);
+    }
+
+    .nav .n {
+      font: 11px/1 var(--mono);
+      color: var(--accent);
+      letter-spacing: .04em;
+    }
+
+    .sidebar-foot {
+      margin-top: auto;
+      padding-top: 18px;
+      border-top: 1px solid var(--rule);
+      color: var(--ink-faint);
+      font-size: 11px;
+      line-height: 1.7;
+    }
+
+    main {
+      min-width: 0;
+      padding: 54px 64px 90px;
+    }
+
+    .hero {
+      position: relative;
+      padding-bottom: 42px;
+      border-bottom: 1px solid var(--ink);
+    }
+
+    .eyebrow {
+      display: flex;
+      justify-content: space-between;
+      gap: 20px;
+      color: var(--ink-faint);
+      font: 11px/1.5 var(--mono);
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      max-width: 830px;
+      margin: 34px 0 22px;
+      font-family: var(--serif);
+      font-size: clamp(42px, 6vw, 78px);
+      font-weight: 700;
+      line-height: 1.06;
+      letter-spacing: -.045em;
+    }
+
+    h1 em {
+      display: block;
+      color: var(--accent);
+    }
+
+    .lede {
+      max-width: 760px;
+      color: var(--ink-soft);
+      font-size: 20px;
+      line-height: 1.7;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 26px;
+    }
+
+    button,
+    .button {
+      min-height: 44px;
+      padding: 0 18px;
+      border: 1px solid var(--ink);
+      background: transparent;
+      color: var(--ink);
+      font: 600 13px/1 var(--sans);
+      letter-spacing: .02em;
+      cursor: pointer;
+      transition: background .18s ease, color .18s ease;
+    }
+
+    button:hover,
+    .button:hover {
+      background: var(--ink);
+      color: var(--paper);
+    }
+
+    .hero-stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1px;
+      margin-top: 36px;
+      border: 1px solid var(--rule);
+      background: var(--rule);
+    }
+
+    .stat {
+      min-height: 122px;
+      padding: 18px 18px 16px;
+      background: var(--surface);
+    }
+
+    .stat .k {
+      color: var(--ink-faint);
+      font: 10px/1.4 var(--mono);
+      letter-spacing: .09em;
+      text-transform: uppercase;
+    }
+
+    .stat .v {
+      margin-top: 12px;
+      font-family: var(--serif);
+      font-size: 28px;
+      line-height: 1.1;
+      letter-spacing: -.02em;
+    }
+
+    .stat .d {
+      margin-top: 8px;
+      color: var(--ink-faint);
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    section {
+      scroll-margin-top: 24px;
+      padding: 62px 0 20px;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .section-head {
+      display: grid;
+      grid-template-columns: 86px minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+      margin-bottom: 30px;
+    }
+
+    .section-num {
+      padding-top: 8px;
+      color: var(--accent);
+      font: 13px/1 var(--mono);
+      letter-spacing: .1em;
+    }
+
+    h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: clamp(28px, 3.5vw, 44px);
+      line-height: 1.2;
+      letter-spacing: -.035em;
+    }
+
+    .section-intro {
+      max-width: 800px;
+      margin-top: 10px;
+      color: var(--ink-soft);
+      font-size: 16px;
+    }
+
+    .summary-box {
+      display: grid;
+      grid-template-columns: 1.2fr .8fr;
+      gap: 1px;
+      margin: 10px 0 16px;
+      border: 1px solid var(--ink);
+      background: var(--ink);
+    }
+
+    .summary-main {
+      padding: 30px;
+      background: var(--ink);
+      color: var(--paper);
+    }
+
+    .summary-main .label {
+      color: oklch(78% 0.04 78);
+      font: 11px/1.4 var(--mono);
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+
+    .summary-main .judgement {
+      margin-top: 14px;
+      font-family: var(--serif);
+      font-size: clamp(25px, 3vw, 38px);
+      line-height: 1.35;
+      letter-spacing: -.025em;
+    }
+
+    .summary-main .judgement span { color: oklch(77% 0.13 70); }
+
+    .summary-side {
+      display: grid;
+      grid-template-rows: repeat(3, 1fr);
+      gap: 1px;
+      background: var(--rule);
+    }
+
+    .summary-item {
+      padding: 18px 20px;
+      background: var(--surface);
+    }
+
+    .summary-item .t {
+      font-weight: 700;
+      font-size: 14px;
+    }
+
+    .summary-item .b {
+      margin-top: 5px;
+      color: var(--ink-soft);
+      font-size: 13px;
+      line-height: 1.62;
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      padding: 24px;
+      border: 1px solid var(--rule);
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+
+    .card.flat { box-shadow: none; }
+
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      gap: 14px;
+      align-items: flex-start;
+      margin-bottom: 16px;
+    }
+
+    .card h3 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 22px;
+      line-height: 1.35;
+      letter-spacing: -.02em;
+    }
+
+    .card .quote {
+      margin-bottom: 16px;
+      padding: 12px 14px;
+      border: 1px solid var(--rule);
+      background: var(--paper);
+      color: var(--ink-soft);
+      font-size: 13px;
+      line-height: 1.65;
+    }
+
+    .card .plain {
+      margin: 0 0 14px;
+      font-size: 15px;
+      line-height: 1.72;
+    }
+
+    .card .plain strong { color: var(--accent); }
+
+    .mini-note {
+      padding-top: 12px;
+      border-top: 1px solid var(--rule);
+      color: var(--ink-faint);
+      font-size: 12px;
+      line-height: 1.65;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      flex: 0 0 auto;
+      padding: 4px 8px;
+      border: 1px solid currentColor;
+      color: var(--ink-soft);
+      font: 10px/1.3 var(--mono);
+      letter-spacing: .04em;
+      white-space: nowrap;
+    }
+
+    .pill::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .pill.green { color: var(--green); }
+    .pill.amber { color: var(--amber); }
+    .pill.red { color: var(--red); }
+    .pill.blue { color: var(--blue); }
+
+    .quote-mark {
+      font-family: var(--serif);
+      color: var(--accent);
+      font-size: 28px;
+      line-height: 1;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--rule);
+      background: var(--surface);
+    }
+
+    table {
+      width: 100%;
+      min-width: 760px;
+      border-collapse: collapse;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    th,
+    td {
+      padding: 15px 16px;
+      text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    th {
+      background: var(--paper-deep);
+      color: var(--ink-soft);
+      font: 600 11px/1.45 var(--mono);
+      letter-spacing: .05em;
+      text-transform: uppercase;
+    }
+
+    tr:last-child td { border-bottom: 0; }
+
+    td:first-child {
+      color: var(--ink);
+      font-weight: 700;
+    }
+
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .status::before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .status.ok { color: var(--green); }
+    .status.mid { color: var(--amber); }
+    .status.no { color: var(--red); }
+
+    .callout {
+      display: grid;
+      grid-template-columns: 6px minmax(0, 1fr);
+      gap: 18px;
+      margin-top: 18px;
+      padding: 20px 22px;
+      border: 1px solid var(--rule);
+      background: var(--surface);
+    }
+
+    .callout .bar { background: var(--accent); }
+
+    .callout.warn .bar { background: var(--amber); }
+    .callout.bad .bar { background: var(--red); }
+    .callout.good .bar { background: var(--green); }
+
+    .callout h3 {
+      margin: 0 0 6px;
+      font-size: 15px;
+    }
+
+    .callout p {
+      margin: 0;
+      color: var(--ink-soft);
+      font-size: 14px;
+      line-height: 1.72;
+    }
+
+    .before-after {
+      display: grid;
+      grid-template-columns: 1fr 52px 1fr;
+      gap: 0;
+      margin-top: 22px;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .ba-cell {
+      padding: 24px 18px;
+    }
+
+    .ba-cell h3 {
+      margin: 0 0 11px;
+      font: 600 11px/1.4 var(--mono);
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--ink-faint);
+    }
+
+    .ba-cell ul {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .ba-cell li {
+      position: relative;
+      padding: 8px 0 8px 18px;
+      border-bottom: 1px dashed var(--rule);
+      color: var(--ink-soft);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .ba-cell li:last-child { border-bottom: 0; }
+
+    .ba-cell li::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 16px;
+      width: 5px;
+      height: 5px;
+      background: var(--ink-faint);
+    }
+
+    .ba-arrow {
+      display: grid;
+      place-items: center;
+      border-left: 1px solid var(--rule);
+      border-right: 1px solid var(--rule);
+      color: var(--accent);
+      font: 700 18px/1 var(--mono);
+    }
+
+    .mapping {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 26px;
+    }
+
+    .map-item {
+      position: relative;
+      padding: 18px 18px 18px 48px;
+      border: 1px solid var(--rule);
+      background: var(--surface);
+    }
+
+    .map-item .num {
+      position: absolute;
+      left: 16px;
+      top: 18px;
+      color: var(--accent);
+      font: 12px/1 var(--mono);
+    }
+
+    .map-item h4 {
+      margin: 0 0 8px;
+      font-size: 14px;
+    }
+
+    .map-item p {
+      margin: 0;
+      color: var(--ink-soft);
+      font-size: 12px;
+      line-height: 1.62;
+    }
+
+    .timeline {
+      margin-top: 18px;
+      border-left: 1px solid var(--rule-strong);
+    }
+
+    .timeline-item {
+      position: relative;
+      padding: 0 0 26px 28px;
+    }
+
+    .timeline-item:last-child { padding-bottom: 0; }
+
+    .timeline-item::before {
+      content: "";
+      position: absolute;
+      left: -5px;
+      top: 8px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--paper);
+      border: 1px solid var(--accent);
+    }
+
+    .timeline-item h3 {
+      margin: 0 0 5px;
+      font-size: 16px;
+    }
+
+    .timeline-item p {
+      margin: 0;
+      color: var(--ink-soft);
+      font-size: 13px;
+      line-height: 1.68;
+    }
+
+    .checklist {
+      display: grid;
+      gap: 1px;
+      margin-top: 20px;
+      border: 1px solid var(--rule);
+      background: var(--rule);
+    }
+
+    .check-row {
+      display: grid;
+      grid-template-columns: 28px minmax(0, 1fr) 150px;
+      gap: 14px;
+      align-items: start;
+      padding: 16px 18px;
+      background: var(--surface);
+    }
+
+    .check-row input {
+      width: 16px;
+      height: 16px;
+      margin: 4px 0 0;
+      accent-color: var(--accent);
+    }
+
+    .check-row .q {
+      font-weight: 700;
+      font-size: 14px;
+      line-height: 1.55;
+    }
+
+    .check-row .why {
+      margin-top: 4px;
+      color: var(--ink-soft);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .check-row .who {
+      color: var(--ink-faint);
+      font: 10px/1.5 var(--mono);
+      letter-spacing: .03em;
+      text-align: right;
+    }
+
+    .decision {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 22px;
+    }
+
+    .decision-card {
+      min-height: 170px;
+      padding: 18px;
+      border: 1px solid var(--rule);
+      background: var(--surface);
+    }
+
+    .decision-card .if {
+      color: var(--ink-faint);
+      font: 10px/1.4 var(--mono);
+      letter-spacing: .09em;
+      text-transform: uppercase;
+    }
+
+    .decision-card h3 {
+      margin: 10px 0 8px;
+      font-family: var(--serif);
+      font-size: 19px;
+      line-height: 1.35;
+    }
+
+    .decision-card p {
+      margin: 0;
+      color: var(--ink-soft);
+      font-size: 12px;
+      line-height: 1.65;
+    }
+
+    .evidence {
+      display: grid;
+      grid-template-columns: 1.25fr .75fr;
+      gap: 16px;
+      margin-top: 18px;
+    }
+
+    .evidence-block {
+      padding: 22px;
+      border: 1px solid var(--rule);
+      background: var(--surface);
+    }
+
+    .evidence-block h3 {
+      margin: 0 0 14px;
+      font-size: 15px;
+    }
+
+    .evidence-list {
+      display: grid;
+      gap: 10px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .evidence-list li {
+      display: grid;
+      grid-template-columns: 112px minmax(0, 1fr);
+      gap: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px dashed var(--rule);
+      color: var(--ink-soft);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .evidence-list li:last-child {
+      padding-bottom: 0;
+      border-bottom: 0;
+    }
+
+    .evidence-list .k {
+      color: var(--ink-faint);
+      font: 10px/1.6 var(--mono);
+      letter-spacing: .03em;
+    }
+
+    .file-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    .file-list li {
+      padding: 8px 0;
+      border-bottom: 1px solid var(--rule);
+      color: var(--ink-soft);
+    }
+
+    .file-list li:last-child { border-bottom: 0; }
+
+    .file-list code {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--ink);
+      overflow-wrap: anywhere;
+    }
+
+    .final-note {
+      margin-top: 22px;
+      padding: 24px;
+      border: 1px solid var(--ink);
+      background: var(--paper-deep);
+    }
+
+    .final-note .k {
+      color: var(--accent);
+      font: 10px/1.4 var(--mono);
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+
+    .final-note p {
+      margin: 10px 0 0;
+      font-family: var(--serif);
+      font-size: clamp(20px, 2.4vw, 28px);
+      line-height: 1.55;
+      letter-spacing: -.02em;
+    }
+
+    footer {
+      padding: 26px 0 0;
+      color: var(--ink-faint);
+      font-size: 11px;
+      line-height: 1.7;
+    }
+
+    .muted { color: var(--ink-faint); }
+    .nowrap { white-space: nowrap; }
+
+    @media (max-width: 1080px) {
+      .page { grid-template-columns: 1fr; }
+      .sidebar {
+        position: static;
+        height: auto;
+        min-width: 0;
+        padding: 18px 22px;
+        border-right: 0;
+        border-bottom: 1px solid var(--rule);
+        display: block;
+      }
+      .sidebar-head { display: flex; align-items: center; gap: 12px; }
+      .brand-name { margin: 0; }
+      .brand-sub { display: none; }
+      .nav {
+        flex-direction: row;
+        overflow-x: auto;
+        gap: 2px;
+        margin-top: 14px;
+        padding-bottom: 2px;
+      }
+      .nav a { grid-template-columns: auto; padding: 8px 12px 8px 0; flex: 0 0 auto; }
+      .nav .n { display: none; }
+      .sidebar-foot { display: none; }
+      main { padding: 34px 22px 70px; }
+      .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .summary-box { grid-template-columns: 1fr; }
+      .cards { grid-template-columns: 1fr; }
+      .mapping { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .decision { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .evidence { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 640px) {
+      main { padding: 26px 16px 56px; }
+      .hero-actions .button { flex: 1 1 100%; display: grid; place-items: center; }
+      .eyebrow { flex-direction: column; gap: 6px; }
+      h1 { font-size: 42px; }
+      .lede { font-size: 17px; }
+      .hero-stats { grid-template-columns: 1fr; }
+      .section-head { grid-template-columns: 1fr; gap: 8px; }
+      .section-num { padding-top: 0; }
+      .before-after { grid-template-columns: 1fr; }
+      .ba-arrow { min-height: 42px; border: 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+      .mapping { grid-template-columns: 1fr; }
+      .decision { grid-template-columns: 1fr; }
+      .check-row { grid-template-columns: 24px minmax(0, 1fr); }
+      .check-row .who { grid-column: 2; text-align: left; }
+      .evidence-list li { grid-template-columns: 1fr; gap: 2px; }
+    }
+
+    @media print {
+      :root { --paper: #fff; --surface: #fff; --paper-deep: #f3f1ec; }
+      @page { size: A4; margin: 16mm; }
+      body { font-size: 11pt; }
+      .page { display: block; max-width: none; }
+      .sidebar, .hero-actions, .nav { display: none !important; }
+      main { padding: 0; }
+      section { break-before: page; break-inside: auto; padding: 28px 0 8px; }
+      .section-head { break-after: avoid; }
+      table { min-width: 0; font-size: 8.8pt; line-height: 1.42; }
+      th, td { padding: 7px 8px; }
+      tr { break-inside: avoid; }
+      .card, .table-wrap, .summary-box, .callout, .mapping, .decision-card, .evidence-block, .final-note {
+        box-shadow: none;
+        break-inside: avoid;
+      }
+      a { text-decoration: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <div class="brand-mark">IM</div>
+        <div>
+          <div class="brand-name">肽省心</div>
+          <div class="brand-sub">ITIM2-MD · Brief</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="报告目录">
+        <a href="#summary" class="active"><span class="n">00</span><span>一页看懂</span></a>
+        <a href="#problems"><span class="n">01</span><span>用户说了什么</span></a>
+        <a href="#feasibility"><span class="n">02</span><span>可行与不可行</span></a>
+        <a href="#changes"><span class="n">03</span><span>本次改了什么</span></a>
+        <a href="#missing"><span class="n">04</span><span>还没做什么</span></a>
+        <a href="#confirm"><span class="n">05</span><span>需要你确认</span></a>
+        <a href="#next"><span class="n">06</span><span>下一步怎么走</span></a>
+        <a href="#evidence"><span class="n">07</span><span>验收与依据</span></a>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div>业务说明版</div>
+        <div>2026-11-01</div>
+        <div>不替代科研论文结论</div>
+      </div>
+    </aside>
+
+    <main>
+      <header class="hero" id="top">
+        <div class="eyebrow">
+          <span>ITIM2-MD / 用户反馈复盘</span>
+          <span>2026-11-01 · v1.0</span>
+        </div>
+        <h1>不是算错了，<em>是三把尺子没对齐。</em></h1>
+        <p class="lede">用户表面上在问“为什么模拟没有 β-折叠”。深一层看，其实同时在问三件事：我们从什么结构出发、CD 和 DSSP 能不能直接比、两三条重复能不能证明一个趋势。</p>
+
+        <div class="hero-actions">
+          <button type="button" onclick="window.print()">打印 / 保存为 PDF</button>
+          <a class="button" href="#confirm">直接看需要确认的事项</a>
+        </div>
+
+        <div class="hero-stats" aria-label="关键数字">
+          <div class="stat">
+            <div class="k">用户现象</div>
+            <div class="v">0% vs 16.7%</div>
+            <div class="d">模拟 β 接近 0；CD 常压 16.7%，加压 28%。</div>
+          </div>
+          <div class="stat">
+            <div class="k">力学口径</div>
+            <div class="v">0.16 bar</div>
+            <div class="d">1.16 bar 只比常压高 0.16 bar，不是强压缩。</div>
+          </div>
+          <div class="stat">
+            <div class="k">统计底线</div>
+            <div class="v">3 条重复</div>
+            <div class="d">少于 3 条独立重复，不轻易谈趋势和置信区间。</div>
+          </div>
+          <div class="stat">
+            <div class="k">诊断批次</div>
+            <div class="v">1.2 µs</div>
+            <div class="d">4 种结构 × 3 重复 × 100 ns，先判因，不盲目跑 1 µs。</div>
+          </div>
+        </div>
+      </header>
+
+      <section id="summary">
+        <div class="section-head">
+          <div class="section-num">00 / SUMMARY</div>
+          <div>
+            <h2>一页看懂</h2>
+            <p class="section-intro">这次交付的重点，不是把报告排版得更漂亮，而是让“输入、口径、样本、结论”四件事能互相对上。</p>
+          </div>
+        </div>
+
+        <div class="summary-box">
+          <div class="summary-main">
+            <div class="label">一句话判断</div>
+            <div class="judgement">这更像<span>“起点、尺子、样本”</span>没对齐，而不是软件把数字算错了。</div>
+          </div>
+          <div class="summary-side">
+            <div class="summary-item">
+              <div class="t">起点不对</div>
+              <div class="b">直链本身没有 β。像把一根直铁丝放进盒子里摇，不能保证它自己折成纸鹤。</div>
+            </div>
+            <div class="summary-item">
+              <div class="t">尺子不同</div>
+              <div class="b">CD 是整个样品的光学信号；DSSP 是每条轨迹、每一帧的氢键分类。二者不能直接相减。</div>
+            </div>
+            <div class="summary-item">
+              <div class="t">样本不足</div>
+              <div class="b">2–3 条轨迹的方向不一致，可能只是涨落。像三个学生考试差几分，不能代表全班。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="callout good">
+          <div class="bar"></div>
+          <div>
+            <h3>本次已经补上的底层能力</h3>
+            <p>结构来源可追溯、CD 实验口径可登记、报告只认真实批次、生产段 QC 自动生成、重复统计有置信区间、力扫描能统计 β 生成/消失并处理删失与拟合不确定度。</p>
+          </div>
+        </div>
+
+        <div class="callout warn">
+          <div class="bar"></div>
+          <div>
+            <h3>但现在还不能说“已经找到原因”</h3>
+            <p>诊断批次还没有真正跑；α-螺旋和 β-发夹两个同序列对照结构尚未提供。因此，0% β 到底主要来自初始结构、力场、采样还是聚集，仍需实验验证。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="problems">
+        <div class="section-head">
+          <div class="section-num">01 / PROBLEMS</div>
+          <div>
+            <h2>用户到底说了什么问题？</h2>
+            <p class="section-intro">把专业词拿掉，用户其实提出了四个“对不上”的问题，外加一个我们内部查到的批次问题。</p>
+          </div>
+        </div>
+
+        <div class="cards">
+          <article class="card">
+            <div class="card-top">
+              <h3>问题一：模拟里几乎没有 β，CD 却说有</h3>
+              <span class="pill red">核心矛盾</span>
+            </div>
+            <div class="quote">“DSSP 里 β 折叠几乎始终是 0%，但 CD 实验常压 16.7%、加压 28%。”</div>
+            <p class="plain"><strong>通俗解释：</strong>这像把一根直铁丝放进盒子里摇 100 纳秒，然后期待它自己折成一只纸鹤。局部可能会弯，但很难保证形成稳定、成片的 β-折叠。</p>
+            <p class="plain">更关键的是，CD 和 DSSP 不是同一把尺子。CD 更像“体脂秤的体脂率”，DSSP 更像“体重秤的公斤数”。都描述身体，但不能直接做减法。</p>
+            <div class="mini-note">现有线索：AlphaFold 目标模型 pLDDT 均值约 36.65，初始 DSSP 基本全是 coil。这支持“该区域本来偏无序”，但不能单独定因。</div>
+          </article>
+
+          <article class="card">
+            <div class="card-top">
+              <h3>问题二：同一加压实验，两次结果方向相反</h3>
+              <span class="pill amber">统计问题</span>
+            </div>
+            <div class="quote">“rep2 加压后 Y702 SASA 升高，rep3 加压后反而降低。”</div>
+            <p class="plain"><strong>通俗解释：</strong>像三个学生考试，一个高两分、一个低两分。不能挑其中一个人说“全班进步了”。</p>
+            <p class="plain">rep2 从 178±39 到 201±26，变化约 +23；rep3 从 181±24 到 175±25，变化约 -6。两组变化都落在自身波动范围内，当前不能证明这是压力造成的。</p>
+            <div class="mini-note">业务判断：需要更多独立重复、置信区间和重复间一致性，而不是继续解释单条轨迹的方向。</div>
+          </article>
+
+          <article class="card">
+            <div class="card-top">
+              <h3>问题三：1.16 bar 加压与恒力 SMD 不是一回事</h3>
+              <span class="pill red">口径问题</span>
+            </div>
+            <div class="quote">“1.16 bar 加压能不能解释 CD 的 β 变化？恒力 SMD + Bell 外推是不是更合适？”</div>
+            <p class="plain"><strong>通俗解释：</strong>静水压像把样品放进深水，四面八方均匀挤压；单轴应力像用夹具固定一个方向压缩；恒力拉伸像拉住肽段两端往外拽。</p>
+            <p class="plain">1.16 bar 只比常压高 0.16 bar，对 11 肽的合力约 0.008–0.03 pN，基本埋在热噪声里，应作为阴性对照。200–1200 pN 是机械加速实验，不是生理压力。</p>
+            <div class="mini-note">业务判断：1.16 bar 不能拿来解释 28% 的 β；恒力扫描可以用于机理探索，但不能直接外推成生理结论。</div>
+          </article>
+
+          <article class="card">
+            <div class="card-top">
+              <h3>问题四：100 ns 不够，是否要跑到 500 ns–1 µs？</h3>
+              <span class="pill blue">有条件可行</span>
+            </div>
+            <div class="quote">“如果 100 ns 太短，是否应该延长到 500 ns–1 µs，并配合 3 次独立重复？”</div>
+            <p class="plain"><strong>通俗解释：</strong>这像用 10 秒短视频判断一部两小时电影。延长观察时间有价值，但如果一开始拿错了片子，延长只会更贵。</p>
+            <p class="plain">所以不建议一上来直接跑 1 µs。先做小规模诊断批次，确认差异来自起点、力场、采样还是聚集，再决定把算力花在哪里。</p>
+            <div class="mini-note">业务判断：延长采样可行，但应建立在结构诊断和统计设计之后。</div>
+          </article>
+        </div>
+
+        <div class="callout bad">
+          <div class="bar"></div>
+          <div>
+            <h3>我们内部还查到一个“批次对不上”的问题</h3>
+            <p>旧报告写的是 100 ns × 2 条件 × 2 重复，但当前工作区实际是 1.0 ns × 1 条件 × 1 重复。这像拿 A 班的成绩单去解释 B 班的考试。现在报告只认实际 <code>run_meta</code> 和 manifest，当前配置不一致时会明确警告。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="feasibility">
+        <div class="section-head">
+          <div class="section-num">02 / FEASIBILITY</div>
+          <div>
+            <h2>哪些可行，哪些不可行？</h2>
+            <p class="section-intro">结论很简单：把问题拆开验证是可行的；直接把模拟结果“调成” 16.7% 是不可行的。</p>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>建议 / 做法</th>
+                <th>判断</th>
+                <th>为什么</th>
+                <th>我们怎么处理</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>明确初始结构来源</td>
+                <td><span class="status ok">可行 · 已做</span></td>
+                <td>起点决定后续能观察到什么。直链、AlphaFold、实验结构不能混着说。</td>
+                <td>支持伸展链、AlphaFold、上传 PDB/CIF；记录 SHA、pLDDT、缺失残基和初始 DSSP；不再静默回退直链。</td>
+              </tr>
+              <tr>
+                <td>先跑四种结构的诊断批次</td>
+                <td><span class="status ok">可行 · 待执行</span></td>
+                <td>用直链、AlphaFold、α-螺旋、β-发夹做对照，能逐项排除原因。</td>
+                <td>已生成 4 × 3 × 100 ns、共 1.2 µs 的诊断计划；缺合法螺旋/发夹结构。</td>
+              </tr>
+              <tr>
+                <td>默认至少 3 条独立重复</td>
+                <td><span class="status ok">可行 · 已做</span></td>
+                <td>单条轨迹无法区分真实效应和随机涨落。</td>
+                <td>新配置默认 3 条；少于 3 条只报范围，不伪造 95% CI。</td>
+              </tr>
+              <tr>
+                <td>CD 数据与模拟做对照</td>
+                <td><span class="status mid">有条件可行</span></td>
+                <td>必须知道 CD 的拟合方法、参考集、浓度、缓冲液、温度、光程和聚集状态。</td>
+                <td>已支持导入和登记；不自动反卷积，不把 CD% 与 DSSP% 相减。</td>
+              </tr>
+              <tr>
+                <td>恒力 SMD + Bell 外推</td>
+                <td><span class="status mid">有条件可行</span></td>
+                <td>需要足够事件、足够重复和合理力区间；高力是加速实验，不是生理压力。</td>
+                <td>已支持 β 生成/消失等事件、删失、生存曲线、Bell/DHS 拟合；事件不足只报速率上限。</td>
+              </tr>
+              <tr>
+                <td>延长到 500 ns–1 µs</td>
+                <td><span class="status mid">有条件可行</span></td>
+                <td>采样更长有价值，但算力大；如果起点错误，延长可能只是更贵的错误。</td>
+                <td>放在诊断批次之后，根据结果决定。</td>
+              </tr>
+              <tr>
+                <td>用 1.16 bar 解释 β 升高</td>
+                <td><span class="status no">不可行</span></td>
+                <td>只比常压高 0.16 bar，合力远低于热噪声，不能承担主要解释。</td>
+                <td>界面和报告明确标注为阴性对照。</td>
+              </tr>
+              <tr>
+                <td>强行构造“16.7% β”的初始结构</td>
+                <td><span class="status no">不可行</span></td>
+                <td>这是用实验答案反向造输入，跑出来像 CD 也不能证明机理。</td>
+                <td>诊断计划明确禁止；β-发夹只作为对照，不作为“调参答案”。</td>
+              </tr>
+              <tr>
+                <td>直接做 CD% − DSSP%</td>
+                <td><span class="status no">不可行</span></td>
+                <td>两个测量对象、采样尺度和误差来源都不同。</td>
+                <td>报告只做趋势、区间和口径对照，不做百分比减法。</td>
+              </tr>
+              <tr>
+                <td>用 2 条重复做 Bell 外推</td>
+                <td><span class="status no">不可行</span></td>
+                <td>事件数少、删失多，参数不确定度会大到无法解释。</td>
+                <td>宁可报“数据不足 / 速率上限”，也不强行给结论。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="changes">
+        <div class="section-head">
+          <div class="section-num">03 / CHANGES</div>
+          <div>
+            <h2>本次项目改了哪些功能？</h2>
+            <p class="section-intro">不是单纯“加了几张表”，而是把科研结论需要的四个底座补齐：结构、实验、批次、统计。</p>
+          </div>
+        </div>
+
+        <div class="before-after">
+          <div class="ba-cell">
+            <h3>改造前</h3>
+            <ul>
+              <li>可能静默使用直链，来源说不清。</li>
+              <li>报告里的时长/条件可能与实际批次混用。</li>
+              <li>生产段 QC 要手工跑 <code>gmx energy</code>。</li>
+              <li>1–2 条重复也可能被当成趋势。</li>
+              <li>力扫描只看两个事件，Bell 拟合没有不确定度。</li>
+              <li>CD 实验没有入口，容易被误当成可直接相减的数字。</li>
+            </ul>
+          </div>
+          <div class="ba-arrow">→</div>
+          <div class="ba-cell">
+            <h3>改造后</h3>
+            <ul>
+              <li>结构来源必须显式选择，缺文件或序列不匹配直接停止。</li>
+              <li>报告只认实际 <code>run_meta</code> 与 manifest，错位会警告。</li>
+              <li>生产段 QC 自动进入报告；重复统计给出 CI 或明确“不足”。</li>
+              <li>β 生成/消失、Rg、接触丢失等事件可统计，支持删失和生存曲线。</li>
+              <li>CD 可登记原始谱与实验口径，但不做自动反卷积，也不做百分比减法。</li>
+              <li>界面明确区分静水压、单轴应力和恒力拉伸。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="mapping">
+          <div class="map-item">
+            <span class="num">01</span>
+            <h4>结构来源管理</h4>
+            <p>对应“为什么初始结构没有 β”。支持 AlphaFold、上传结构和显式直链；记录 pLDDT、初始 DSSP、缺失残基和文件指纹。</p>
+          </div>
+          <div class="map-item">
+            <span class="num">02</span>
+            <h4>CD 实验口径登记</h4>
+            <p>对应“CD 与 DSSP 为什么差这么大”。导入原始谱与元数据，缺项明确告警；不做不可靠的自动反卷积。</p>
+          </div>
+          <div class="map-item">
+            <span class="num">03</span>
+            <h4>批次与数据溯源</h4>
+            <p>对应“报告和实际数据对不上”。报告的时长、条件、重复数只来自实际运行记录，配置错位会显示警告。</p>
+          </div>
+          <div class="map-item">
+            <span class="num">04</span>
+            <h4>生产段 QC 与统计</h4>
+            <p>对应“重复方向相反”。自动读取 .edr，计算温度、压强、密度、漂移、自相关、有效样本量和重复间 CI。</p>
+          </div>
+          <div class="map-item">
+            <span class="num">05</span>
+            <h4>力扫描事件体系</h4>
+            <p>对应“恒力 SMD + Bell 外推”。增加 β 生成/消失等事件，持续门槛 1 ns；无事件轨迹按删失处理。</p>
+          </div>
+          <div class="map-item">
+            <span class="num">06</span>
+            <h4>力扫描拟合与判断</h4>
+            <p>Bell/DHS 输出参数和置信区间；事件不足时只报速率上限，不强行外推。</p>
+          </div>
+          <div class="map-item">
+            <span class="num">07</span>
+            <h4>界面防错</h4>
+            <p>三种力学条件分开显示；1.16 bar 标注为阴性对照；结果页直接显示批次、结构来源与 CD 状态。</p>
+          </div>
+          <div class="map-item">
+            <span class="num">08</span>
+            <h4>结构诊断计划</h4>
+            <p>自动生成 4 种结构 × 3 重复 × 100 ns 的方案，并明确禁止为了匹配 CD 而反向构造初始结构。</p>
+          </div>
+          <div class="map-item">
+            <span class="num">09</span>
+            <h4>默认统计底线</h4>
+            <p>新配置默认 3 条独立重复；当前 1 ns 演示批次保持不变，不会被悄悄改成“可发表批次”。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="missing">
+        <div class="section-head">
+          <div class="section-num">04 / GAPS</div>
+          <div>
+            <h2>还有哪些没有做？为什么？</h2>
+            <p class="section-intro">没有做的部分，不是“忘了”，而是要么缺输入，要么算力成本高，要么必须先有诊断结果才能决定怎么做。</p>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>未完成事项</th>
+                <th>状态</th>
+                <th>为什么现在不做 / 不能做</th>
+                <th>需要什么才能继续</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>真正执行 1.2 µs 诊断批次</td>
+                <td><span class="status mid">待执行</span></td>
+                <td>计划已生成，但还缺同序列 α-螺旋和 β-发夹结构；1.2 µs 是周级算力，不应无确认直接开跑。</td>
+                <td>两个合法结构文件 + 算力窗口确认。</td>
+              </tr>
+              <tr>
+                <td>当前批次的结构来源清单</td>
+                <td><span class="status mid">待生成</span></td>
+                <td>当前 1 ns 演示批次早于本次改造，<code>structure_source.json</code> 尚未生成。</td>
+                <td>确认是否重建体系；下一次真实构建会自动写入。</td>
+              </tr>
+              <tr>
+                <td>导入完整 CD 原始数据</td>
+                <td><span class="status mid">模块已就绪</span></td>
+                <td>代码能登记，但没有用户的原始谱和拟合口径，不能凭空补默认值。</td>
+                <td>原始谱、单位、拟合方法、参考集、浓度、缓冲液、温度、光程、聚集状态。</td>
+              </tr>
+              <tr>
+                <td>重算用户原来的 3 条轨迹</td>
+                <td><span class="status mid">缺原始文件</span></td>
+                <td>没有拓扑、TPR、日志和轨迹，无法确认原批次到底怎么跑的。</td>
+                <td>原批次的轨迹、拓扑、TPR、日志和 run_meta。</td>
+              </tr>
+              <tr>
+                <td>多肽聚集 / 高浓度体系</td>
+                <td><span class="status no">P2 未做</span></td>
+                <td>CD 的 β 可能来自分子间折叠，但当前系统主要模拟单条肽；聚集体系会显著增加规模和解释难度。</td>
+                <td>实验浓度/聚集证据、体系设计、更多算力和新的分析口径。</td>
+              </tr>
+              <tr>
+                <td>增强采样与 HPC/GPU 队列</td>
+                <td><span class="status no">P2 未做</span></td>
+                <td>replica exchange、metadynamics、umbrella sampling 都是独立的大工程，不应塞进本轮 P0 修复。</td>
+                <td>明确科研目标、方法选择、算力预算和验证方案。</td>
+              </tr>
+              <tr>
+                <td>从力扫描自动选定合理力区间</td>
+                <td><span class="status mid">未做自动决策</span></td>
+                <td>目前有试点预设，但“根据事件数自动决定下一档力”需要先有试点数据。</td>
+                <td>先跑 0/200/600/1200 pN 试点，观察事件出现时间。</td>
+              </tr>
+              <tr>
+                <td>恒速拉伸模式</td>
+                <td><span class="status mid">未开放</span></td>
+                <td>当前已支持恒力和几何/轴向选择；恒速模式不是本轮核心，且会引入另一套分析口径。</td>
+                <td>确认是否需要恒速 SMD，以及速度与弹簧常数设计。</td>
+              </tr>
+              <tr>
+                <td>模拟 CD / 实验约束拟合</td>
+                <td><span class="status no">P2 未做</span></td>
+                <td>需要可靠的 CD 反卷积、参考集和误差模型，否则容易把拟合误差当成生物结论。</td>
+                <td>完整 CD 数据、参考谱、拟合方法和独立验证集。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout warn">
+          <div class="bar"></div>
+          <div>
+            <h3>为什么不能直接跑 1 µs？</h3>
+            <p>因为 1 µs 很贵，但它只回答“更长时间会不会变”，不回答“为什么一开始没有 β”。先用 1.2 µs 的四臂诊断把原因拆开，后续算力才不会花错地方。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="confirm">
+        <div class="section-head">
+          <div class="section-num">05 / CONFIRM</div>
+          <div>
+            <h2>哪些需要你再次确认？</h2>
+            <p class="section-intro">下面这些不是“技术细节”，而是会直接改变结论的业务输入。勾选只用于本页记录，不会自动改项目配置。</p>
+          </div>
+        </div>
+
+        <div class="checklist">
+          <label class="check-row">
+            <input type="checkbox">
+            <span>
+              <span class="q">1.16 bar 是绝对压强，还是表压？</span>
+              <span class="why">如果是表压，实际绝对压强约 2.16 bar，合力和解释都会不同。</span>
+            </span>
+            <span class="who">实验口径 · 必确认</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox">
+            <span>
+              <span class="q">CD 原始谱、单位、拟合方法和参考集能否提供？</span>
+              <span class="why">没有这些，只能做形状和峰位对照，不能把 16.7%/28% 当作可直接比较的“真值”。</span>
+            </span>
+            <span class="who">实验数据 · 必确认</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox">
+            <span>
+              <span class="q">CD 样品的浓度、缓冲液、温度、光程和聚集状态是什么？</span>
+              <span class="why">CD 的 β 信号可能来自分子间折叠；不确认聚集状态，就无法判断模拟对象是否一致。</span>
+            </span>
+            <span class="who">实验数据 · 必确认</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox">
+            <span>
+              <span class="q">用户反馈的 rep1/rep2/rep3 原始批次能否提供？</span>
+              <span class="why">需要轨迹、拓扑、TPR、日志和 run_meta；没有原始文件，无法复核重复一致性和批次口径。</span>
+            </span>
+            <span class="who">原始批次 · 必确认</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox">
+            <span>
+              <span class="q">当时模拟的到底是什么：单条 11 肽、全长蛋白，还是多肽聚集体？</span>
+              <span class="why">物理对象不同，CD 和 DSSP 的对照关系就不同。单肽的 β 和聚集体的 β 不能混为一谈。</span>
+            </span>
+            <span class="who">体系定义 · 必确认</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox">
+            <span>
+              <span class="q">AlphaFold 用的是哪个模型编号？端基和质子化状态是什么？</span>
+              <span class="why">模型版本、缺失残基和端基处理都会改变初始结构与后续动力学。</span>
+            </span>
+            <span class="who">结构输入 · 必确认</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox">
+            <span>
+              <span class="q">能否提供同序列的合法 α-螺旋和 β-发夹结构文件？</span>
+              <span class="why">诊断计划已有两个分支因缺结构处于 <code>needs_input</code>；不能用随意构造的结构替代。</span>
+            </span>
+            <span class="who">诊断输入 · 必确认</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox">
+            <span>
+              <span class="q">是否确认启动 1.2 µs 诊断批次，并给出可用算力窗口？</span>
+              <span class="why">这是周级任务，不是点一下马上出结果；需要确认优先级和交付时间。</span>
+            </span>
+            <span class="who">执行计划 · 必确认</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox">
+            <span>
+              <span class="q">本次目标是“解释差异”，还是“形成可发表机理结论”？</span>
+              <span class="why">目标不同，重复数、采样长度、验证实验和报告口径都会不同。</span>
+            </span>
+            <span class="who">业务目标 · 必确认</span>
+          </label>
+        </div>
+      </section>
+
+      <section id="next">
+        <div class="section-head">
+          <div class="section-num">06 / NEXT</div>
+          <div>
+            <h2>下一步怎么走？</h2>
+            <p class="section-intro">建议把“争论结论”改成“做一个小实验把原因拆开”。四种起始结构就是四个探针。</p>
+          </div>
+        </div>
+
+        <div class="timeline">
+          <div class="timeline-item">
+            <h3>第一步：补齐两个对照结构</h3>
+            <p>提供同序列 α-螺旋和 β-发夹结构。系统只接受合法结构，不为匹配 CD 而反向构造“16.7% β”。</p>
+          </div>
+          <div class="timeline-item">
+            <h3>第二步：跑 4 × 3 × 100 ns 诊断批次</h3>
+            <p>直链、AlphaFold、α-螺旋、β-发夹，各自 3 条独立重复，共 1.2 µs。全部使用同一力场、水模型、温度、离子强度和 1 bar 条件。</p>
+          </div>
+          <div class="timeline-item">
+            <h3>第三步：按结果决定是否加长或换方法</h3>
+            <p>只有确认是采样不足，才值得投入 500 ns–1 µs；只有确认与聚集有关，才值得搭建多肽体系。</p>
+          </div>
+        </div>
+
+        <div class="decision" aria-label="诊断结果判读">
+          <div class="decision-card">
+            <div class="if">结果 A</div>
+            <h3>四种结构都保持卷曲</h3>
+            <p>更像力场、采样或内在无序问题。下一步应检查力场与采样，而不是继续调初始结构。</p>
+          </div>
+          <div class="decision-card">
+            <div class="if">结果 B</div>
+            <h3>β-发夹能维持 β</h3>
+            <p>说明初始结构很关键。直链的 0% β 不能代表真实肽段行为。</p>
+          </div>
+          <div class="decision-card">
+            <div class="if">结果 C</div>
+            <h3>只有多肽/高浓度体系出现 β</h3>
+            <p>支持 CD 的 β 可能来自分子间折叠。此时单肽模拟本身就不是同一个物理对象。</p>
+          </div>
+          <div class="decision-card">
+            <div class="if">结果 D</div>
+            <h3>AlphaFold 结构也保持无序</h3>
+            <p>与 pLDDT ≈ 36.65、初始 DSSP 全 coil 一致，支持“该区域偏内在无序”的判断。</p>
+          </div>
+        </div>
+
+        <div class="final-note">
+          <div class="k">建议的决策原则</div>
+          <p>先确认“为什么没有 β”，再决定“要不要跑到 1 µs”。不要用更长的模拟掩盖错误的起点，也不要用一个刚好的初始结构替代机理证明。</p>
+        </div>
+      </section>
+
+      <section id="evidence">
+        <div class="section-head">
+          <div class="section-num">07 / EVIDENCE</div>
+          <div>
+            <h2>本次验收与依据</h2>
+            <p class="section-intro">本报告的业务结论以当前代码、实际批次和诊断计划为依据；测试通过不等于科学问题已经解决。</p>
+          </div>
+        </div>
+
+        <div class="evidence">
+          <div class="evidence-block">
+            <h3>当前状态</h3>
+            <ul class="evidence-list">
+              <li><span class="k">当前批次</span><span>1.0 ns × 1 条件 × 1 重复；不是旧报告中的 100 ns × 2 × 2。</span></li>
+              <li><span class="k">结构来源</span><span>当前批次尚无 <code>structure_source.json</code>；下一次真实构建会生成，不能把旧结果冒充成 AlphaFold 起始。</span></li>
+              <li><span class="k">诊断计划</span><span>4 个分支，2 个 ready、2 个 needs_input；计划总量 1200 ns。</span></li>
+              <li><span class="k">测试结果</span><span>底层回归 37/37 通过；界面全功能 83/83 通过；Python 语法检查通过。</span></li>
+              <li><span class="k">结论边界</span><span>系统已补齐口径与溯源，但尚未证明 0% β 的具体成因。</span></li>
+            </ul>
+          </div>
+
+          <div class="evidence-block">
+            <h3>关键产物</h3>
+            <ul class="file-list">
+              <li><code>/Users/dafei/ITIM2_MD/07_report/ITIM2_MD_结构诊断计划.md</code></li>
+              <li><code>/Users/dafei/ITIM2_MD/07_report/diagnostic_plan.json</code></li>
+              <li><code>/Users/dafei/ITIM2_MD/00_docs/结构来源_CD_批次统计_使用说明.md</code></li>
+              <li><code>/Users/dafei/ITIM2_MD/tools/structure_source.py</code></li>
+              <li><code>/Users/dafei/ITIM2_MD/tools/cd_experiment.py</code></li>
+              <li><code>/Users/dafei/ITIM2_MD/tools/qc_production.py</code></li>
+              <li><code>/Users/dafei/ITIM2_MD/tools/forcescan.py</code></li>
+              <li><code>/Users/dafei/ITIM2_MD/08_gui/gui/report.py</code></li>
+            </ul>
+          </div>
+        </div>
+
+        <footer>
+          <p>报告版本 v1.0 · 2026-11-01 · 面向业务与管理阅读，技术细节以项目文档和实际运行记录为准。</p>
+          <p>本报告不把“测试通过”写成“科学结论成立”，也不把“计划中的诊断”写成“已经完成的实验”。</p>
+        </footer>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const links = Array.from(document.querySelectorAll('.nav a'));
+      const sections = links
+        .map((link) => document.querySelector(link.getAttribute('href')))
+        .filter(Boolean);
+
+      const setActive = (id) => {
+        links.forEach((link) => {
+          link.classList.toggle('active', link.getAttribute('href') === '#' + id);
+        });
+      };
+
+      if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver((entries) => {
+          const visible = entries
+            .filter((entry) => entry.isIntersecting)
+            .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+          if (visible.length) setActive(visible[0].target.id);
+        }, { rootMargin: '-18% 0px -68% 0px', threshold: [0.05, 0.25, 0.5] });
+        sections.forEach((section) => observer.observe(section));
+      }
+    }());
+  </script>
+</body>
+</html>

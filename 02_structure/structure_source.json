@@ -1,0 +1,31 @@
+{
+  "source_type": "alphafold",
+  "source_path": "/Users/dafei/ITIM2_MD/02_structure/ITIM2_from_AF.pdb",
+  "output_path": "/Users/dafei/ITIM2_MD/02_structure/peptide.pdb",
+  "sha256": "b803a633ff68ca84ae8273baa9f1cfd8408b5642217e6c14520c4423434a4b38",
+  "sequence": "TVYSEIRKVDP",
+  "first_resid": 700,
+  "chain": "A",
+  "n_residues": 11,
+  "role": "production",
+  "plddt_mean": 36.65454545454545,
+  "plddt_min": 32.72,
+  "plddt_max": 40.44,
+  "plddt_source": "AlphaFold pLDDT（B-factor）",
+  "missing_residues": [],
+  "coordinate_remap": "",
+  "protonation": "amber14sb",
+  "termini": "charged",
+  "initial_dssp": {
+    "H": 0.0,
+    "G": 0.0,
+    "I": 0.0,
+    "E": 0.0,
+    "B": 0.0,
+    "T": 0.0,
+    "S": 0.0,
+    "C": 100.0
+  },
+  "notes": "",
+  "prepared_at": "2026-11-01 20:41:35"
+}

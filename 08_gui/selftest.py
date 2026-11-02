@@ -8,14 +8,15 @@
     QT_QPA_PLATFORM=offscreen python selftest.py   # 无窗口环境
 
 覆盖:
-  ① 控件回环：55 个参数按「默认值 / 边界值 / 极小值」进出编辑器，值必须原样返回
+  ① 控件回环：67 个参数按「默认值 / 边界值 / 极小值」进出编辑器，值必须原样返回
   ② 配置回环：config.yaml 载入 -> 渲染界面 -> 收集 -> 与载入值逐项比对
   ③ 按钮接线：所有按钮都接上了槽函数（菜单型按钮除外，单独验证菜单）
   ④ 渲染一致性：04_md/config.sh 与 mdp/ 是否忠实反映 config.yaml
   ⑤ 外部依赖：gmx / pymol / mdtraj 是否可用
+  ⑥ v1.1：条件模型 / pull 索引 / 批次仓库 / Excel / 12 章报告 / 力扫描判定
 退出码非 0 表示有失败项。
 """
-import os, subprocess, sys, tempfile, traceback
+import json, os, subprocess, sys, tempfile, time, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.realpath(os.path.join(HERE, ".."))
@@ -212,6 +213,582 @@ def main():
 
     print()
     print("=" * 74)
+    print("⑥ 运行测速（checkpoint -> ns/day）")
+    print("=" * 74)
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        from mdstatus import log_checkpoint_speed
+        with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False) as fh:
+            fh.write("Started mdrun on rank 0 Sun Oct 18 09:00:00 2026\n")
+            fh.write("Writing checkpoint, step 0 at Sun Oct 18 09:00:00 2026\n")
+            fh.write("Writing checkpoint, step 300000 at Sun Oct 18 09:05:00 2026\n")
+            # 同一秒内连续写的 checkpoint 不能产生假速度
+            fh.write("Writing checkpoint, step 300100 at Sun Oct 18 09:05:00 2026\n")
+            lp = fh.name
+        got = log_checkpoint_speed(lp, 0.002)
+        os.unlink(lp)
+        # 300000 步 × 0.002 ps = 0.6 ns，300 s -> 172.8 ns/day
+        check("checkpoint 测速正确", got is not None and abs(got - 172.8) < 0.2,
+              f"{got:.1f} ns/day" if got else "读不到速度")
+    except Exception as ex:
+        check("checkpoint 测速正确", False, str(ex))
+
+    print()
+    print("=" * 74)
+    print("⑦ 全流程预计剩余（建模/EM + 预平衡 + 生产）")
+    print("=" * 74)
+    try:
+        import mdstatus as _ms
+        old_gpu, old_proc, old_sched = (_ms.gmxmod.gpu_status, _ms.mdrun_procs,
+                                        _ms.scheduler_active)
+        _ms.gmxmod.gpu_status = lambda *a, **k: {"available": False, "device": "CPU"}
+        _ms.mdrun_procs = lambda: []
+        _ms.scheduler_active = lambda: False
+
+        def make_root(built):
+            root = tempfile.mkdtemp(prefix="itim2_eta_")
+            os.makedirs(os.path.join(root, "04_md"), exist_ok=True)
+            meta = {"conditions": [{"slug": "p1", "label": "常压", "ref_p": 1.0}],
+                    "replicas": 2, "prod_ns": 100.0, "dt_ps": 0.002,
+                    "nvt_ps": 50.0, "npt_ps": 50.0, "parallel": 1,
+                    "system_sig": "SYS", "em_sig": "EM"}
+            with open(os.path.join(root, "04_md", "run_meta.json"), "w") as f:
+                json.dump(meta, f)
+            if built:
+                sysd = os.path.join(root, "03_system")
+                os.makedirs(sysd, exist_ok=True)
+                open(os.path.join(sysd, "em.gro"), "w").write("x")
+                open(os.path.join(sysd, ".system_sig"), "w").write("SYS")
+                open(os.path.join(sysd, ".em_sig"), "w").write("EM")
+                with open(os.path.join(sysd, ".build_info.json"), "w") as f:
+                    json.dump({"build_s": 120.0, "em_s": 30.0}, f)
+                r1 = os.path.join(root, "04_md", "rep1")
+                os.makedirs(r1, exist_ok=True)
+                open(os.path.join(r1, "nvt.done"), "w").write("25000")
+                open(os.path.join(r1, "npt.done"), "w").write("25000")
+            return root
+
+        root1 = make_root(False)
+        # 故意留下"上一轮已完成"的标记：体系指纹已变，这些标记必须作废，
+        # 预计时间要按 预平衡 + 生产 从头算，而不是只算建模。
+        r1 = os.path.join(root1, "04_md", "rep1")
+        os.makedirs(os.path.join(r1, "p1"), exist_ok=True)
+        open(os.path.join(r1, "nvt.done"), "w").write("25000")
+        open(os.path.join(r1, "npt.done"), "w").write("25000")
+        open(os.path.join(r1, "p1", "prod.done"), "w").write("50000000")
+        st1 = _ms.collect(root1, with_speed=False)["summary"]
+        check("缺体系时预计剩余包含建模/EM 且旧完成标记作废",
+              (st1.get("remain_system_s") or 0) >= 1 and
+              (st1.get("remain_equil_s") or 0) > 0 and
+              (st1.get("remain_prod_s") or 0) > 0 and
+              st1.get("estimate_phase") in ("system", "em"),
+              f"{st1.get('remain_text')}（{st1.get('estimate_breakdown_text')}）")
+
+        root2 = make_root(True)
+        st2 = _ms.collect(root2, with_speed=False)["summary"]
+        check("已建模时预计剩余同时包含预平衡与生产",
+              st2.get("remain_equil_s", 0) > 0 and st2.get("remain_prod_s", 0) > 0 and
+              st2.get("remain_s") is not None and st2.get("remain_text") != "—",
+              f"{st2.get('remain_text')}（{st2.get('estimate_breakdown_text')}）")
+        import shutil
+        shutil.rmtree(root1, ignore_errors=True)
+        shutil.rmtree(root2, ignore_errors=True)
+        _ms.gmxmod.gpu_status, _ms.mdrun_procs, _ms.scheduler_active = (
+            old_gpu, old_proc, old_sched)
+    except Exception as ex:
+        check("全流程预计剩余计算", False, str(ex))
+
+    print()
+    print("=" * 74)
+    print("⑧ 弹窗标题（WSLg 无中文字体）")
+    print("=" * 74)
+    try:
+        from gui.titlefix import english_title
+        cases = {
+            "参数说明 · 溶质居中": "Parameter Help",
+            "关于 肽省心": "About",
+            "名词解释": "Glossary",
+            "重建体系": "Rebuild System",
+            "重建任务": "Rebuild Task",
+            "套用预设「快速测试」": "Apply Preset",
+            "导出距离时间序列": "Export Distance CSV",
+            "已出图": "Plots Ready",
+            "ITIM-2 MD Console": "ITIM-2 MD Console",
+        }
+        bad = [(k, english_title(k), v) for k, v in cases.items()
+               if english_title(k) != v]
+        check("中文弹窗标题自动转英文", not bad,
+              "" if not bad else "；".join(f"{k}->{g} 期望 {w}" for k, g, w in bad))
+    except Exception as ex:
+        check("中文弹窗标题自动转英文", False, str(ex))
+
+    try:
+        from gui.glossary import GLOSSARY, CATEGORY_ORDER
+        bad = []
+        seen = set()
+        for item in GLOSSARY:
+            missing = [k for k in ("category", "term", "en", "brief", "detail", "usage")
+                       if not item.get(k)]
+            if missing:
+                bad.append("%s 缺字段 %s" % (item.get("term", "?"), ",".join(missing)))
+            if item.get("category") not in CATEGORY_ORDER:
+                bad.append("%s 分类未知" % item.get("term", "?"))
+            if item.get("term") in seen:
+                bad.append("%s 重复" % item.get("term", "?"))
+            seen.add(item.get("term"))
+        check("名词解释术语表字段完整且无重复", not bad,
+              "%d 条" % len(GLOSSARY) if not bad else "；".join(bad[:5]))
+    except Exception as ex:
+        check("名词解释术语表字段完整且无重复", False, str(ex))
+
+    print()
+    print("=" * 74)
+    print("⑨ v1.1 条件模型、pull 索引、批次、导出与报告")
+    print("=" * 74)
+    import glob
+    import re
+    import shutil
+    import pandas as pd
+    import yaml
+
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import conditions as condmod
+    import runstore
+    from gui import paths, report
+
+    # ---- 9.1 条件类型回环（含旧配置兼容） ----
+    try:
+        old = condmod.normalize({"tag": "常压", "ref_p": 1.0}, 100.0)
+        semi = condmod.normalize({"kind": "semiisotropic", "tag": "单轴",
+                                  "p_xy": 1.0, "p_z": 1.16,
+                                  "duration_ns": 50.0})
+        force = condmod.normalize({"kind": "constant_force", "tag": "200pN",
+                                   "force_pN": 200.0, "geometry": "axial",
+                                   "axis": "z", "duration_ns": 50.0})
+        ok = (old.get("kind") == "hydrostatic" and old.get("duration_ns") == 100.0 and
+              semi.get("kind") == "semiisotropic" and semi.get("p_z") == 1.16 and
+              force.get("kind") == "constant_force" and force.get("force_pN") == 200.0 and
+              force.get("display", "").find("200") >= 0)
+        check("三种条件类型回环 + 旧 ref_p 配置自动视为静水压", ok,
+              "%s / %s / %s" % (old.get("display"), semi.get("display"), force.get("display")))
+    except Exception as ex:
+        check("三种条件类型回环 + 旧 ref_p 配置自动视为静水压", False, str(ex))
+
+    # ---- 9.2 slug 唯一性 ----
+    try:
+        rows = [
+            {"kind": "hydrostatic", "tag": "常压", "ref_p": 1.0},
+            {"kind": "semiisotropic", "tag": "单轴", "p_xy": 1.0, "p_z": 1.16},
+            {"kind": "constant_force", "tag": "0pN", "force_pN": 0.0,
+             "geometry": "axial"},
+            {"kind": "constant_force", "tag": "200pN", "force_pN": 200.0,
+             "geometry": "axial"},
+            {"kind": "constant_force", "tag": "600pN", "force_pN": 600.0,
+             "geometry": "axial"},
+        ]
+        slugs = [condmod.normalize(r, 50.0)["slug"] for r in rows]
+        check("条件 slug 稳定且互不冲突", len(set(slugs)) == len(rows),
+              " / ".join(slugs))
+    except Exception as ex:
+        check("条件 slug 稳定且互不冲突", False, str(ex))
+
+    # ---- 9.3 mdp 渲染：单轴 ref_p 必须只有 2 个数 ----
+    try:
+        tpl = open(os.path.join(ROOT, "04_md", "mdp", "prod_template.mdp"),
+                   encoding="utf-8").read()
+        semi = condmod.normalize({"kind": "semiisotropic", "tag": "单轴",
+                                  "p_xy": 1.0, "p_z": 1.16, "duration_ns": 50.0})
+        mdp = condmod.apply_to_mdp(tpl, semi)
+        ref = re.search(r"^ref_p\s*=\s*([^;\n#]+)", mdp, re.M)
+        comp = re.search(r"^compressibility\s*=\s*([^;\n#]+)", mdp, re.M)
+        rv = ref.group(1).split() if ref else []
+        cv = comp.group(1).split() if comp else []
+        ok = (re.search(r"^pcoupltype\s*=\s*semiisotropic\s*$", mdp, re.M) is not None and
+              len(rv) == 2 and abs(float(rv[0]) - 1.0) < 1e-9 and
+              abs(float(rv[1]) - 1.16) < 1e-9 and len(cv) == 3 and
+              re.search(r"^nsteps\s*=\s*25000000\b", mdp, re.M) is not None)
+        check("单轴 mdp：ref_p 只有 xy/z 两个值 + 三个压缩系数", ok,
+              "ref_p=%s compressibility=%s" % (" ".join(rv), " ".join(cv)))
+    except Exception as ex:
+        check("单轴 mdp：ref_p 只有 xy/z 两个值 + 三个压缩系数", False, str(ex))
+
+    # ---- 9.4 真正跑 grompp + dump，确认 TPR 里 z 向是 1.16 ----
+    try:
+        system = os.path.join(ROOT, "03_system")
+        envd = os.path.join(ROOT, "01_setup", "envs", "md")
+        mamba = os.path.join(ROOT, "01_setup", "bin", "micromamba")
+        tmp = tempfile.mkdtemp(prefix="itim2_semi_tpr_")
+        for fn in ("em.gro", "topol.top", "posire.itp", "posre.itp"):
+            src = os.path.join(system, fn)
+            if os.path.exists(src):
+                shutil.copy2(src, os.path.join(tmp, fn))
+        semi = condmod.normalize({"kind": "semiisotropic", "tag": "单轴",
+                                  "p_xy": 1.0, "p_z": 1.16,
+                                  "duration_ns": 0.01})
+        mdp = condmod.apply_to_mdp(tpl, semi)
+        with open(os.path.join(tmp, "test.mdp"), "w", encoding="utf-8") as f:
+            f.write(mdp)
+        env = dict(os.environ)
+        env["MAMBA_ROOT_PREFIX"] = os.path.join(ROOT, "01_setup", "mamba")
+        gp = subprocess.run([mamba, "run", "-p", envd, "gmx", "grompp",
+                             "-f", "test.mdp", "-c", "em.gro", "-p", "topol.top",
+                             "-o", "test.tpr", "-maxwarn", "0"],
+                            cwd=tmp, capture_output=True, text=True, env=env,
+                            timeout=120)
+        ok, detail = False, ""
+        if gp.returncode != 0:
+            detail = (gp.stderr or gp.stdout)[-300:]
+        else:
+            dp = subprocess.run([mamba, "run", "-p", envd, "gmx", "dump",
+                                 "-s", "test.tpr"], cwd=tmp, capture_output=True,
+                                text=True, env=env, timeout=120)
+            m = re.search(r"ref-p\[\s*2\]=\{\s*([0-9.eE+-]+),\s*([0-9.eE+-]+),"
+                          r"\s*([0-9.eE+-]+)\}", dp.stdout or "")
+            if m:
+                zval = float(m.group(3))
+                ok = abs(zval - 1.16) < 1e-4
+                detail = "TPR ref-p[z]=%.6g" % zval
+            else:
+                detail = "gmx dump 没找到 ref-p 矩阵"
+        check("单轴条件真 grompp：TPR 中 z 向=1.16 bar", ok, detail)
+    except Exception as ex:
+        check("单轴条件真 grompp：TPR 中 z 向=1.16 bar", False, str(ex))
+
+    # ---- 9.5 恒力 mdp：pN -> kJ/mol/nm ----
+    try:
+        force = condmod.normalize({"kind": "constant_force", "tag": "200pN",
+                                   "force_pN": 200.0, "geometry": "axial",
+                                   "duration_ns": 50.0})
+        mdp = condmod.apply_to_mdp(tpl, force)
+        m = re.search(r"^pull-coord1-k\s*=\s*([0-9.eE+-]+)", mdp, re.M)
+        k = float(m.group(1)) if m else None
+        ok = ("pull                = yes" in mdp and
+              "pull-coord1-type    = constant-force" in mdp and
+              "pull-group1-name    = PullA" in mdp and
+              "pull-group2-name    = PullB" in mdp and
+              k is not None and abs(k - 200.0 * condmod.PN_TO_KJNM) < 1e-3)
+        check("恒力 mdp：200 pN -> 120.443 kJ/mol/nm 且按组名引用", ok,
+              "k=%s" % k)
+    except Exception as ex:
+        check("恒力 mdp：200 pN -> 120.443 kJ/mol/nm 且按组名引用", False, str(ex))
+
+    # ---- 9.6 0 pN 必须生成真正的 pull 对照 ----
+    try:
+        zero = condmod.normalize({"kind": "constant_force", "tag": "0pN",
+                                  "force_pN": 0.0, "geometry": "axial",
+                                  "duration_ns": 50.0})
+        mdp = condmod.apply_to_mdp(tpl, zero)
+        ok = ("pull                = yes" in mdp and
+              re.search(r"^pull-coord1-k\s*=\s*0(?:\s|;|$)", mdp, re.M) is not None)
+        check("0 pN 生成真正的 pull 对照（不是跳过）", ok)
+    except Exception as ex:
+        check("0 pN 生成真正的 pull 对照（不是跳过）", False, str(ex))
+
+    # ---- 9.7 真 make_ndx：用残基编号而不是残基索引 ----
+    try:
+        from mdplatform import gmx as gmxmod
+        import pullindex
+        gmx = gmxmod.gmx_bin(ROOT)
+        struct = os.path.join(ROOT, "03_system", "em.gro")
+        tmp = tempfile.mkdtemp(prefix="itim2_pullidx_")
+        os.makedirs(os.path.join(tmp, "04_md"), exist_ok=True)
+        force = condmod.normalize({"kind": "constant_force", "tag": "200pN",
+                                   "force_pN": 200.0, "geometry": "axial"})
+        res = pullindex.ensure_pull_index(tmp, gmx, struct, force,
+                                          log=lambda *a, **k: None)
+        names = dict((n, i) for i, n in pullindex.parse_index_names(res["path"]))
+        ok = (res.get("group1") in names and res.get("group2") in names and
+              "r 700-701" in res.get("selection", "") and
+              "ri " not in res.get("selection", ""))
+        check("pull 索引实测：按残基编号 r 生成 PullA/PullB", ok,
+              res.get("selection", ""))
+    except Exception as ex:
+        check("pull 索引实测：按残基编号 r 生成 PullA/PullB", False, str(ex))
+
+    # ---- 9.8 mdconfig 渲染 run_meta（三种条件） ----
+    try:
+        tmp = tempfile.mkdtemp(prefix="itim2_meta_")
+        cfg = config_io.load(cfgpath)
+        cfg["pressure_conditions"] = [
+            {"kind": "hydrostatic", "tag": "常压", "ref_p": 1.0, "duration_ns": 10.0},
+            {"kind": "semiisotropic", "tag": "单轴", "p_xy": 1.0, "p_z": 116.0,
+             "duration_ns": 10.0},
+            {"kind": "constant_force", "tag": "200pN", "force_pN": 200.0,
+             "geometry": "axial", "axis": "z", "duration_ns": 10.0},
+        ]
+        cfg["run.replicas"] = 1
+        cf = os.path.join(tmp, "config.yaml")
+        config_io.save(cfg, cf)
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "mdconfig.py"),
+                            "--config", cf, "--root", tmp, "--quiet"],
+                           capture_output=True, text=True, timeout=120)
+        meta = json.load(open(os.path.join(tmp, "04_md", "run_meta.json"),
+                              encoding="utf-8")) if p.returncode == 0 else {}
+        conds = meta.get("conditions") or []
+        ana = json.load(open(os.path.join(tmp, "04_md", "analysis.json"),
+                             encoding="utf-8")) if p.returncode == 0 else {}
+        ok = (p.returncode == 0 and meta.get("condition_schema") == 2 and
+              len(conds) == 3 and {c.get("kind") for c in conds} ==
+              {"hydrostatic", "semiisotropic", "constant_force"} and
+              all(c.get("display") and c.get("duration_ns") == 10.0 for c in conds) and
+              ana.get("force_scan") is True and ana.get("hbond") is True)
+        check("run_meta/analysis.json 记录三类条件与力扫描开关", ok,
+              (p.stderr or p.stdout or "")[-240:] if p.returncode else
+              "3 conditions / force_scan=True")
+    except Exception as ex:
+        check("run_meta/analysis.json 记录三类条件与力扫描开关", False, str(ex))
+
+    # ---- 9.9 校验：力扫描缺 0 pN 对照 ----
+    try:
+        cfg = config_io.load(cfgpath)
+        cfg["pressure_conditions"] = [
+            {"kind": "constant_force", "tag": "200pN", "force_pN": 200.0,
+             "geometry": "axial", "duration_ns": 50.0},
+            {"kind": "constant_force", "tag": "600pN", "force_pN": 600.0,
+             "geometry": "axial", "duration_ns": 50.0},
+            {"kind": "constant_force", "tag": "1200pN", "force_pN": 1200.0,
+             "geometry": "axial", "duration_ns": 50.0},
+        ]
+        msgs = config_io.validate(cfg)
+        ok = any(lv == "warn" and "缺少 0 pN 对照" in m for lv, _, m in msgs)
+        check("校验：力扫描缺 0 pN 对照会明确警告", ok)
+    except Exception as ex:
+        check("校验：力扫描缺 0 pN 对照会明确警告", False, str(ex))
+
+    # ---- 9.10 校验：1.0 vs 1.16 bar 必须是阴性对照 ----
+    try:
+        cfg = config_io.load(cfgpath)
+        cfg["pressure_conditions"] = [
+            {"kind": "hydrostatic", "tag": "常压", "ref_p": 1.0, "duration_ns": 100.0},
+            {"kind": "hydrostatic", "tag": "加压", "ref_p": 1.16, "duration_ns": 100.0},
+        ]
+        msgs = config_io.validate(cfg)
+        text = "\n".join(m for _, _, m in msgs)
+        ok = ("阴性对照" in text and "0.008–0.03 pN" in text and
+              "1.0 vs 1.16" in text)
+        check("校验：1.0 vs 1.16 bar 标为阴性对照并给出合力", ok)
+    except Exception as ex:
+        check("校验：1.0 vs 1.16 bar 标为阴性对照并给出合力", False, str(ex))
+
+    # ---- 9.11 批次归档：manifest 哈希、只复制、轨迹一并保存 ----
+    try:
+        tmp = tempfile.mkdtemp(prefix="itim2_batch_")
+        for d in ("08_gui", "04_md/rep1/p1", "05_analysis/data", "06_figures", "07_report"):
+            os.makedirs(os.path.join(tmp, d), exist_ok=True)
+        cf = os.path.join(tmp, "08_gui", "config.yaml")
+        with open(cf, "w", encoding="utf-8") as f:
+            f.write("project.name: selftest\n")
+        with open(os.path.join(tmp, "04_md", "run_meta.json"), "w", encoding="utf-8") as f:
+            json.dump({"conditions": [{"slug": "p1", "kind": "hydrostatic",
+                                       "ref_p": 1.0}], "n_tasks": 1}, f)
+        with open(os.path.join(tmp, "04_md", "analysis.json"), "w", encoding="utf-8") as f:
+            json.dump({"stride": 5}, f)
+        with open(os.path.join(tmp, "05_analysis", "data", "demo_rmsd.csv"), "w") as f:
+            f.write("time_ps,rmsd_A\n0,1.0\n")
+        with open(os.path.join(tmp, "04_md", "rep1", "p1", "prod.xtc"), "wb") as f:
+            f.write(b"NOT_A_REAL_TRAJECTORY" * 100)
+        old_idle = runstore._idle
+        old_gv, old_gpu = runstore.gromacs_version, runstore.gpu_info
+        runstore._idle = lambda root: True
+        runstore.gromacs_version = lambda root: ""
+        runstore.gpu_info = lambda root: {}
+        try:
+            m = runstore.archive(tmp, label="自检批次", run_id="selftest_batch",
+                                 log=lambda *a, **k: None)
+        finally:
+            runstore._idle = old_idle
+            runstore.gromacs_version, runstore.gpu_info = old_gv, old_gpu
+        mf = os.path.join(tmp, "runs", "selftest_batch", "manifest.json")
+        man = json.load(open(mf, encoding="utf-8")) if os.path.exists(mf) else {}
+        batches = runstore.list_batches(tmp)
+        ver0 = runstore.verify_manifest(tmp, man)
+        artifact_keys = list((man.get("artifacts") or {}).keys())
+        ok = (man.get("label") == "自检批次" and
+              man.get("schema") == 2 and
+              "git_commit" in man and "environment" in man and
+              bool(artifact_keys) and
+              not any(str(k).startswith("..") for k in artifact_keys) and
+              bool(ver0.get("ok")) and
+              man.get("config_sha256") == runstore.sha256(cf) and
+              m.get("run_id") == "selftest_batch" and
+              os.path.exists(os.path.join(tmp, "runs", "selftest_batch",
+                                          "04_md", "rep1", "p1", "prod.xtc")) and
+              any(b.get("run_id") == "selftest_batch" for b in batches))
+        with open(os.path.join(tmp, "04_md", "rep1", "p1", "prod.xtc"), "ab") as f:
+            f.write(b"tampered")
+        ver1 = runstore.verify_manifest(tmp, man)
+        ok = ok and (not ver1.get("ok")) and ver1.get("size_mismatch", 0) >= 1
+        check("批次归档：schema 2 manifest + 哈希 + 篡改可见 + 轨迹一并保存", ok,
+              "%d 个历史批次" % len(batches))
+    except Exception as ex:
+        check("批次归档：schema 2 manifest + 哈希 + 篡改可见 + 轨迹一并保存", False, str(ex))
+
+    # ---- 9.12 批次路径切换 ----
+    try:
+        old_base = paths.active_base()
+        tmp = tempfile.mkdtemp(prefix="itim2_paths_")
+        paths.set_batch(base_path=tmp)
+        ok = (paths.base() == tmp and paths.active_id() == os.path.basename(tmp) and
+              paths.is_historical() and paths.data_dir().startswith(tmp))
+        paths.set_batch(base_path=old_base)
+        check("结果页批次切换只改 paths.base()", ok)
+    except Exception as ex:
+        try:
+            paths.set_batch(base_path=old_base)
+        except Exception:
+            pass
+        check("结果页批次切换只改 paths.base()", False, str(ex))
+
+    # ---- 9.13 Excel：至少 10 个 sheet，缺数据也保留 ----
+    try:
+        old_base = paths.active_base()
+        tmp = tempfile.mkdtemp(prefix="itim2_xlsx_")
+        paths.set_batch(base_path=tmp)
+        xlsx = os.path.join(tmp, "out.xlsx")
+        try:
+            _, n = exporters.export_excel(xlsx, tags=[])
+        finally:
+            paths.set_batch(base_path=old_base)
+        import openpyxl
+        wb = openpyxl.load_workbook(xlsx, read_only=True)
+        need = {"总览", "参数", "RMSD", "RMSF", "二级结构", "氢键_逐帧",
+                "盐桥_逐帧", "聚类", "表面静电", "力扫描_逐帧"}
+        ok = n >= 10 and need.issubset(set(wb.sheetnames))
+        check("Excel 导出：≥10 个 sheet 且缺数据不消失", ok,
+              "%d 个 sheet" % n)
+    except Exception as ex:
+        check("Excel 导出：≥10 个 sheet 且缺数据不消失", False, str(ex))
+
+    # ---- 9.14 报告 12 章齐全 + 口径写清楚 ----
+    try:
+        tmp = tempfile.mkdtemp(prefix="itim2_report_")
+        ad = os.path.join(tmp, "05_analysis", "data")
+        os.makedirs(os.path.join(tmp, "04_md"), exist_ok=True)
+        os.makedirs(ad, exist_ok=True)
+        with open(os.path.join(tmp, "04_md", "run_meta.json"), "w", encoding="utf-8") as f:
+            json.dump({"replicas": 2, "conditions": [
+                {"slug": "p1", "kind": "hydrostatic", "tag": "常压", "ref_p": 1.0},
+                {"slug": "p1p16", "kind": "hydrostatic", "tag": "加压", "ref_p": 1.16},
+            ]}, f)
+        with open(os.path.join(ad, "demo_dssp_summary.csv"), "w") as f:
+            f.write("H,G,I,E,B,T,S,C\n0.1,0,0,0.1,0,0.2,0.1,0.5\n")
+        out = os.path.join(tmp, "report.md")
+        report.build_report(ad, {"序列": "TVYSEIRKVDP", "盐浓度": "0.15 mol/L"},
+                            out)
+        text = open(out, encoding="utf-8").read()
+        missing = [n for n in range(1, 13) if ("## %d." % n) not in text]
+        ok = (not missing and "阴性对照" in text and "机械恒力" in text and
+              "Bell" in text and "APBS" in text)
+        check("报告：1–12 章齐全且压力/力学口径明确", ok,
+              "缺章 %s" % missing if missing else "12/12")
+    except Exception as ex:
+        check("报告：1–12 章齐全且压力/力学口径明确", False, str(ex))
+
+    # ---- 9.15 力扫描 go/no-go：不足 2 档不得强行 Bell ----
+    try:
+        tmp = tempfile.mkdtemp(prefix="itim2_forcescan_")
+        os.makedirs(os.path.join(tmp, "04_md"), exist_ok=True)
+        os.makedirs(os.path.join(tmp, "05_analysis", "data"), exist_ok=True)
+        meta = {"conditions": [
+            {"slug": "f0pn_ax", "kind": "constant_force", "force_pN": 0.0},
+            {"slug": "f200pn_ax", "kind": "constant_force", "force_pN": 200.0},
+            {"slug": "f600pn_ax", "kind": "constant_force", "force_pN": 600.0},
+        ]}
+        with open(os.path.join(tmp, "04_md", "run_meta.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f)
+        for rep, n in (("rep1", 6), ("rep2", 5)):
+            with open(os.path.join(tmp, "05_analysis", "data",
+                                   "%s_f200pn_ax_force_metrics.json" % rep), "w") as f:
+                json.dump({"total_ns": 50.0, "n_events": n,
+                           "rate_per_ns": n / 50.0}, f)
+            with open(os.path.join(tmp, "05_analysis", "data",
+                                   "%s_f600pn_ax_force_metrics.json" % rep), "w") as f:
+                json.dump({"total_ns": 50.0, "n_events": 0,
+                           "rate_per_ns": 0.0}, f)
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "forcescan.py"),
+                            "--root", tmp], capture_output=True, text=True, timeout=60)
+        bell = json.load(open(os.path.join(tmp, "05_analysis", "data",
+                                           "force_scan_bell.json"), encoding="utf-8"))
+        ok = (p.returncode == 0 and bell.get("go") is False and
+              bell.get("bell") is None and "NO-GO" in p.stdout)
+        check("力扫描：不足 2 档事件时 NO-GO 且不输出 Bell", ok,
+              (p.stdout or p.stderr or "").strip()[-160:])
+    except Exception as ex:
+        check("力扫描：不足 2 档事件时 NO-GO 且不输出 Bell", False, str(ex))
+
+    # ---- 9.16 结构诊断计划：缺对照必须 needs_input，禁止反推 CD 百分比 ----
+    try:
+        tmp = tempfile.mkdtemp(prefix="itim2_diag_")
+        os.makedirs(os.path.join(tmp, "04_md"), exist_ok=True)
+        os.makedirs(os.path.join(tmp, "02_structure"), exist_ok=True)
+        with open(os.path.join(tmp, "04_md", "run_meta.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"project_name": "自检", "sequence": "TVYSEIRKVDP",
+                       "first_resid": 700}, f)
+        with open(os.path.join(tmp, "02_structure", "ITIM2_from_AF.pdb"), "w") as f:
+            f.write("END\n")
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "diagnostic_plan.py"),
+                            "--root", tmp], capture_output=True, text=True, timeout=60)
+        plan = json.load(open(os.path.join(tmp, "07_report", "diagnostic_plan.json"),
+                              encoding="utf-8"))
+        md = open(os.path.join(tmp, "07_report", "ITIM2_MD_结构诊断计划.md"),
+                  encoding="utf-8").read()
+        ok = (p.returncode == 0 and plan.get("total_planned_ns") == 1200 and
+              plan.get("ready_arms") == 2 and plan.get("needs_input_arms") == 2 and
+              "不得构造一个恰好 16.7%" in md and
+              all(a.get("status") == "needs_input" for a in plan.get("arms", [])
+                  if a.get("id") in ("alpha_helix", "beta_hairpin")))
+        check("结构诊断计划：缺螺旋/发夹输入时明确 NEEDS_INPUT 且禁止反推", ok,
+              (p.stdout or p.stderr or "").strip()[-160:])
+    except Exception as ex:
+        check("结构诊断计划：缺螺旋/发夹输入时明确 NEEDS_INPUT 且禁止反推", False, str(ex))
+
+    # ---- 9.17 结构来源与 CD 口径：真实文件记录 + 缺失/不匹配失败关闭 ----
+    try:
+        tools_dir = os.path.join(ROOT, "tools")
+        sys.path.insert(0, tools_dir)
+        import shutil
+        import structure_source
+        import cd_experiment
+        tmp = tempfile.mkdtemp(prefix="itim2_trace_")
+        os.makedirs(os.path.join(tmp, "02_structure"))
+        shutil.copy2(os.path.join(ROOT, "02_structure", "ITIM2_from_AF.pdb"),
+                     os.path.join(tmp, "02_structure", "AF.pdb"))
+        eng = {"project": {"workdir": tmp},
+               "seq": {"sequence": "TVYSEIRKVDP", "first_resid": 700},
+               "structure": {"source": "alphafold", "path": "02_structure/AF.pdb",
+                             "chain": "A", "role": "diagnostic"},
+               "forcefield": {"ff": "amber14sb", "water": "tip3p",
+                              "termini": "charged", "ignh": True},
+               "box": {"type": "cubic", "distance": 1.0, "center": True},
+               "ions": {"conc": 0.15, "pname": "NA", "nname": "CL",
+                        "neutralize": True}}
+        _, rec = structure_source.prepare_structure(tmp, eng, force=True,
+                                                    log=lambda *a, **k: None)
+        struct_ok = (abs(float(rec.get("plddt_mean") or 0) - 36.6545) < 0.01 and
+                     abs(float((rec.get("initial_dssp") or {}).get("C") or 0) - 100.0) < 0.01)
+        bad = json.loads(json.dumps(eng))
+        bad["structure"]["path"] = "02_structure/missing.pdb"
+        try:
+            structure_source.prepare_structure(tmp, bad, force=True,
+                                                log=lambda *a, **k: None)
+            struct_ok = False
+        except structure_source.StructureSourceError:
+            pass
+        sp = os.path.join(tmp, "cd.csv")
+        with open(sp, "w") as f:
+            f.write("wavelength_nm,mdeg\n200,1\n210,2\n220,3\n")
+        cd = cd_experiment.import_cd(tmp, sp, "", "selftest")
+        need = {"浓度", "缓冲液", "温度", "光程", "拟合方法", "参考集", "聚集状态"}
+        cd_ok = (cd.get("beta_pct") is None and need.issubset(set(cd.get("missing_metadata") or []))
+                 and any("CD 元数据缺少" in w for w in cd.get("warnings") or []))
+        check("结构来源记录 pLDDT/DSSP + 缺文件停止；CD 缺项告警不填默认值",
+              struct_ok and cd_ok, "pLDDT %.2f" % float(rec.get("plddt_mean") or 0))
+    except Exception as ex:
+        check("结构来源记录 pLDDT/DSSP + 缺文件停止；CD 缺项告警不填默认值", False, str(ex))
+
+    print()
+    print("=" * 74)
     print(f"通过 {len(PASS)} 项，失败 {len(FAIL)} 项")
     if FAIL:
         for f in FAIL:
@@ -221,8 +798,26 @@ def main():
 
 
 if __name__ == "__main__":
+    started = time.strftime("%Y-%m-%d %H:%M:%S")
     try:
-        sys.exit(main())
+        rc = main()
     except Exception:
         traceback.print_exc()
-        sys.exit(2)
+        rc = 2
+    try:
+        outdir = os.path.join(HERE, "test_report")
+        os.makedirs(outdir, exist_ok=True)
+        with open(os.path.join(outdir, "selftest.json"), "w", encoding="utf-8") as fh:
+            json.dump({
+                "started": started,
+                "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "pass": len(PASS),
+                "fail": len(FAIL),
+                "total": len(PASS) + len(FAIL),
+                "failed_items": list(FAIL),
+                "version": __import__("gui").__version__,
+            }, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+    except Exception:
+        traceback.print_exc()
+    sys.exit(rc)

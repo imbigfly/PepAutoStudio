@@ -9,6 +9,8 @@
 # ============================================================
 MDROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 export MAMBA_ROOT_PREFIX="$MDROOT/01_setup/mamba"
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
 
 _py_cmd=()
 if [ -x "$MDROOT/01_setup/bin/micromamba" ]; then

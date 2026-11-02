@@ -1,6 +1,6 @@
 {
-  "discard_ns": 5.0,
-  "stride": 10,
+  "discard_ns": 0.1,
+  "stride": 5,
   "ss_method": "DSSP 八类（H G I E B T S C）",
   "items": [
     "RMSD",
@@ -10,6 +10,11 @@
     "原子距离",
     "二级结构"
   ],
+  "hbond": true,
+  "saltbridge": true,
+  "cluster": true,
+  "electrostatics": true,
+  "apbs_frames": 3,
   "pairs": [
     {
       "name": "Y702-K707",
@@ -57,5 +62,17 @@
   "fig": {
     "tool": "PyMOL",
     "dpi": 300
-  }
+  },
+  "conditions": [
+    {
+      "kind": "hydrostatic",
+      "tag": "常压",
+      "note": "",
+      "duration_ns": 100.0,
+      "ref_p": 1.0,
+      "slug": "p1",
+      "display": "静水压 1 bar"
+    }
+  ],
+  "force_scan": false
 }

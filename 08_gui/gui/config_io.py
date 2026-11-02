@@ -7,7 +7,16 @@ config.yaml 读写与参数校验
 避免散落在界面代码里。
 """
 import os
+import sys
 import yaml
+
+from . import runtime
+
+sys.path.insert(0, os.path.join(runtime.project_root(), "tools"))
+try:
+    import conditions as condmod
+except Exception:
+    condmod = None
 from . import schema
 
 # ---------------------------------------------------------------- 显示值 -> 引擎值
@@ -30,7 +39,7 @@ FF_NO_TER_MENU = {"amber14sb", "amber19sb", "amber99sb-ildn"}
 
 
 def _project_root() -> str:
-    return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    return runtime.project_root()
 
 
 def _gmx_top_dir():
@@ -66,7 +75,7 @@ def ff_has_termini_menu(ff: str):
             if not os.path.isfile(p):
                 continue
             try:
-                with open(p, errors="replace") as f:
+                with open(p, encoding="utf-8", errors="replace") as f:
                     for ln in f:
                         if ln.lstrip().startswith("[") and "termini" in ln:
                             return True
@@ -82,6 +91,9 @@ TERMINI_MAP = {"带电端基 NH3+ / COO-": "charged",
                "封端 ACE / NME": "capped"}
 CATION_MAP = {"Na+": "NA", "K+": "K", "MG2+": "MG", "CA2+": "CA"}
 ANION_MAP  = {"Cl-": "CL", "BR-": "BR", "IOD-": "IOD"}
+STRUCTURE_MAP = {"AlphaFold 预测模型": "alphafold",
+                 "上传 PDB/CIF": "upload",
+                 "伸展链（仅诊断对照）": "extended"}
 
 
 _POS_AA = set("KR")     # 赖氨酸、精氨酸：生理 pH 下带 +1
@@ -154,6 +166,13 @@ def to_engine(cfg: dict) -> dict:
             "termini": TERMINI_MAP.get(g("ff.termini"), "charged"),
             "ignh": bool(g("ff.ignh", True)),
         },
+        "structure": {
+            "source": STRUCTURE_MAP.get(g("structure.source"),
+                                         str(g("structure.source", "") or "").strip()),
+            "path": str(g("structure.path", "") or "").strip(),
+            "chain": str(g("structure.chain", "") or "").strip(),
+            "role": str(g("structure.role", "production") or "production").strip(),
+        },
         "box": {
             "type": BOX_MAP.get(g("box.type"), "cubic"),
             "distance": float(g("box.distance", 1.0)),
@@ -201,7 +220,8 @@ def to_engine(cfg: dict) -> dict:
             "nstlog": int(g("prod.nstlog", 25000)),
         },
         "run": {
-            "replicas": int(g("run.replicas", 1)),
+            "label": str(g("run.label", "") or "").strip(),
+            "replicas": int(g("run.replicas", 3)),
             "seed_mode": g("run.seed_mode", "自动（按重复编号递增）"),
             "seed": int(g("run.seed", 42) or 42),
             "nthreads": int(g("run.nthreads", 4)),
@@ -212,16 +232,31 @@ def to_engine(cfg: dict) -> dict:
             "stride": int(g("ana.stride", 10)),
             "ss_method": g("ana.ss_method", "DSSP 八类（H G I E B T S C）"),
             "items": list(g("ana.items", []) or []),
+            "hbond": bool(g("ana.hbond", True)),
+            "saltbridge": bool(g("ana.saltbridge", True)),
+            "cluster": bool(g("ana.cluster", True)),
+            "electrostatics": bool(g("ana.electrostatics", True)),
+            "apbs_frames": int(g("ana.apbs_frames", 3) or 0),
         },
         "figure": {
             "tool": g("fig.tool", "PyMOL"),
             "dpi": int(g("fig.dpi", 300)),
         },
-        "pressure_conditions": list(cfg.get("pressure_conditions", [])),
+        "pressure_conditions": [
+            condmod.normalize(r, float(g("prod.time", 100.0)))
+            if condmod else dict(r)
+            for r in (cfg.get("pressure_conditions") or [])
+        ],
         "dist_pairs": list(cfg.get("dist_pairs", [])),
         # 运行环境（跨平台）：device/gpu_id/ntomp/parallel/gmx_path/mdrun_flags。
         # 界面按扁平键 "runtime.xxx" 读写，这里拼成嵌套 dict 给引擎用。
         "runtime": runtime_dict(cfg),
+        "experiment_cd": {
+            "enabled": bool(g("cd.enabled", False)),
+            "spectrum_path": str(g("cd.spectrum_path", "") or "").strip(),
+            "metadata_path": str(g("cd.metadata_path", "") or "").strip(),
+            "notes": str(g("cd.notes", "") or "").strip(),
+        },
     }
 
 
@@ -276,8 +311,7 @@ def validate(cfg: dict):
             if not p:
                 add("warn", f.key, "「工作目录」为空，将使用当前目录")
             else:
-                projroot = os.path.realpath(
-                    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+                projroot = runtime.project_root()
                 if os.path.realpath(p) != projroot:
                     add("info", f.key,
                         f"「工作目录」配置为 {p}，与本项目实际位置 {projroot} 不一致；"
@@ -293,6 +327,52 @@ def validate(cfg: dict):
             f"继续运行会在 pdb2gmx 阶段失败，请改水模型或换力场。")
     if ff not in FF_MAP:
         add("error", "ff.forcefield", f"未知力场 {ff}")
+
+    # --- 初始结构来源：缺文件就停，绝不静默回退直链 ---
+    src_label = str(val.get("structure.source", "AlphaFold 预测模型"))
+    src = STRUCTURE_MAP.get(src_label, src_label)
+    if src not in ("alphafold", "upload", "extended"):
+        add("error", "structure.source", f"未知结构来源：{src_label}")
+    if src == "extended":
+        add("warn", "structure.source",
+            "当前明确选择「伸展链」：它可用于方法学诊断，但初始结构本身没有 β-折叠。"
+            "若目标是解释 CD 中的 β 信号，应改用 AlphaFold 或上传结构。")
+    elif src in ("alphafold", "upload"):
+        p = str(val.get("structure.path", "") or "").strip()
+        if not p:
+            add("error", "structure.path", "已选择 AlphaFold/上传结构，但结构文件路径为空")
+        else:
+            pp = os.path.expandvars(os.path.expanduser(p))
+            if not os.path.isabs(pp):
+                pp = os.path.join(str(val.get("project.workdir", "") or "."), pp)
+            if not os.path.isfile(pp):
+                add("error", "structure.path",
+                    f"结构文件不存在：{pp}。构建会停止；不会改用直链。")
+            elif not pp.lower().endswith((".pdb", ".ent", ".cif", ".mmcif")):
+                add("warn", "structure.path", "结构文件扩展名不是常见的 PDB/CIF 格式，仍会尝试读取。")
+    role = str(val.get("structure.role", "production") or "production")
+    if role not in ("production", "diagnostic"):
+        add("error", "structure.role", "结构角色只能是 production 或 diagnostic")
+    elif role == "diagnostic":
+        add("info", "structure.role",
+            "当前是诊断/方法学对照结构；报告会把它与正式生产结论分开。")
+
+    # --- CD 实验数据：可选，但启用后路径与元数据必须真实存在 ---
+    if bool(val.get("cd.enabled", False)):
+        work = str(val.get("project.workdir", "") or ".")
+        for key, label in (("cd.spectrum_path", "CD 原始谱"),
+                           ("cd.metadata_path", "CD 元数据")):
+            p = str(val.get(key, "") or "").strip()
+            if not p:
+                add("error", key, f"已启用 CD 数据，但「{label}」路径为空")
+                continue
+            pp = os.path.expandvars(os.path.expanduser(p))
+            if not os.path.isabs(pp):
+                pp = os.path.join(work, pp)
+            if not os.path.isfile(pp):
+                add("error", key, f"{label}文件不存在：{pp}")
+        add("info", "cd.enabled",
+            "CD 百分比与 DSSP 百分比是不同测量；报告只做口径与趋势对照，不会直接相减。")
 
     term = str(val.get("ff.termini", "带电端基 NH3+ / COO-"))
     if term.startswith("封端"):
@@ -317,35 +397,85 @@ def validate(cfg: dict):
         add("warn", "common.dt",
             f"步长 {dt} ps 大于 2 fs。除非启用了氢质量重分配，否则结果不可信")
 
-    # --- 压强条件的物理性提示 ---
+    # --- 实验条件的物理性提示（三种物理量严格分开） ---
     rows = cfg.get("pressure_conditions") or []
     if not rows:
-        add("error", "pressure_conditions", "至少需要 1 组压强条件")
+        add("error", "pressure_conditions", "至少需要 1 组实验条件")
     kinds = set()
+    force_vals = []
+    semis = []
     for r in rows:
-        try:
-            p = float(r.get("ref_p", 1.0))
-        except (TypeError, ValueError):
-            add("error", "pressure_conditions", f"压强值 “{r.get('ref_p')}” 不是数字")
-            continue
-        if p <= 0:
-            add("error", "pressure_conditions", f"压强必须为正数（当前 {p} bar）")
-        elif p < 0.9:
-            kinds.add("low")
-        elif p > 100:
-            kinds.add("high")
+        if condmod is None:
+            c = dict(r)
         else:
-            kinds.add("normal")
-    if "low" in kinds and "high" not in kinds:
+            c = condmod.normalize(r, float(val.get("prod.time", 100.0)))
+        kind = c.get("kind", "hydrostatic")
+        kinds.add(kind)
+        label = c.get("tag") or c.get("display") or kind
+        if kind == "hydrostatic":
+            p = c.get("ref_p")
+            if p is None:
+                add("error", "pressure_conditions", f"「{label}」静水压不是数字")
+                continue
+            if p <= 0:
+                add("error", "pressure_conditions", f"压强必须为正数（当前 {p} bar）")
+            elif p < 0.9:
+                add("warn", "pressure_conditions",
+                    f"「{label}」低于常压（{p} bar）：这是减压，11 肽受到的实际作用力"
+                    "比热噪声还小 3 个数量级，几乎不可能产生构象差异。")
+            elif 0.9 <= p <= 1.2:
+                add("info", "pressure_conditions",
+                    f"「{label}」是常压量级（{p} bar）。1.0 vs 1.16 bar 的合力只有"
+                    "约 0.008–0.03 pN，比室温热噪声（≈4.1 pN·nm）小 100–500 倍，"
+                    "100 ns 内大概率不可分辨——请把它当作阴性对照，不要强行解释差异。")
+            elif p > 1000:
+                add("warn", "pressure_conditions",
+                    f"「{label}」= {p} bar 是强压缩条件，会显著改变体系，"
+                    "不是生理条件；只能作为机制对照。")
+        elif kind == "semiisotropic":
+            pxy, pz = c.get("p_xy"), c.get("p_z")
+            semis.append((label, pxy, pz))
+            if pxy is None or pz is None or pxy <= 0 or pz <= 0:
+                add("error", "pressure_conditions",
+                    f"「{label}」单轴应力需要正的 p_xy 与 p_z")
+            elif abs(pz - pxy) < (condmod.SEMI_DIFF_WARN_BAR if condmod else 100.0):
+                add("warn", "pressure_conditions",
+                    f"「{label}」xy/z 压差只有 {abs(pz-pxy):.4g} bar，"
+                    "远低于 100 bar；100 ns 内大概率不可分辨。"
+                    "这是方向性压力实验的阴性对照，不是有效刺激。")
+                add("info", "pressure_conditions",
+                    "单轴压缩是固定实验室轴的方向性压缩，肽段取向仍然自由；"
+                    "它不是“肽段坐标系下始终垂直于肽链”的压力。")
+        else:
+            f = c.get("force_pN", 0.0)
+            force_vals.append(f)
+            if f < 0:
+                add("error", "pressure_conditions", f"「{label}」力不能为负")
+            elif 0 < f < 10:
+                add("warn", "pressure_conditions",
+                    f"「{label}」= {f} pN 低于/接近热噪声（≈4 pN），"
+                    "在 ns–µs 尺度很难看到构象变化。")
+            elif f > 2000:
+                add("warn", "pressure_conditions",
+                    f"「{label}」= {f} pN 会强制解折叠，属于破坏性机械实验，"
+                    "不能当作生理条件。")
+            if c.get("geometry") == "axial":
+                add("info", "pressure_conditions",
+                    f"「{label}」是沿肽链端到端的机械拉伸，不是垂直于肽段的压力。")
+    if "constant_force" in kinds and 0.0 not in force_vals:
         add("warn", "pressure_conditions",
-            "当前只有「低于常压」的条件。低于 1 atm 属于减压，"
-            "11 肽受到的实际作用力比热噪声还小 3 个数量级，几乎不可能产生构象差异。"
-            "建议补充一个 1000–5000 bar 的高压条件做对照。")
-    if "high" in kinds and "normal" not in kinds:
-        add("warn", "pressure_conditions", "缺少 1 bar 常压对照组")
+            "力扫描缺少 0 pN 对照。没有 0 pN 就无法区分“力导致的转变”与"
+            "“本来就有的热涨落”，Bell 拟合也不可信。")
+    if "constant_force" in kinds and len(set(force_vals)) < 3:
+        add("warn", "pressure_conditions",
+            "有效力档位少于 3 档，无法做 ln k vs F 的 Bell 拟合。"
+            "建议先做 200/600/1200 pN 三档 + 0 pN 对照。")
+    if "semiisotropic" in kinds and "hydrostatic" not in kinds:
+        add("warn", "pressure_conditions",
+            "只有单轴应力条件，缺少 1 bar 静水压基准；无法判断方向性压缩的净效应。")
 
     # --- 采样量 ---
-    reps = int(val.get("run.replicas", 1))
+    reps = int(val.get("run.replicas", 3))
     if reps < 3:
         add("warn", "run.replicas",
             f"重复次数 = {reps}。单条轨迹无法区分「真实效应」与「随机涨落」，"
@@ -382,31 +512,33 @@ def validate(cfg: dict):
 # ------------------------------------------------------------------ 工期估算
 def estimate(cfg: dict, ns_per_day: float = 53.0) -> dict:
     rows = cfg.get("pressure_conditions") or []
-    reps = int(cfg.get("run.replicas", 1) or 1)
-    t = float(cfg.get("prod.time", 100.0) or 100.0)
+    reps = int(cfg.get("run.replicas", 3) or 3)
+    default_t = float(cfg.get("prod.time", 100.0) or 100.0)
     par = max(int(cfg.get("run.parallel", 1) or 1), 1)
     nthreads = max(int(cfg.get("run.nthreads", 4) or 4), 1)
     n_runs = len(rows) * reps
-    total_ns = n_runs * t
+    durations = []
+    for r in rows:
+        c = condmod.normalize(r, default_t) if condmod else dict(r)
+        durations.append(float(c.get("duration_ns") or default_t))
+    total_ns = sum(durations) * reps
 
     # 并行效率：以 8 线程为基准，粗略按线程数折算单条速度
-    # （指数 0.85 是经验值；ns_per_day 默认值 53.0 按本机实测标定——
-    #   本项目推荐配置 2 条并发 × 4 线程 代入后得 ≈3.4 天，与实测合计 58.8 ns/day 吻合）
     base = ns_per_day * (nthreads / 8.0) ** 0.85
-    days = (t / base) * (n_runs / par) if base > 0 else float("inf")
-    # 轨迹体积：实测本体系（21,000 原子）XTC 压缩后每帧约 75 KB，
-    # 即 100 ns / 5 ps = 20,000 帧 ≈ 1.5 GB/条（原先按 1.2 MB/帧估，偏大约 16 倍）
-    frames = t * 1000.0 / float(cfg.get("prod.nstxout", 5.0) or 5.0)
+    days = (sum(d / base for d in durations) / par) if base > 0 else float("inf")
+    frames = sum(d * 1000.0 / float(cfg.get("prod.nstxout", 5.0) or 5.0)
+                 for d in durations)
     return {"n_conditions": len(rows), "replicas": reps, "n_runs": n_runs,
             "total_ns": total_ns, "days": days, "speed_per_run": base,
-            "est_gb": frames * n_runs * 0.000075}
+            "durations": durations,
+            "est_gb": frames * reps * 0.000075}
 
 
 # ------------------------------------------------------------------ 读写
 def save(cfg: dict, path: str):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
-        f.write("# ITIM-2 分子模拟配置  (由图形界面生成)\n")
+        f.write("# 肽省心 分子模拟配置  (由图形界面生成)\n")
         yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False, indent=2)
 
 
@@ -414,5 +546,10 @@ def load(path: str) -> dict:
     with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
     base = schema.default_config()
+    legacy_structure = "structure.source" not in data
     base.update(data)
+    # 旧配置从未声明结构来源。为了不静默改变历史批次，迁移时明确锁定为伸展链；
+    # 页面会显示该项，校验区也会提示用户改选 AlphaFold/上传结构。
+    if legacy_structure:
+        base["structure.source"] = "伸展链（仅诊断对照）"
     return base

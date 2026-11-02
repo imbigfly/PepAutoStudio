@@ -6,6 +6,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 export MAMBA_ROOT_PREFIX="$ROOT/01_setup/mamba"
 export PYTHONPATH="$HERE"
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
 CONFIG="${1:?用法: ./run_engine.sh <config.yaml> [--only ...]}"; shift || true
 cd "$(dirname "$CONFIG")"
 exec "$ROOT/01_setup/bin/micromamba" run -p "$ROOT/01_setup/envs/md" \

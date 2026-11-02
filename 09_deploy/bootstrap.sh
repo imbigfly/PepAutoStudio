@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  ITIM-2 分子模拟 —— 新机器一键环境搭建
+#  肽省心（PepEase）—— 新机器一键环境搭建
 #
 #  用法：
 #     bash 09_deploy/bootstrap.sh            # 按包名解析（跨平台通用，推荐）
@@ -11,6 +11,10 @@
 #  说明：项目自包含，所有东西都装进 01_setup/ 目录，不碰系统环境。
 # =============================================================================
 set -euo pipefail
+
+# 统一 UTF-8：Windows/WSL 上避免中文路径、中文日志、导出文件名乱码。
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -67,7 +71,7 @@ case "$OS-$ARCH" in
 esac
 
 echo "=============================================="
-echo " ITIM-2 环境搭建"
+echo " 肽省心 环境搭建"
 echo "   平台      : $PLATFORM   ($OS / $ARCH)"
 echo "   项目根目录: $ROOT"
 echo "   安装位置  : $ENV_PREFIX"
@@ -88,25 +92,72 @@ MAMBA="$SETUP/bin/micromamba"
 
 usable() { [ -x "$1" ] && "$1" --version >/dev/null 2>&1; }
 
+# 解压 .tar.bz2 / .tar.gz。Ubuntu 精简镜像可能没装 bzip2，
+# 这时 GNU tar -j 会直接失败；再用 python3 的 bz2 模块兜底。
+extract_archive() {  # $1=压缩包 $2=目标目录
+  tar -xjf "$1" -C "$2" 2>/dev/null && return 0
+  tar -xzf "$1" -C "$2" 2>/dev/null && return 0
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$1" "$2" >/dev/null 2>&1 <<'PYX'
+import bz2, gzip, sys, tarfile
+src, dst = sys.argv[1], sys.argv[2]
+fh = bz2.BZ2File(src, "rb") if src.endswith(".bz2") else gzip.open(src, "rb")
+with tarfile.open(fileobj=fh, mode="r:") as tf:
+    tf.extractall(dst)
+PYX
+    return $?
+  fi
+  return 1
+}
+
 if usable "$MAMBA"; then
   echo "· 使用项目自带的 micromamba：$MAMBA"
 else
   # 先看有没有随包的压缩包（Windows 一键部署包会带一个 linux-64 的）
   for arc in "$SETUP/micromamba.tar.bz2" "$SETUP/micromamba.tar.gz"; do
     [ -f "$arc" ] || continue
-    if tar -tjf "$arc" >/dev/null 2>&1 || tar -tzf "$arc" >/dev/null 2>&1; then
+    TMPD="$(mktemp -d)"
+    if extract_archive "$arc" "$TMPD"; then
       echo "· 从随包压缩文件解出 micromamba：$arc"
-      TMPD="$(mktemp -d)"
-      tar -xjf "$arc" -C "$TMPD" 2>/dev/null || tar -xzf "$arc" -C "$TMPD" 2>/dev/null || true
       mkdir -p "$SETUP/bin"
       if [ -f "$TMPD/bin/micromamba" ]; then
         cp -f "$TMPD/bin/micromamba" "$MAMBA"; chmod +x "$MAMBA"
       elif [ -f "$TMPD/micromamba" ]; then
         cp -f "$TMPD/micromamba" "$MAMBA"; chmod +x "$MAMBA"
       fi
-      find "$TMPD" -mindepth 1 -delete 2>/dev/null; rmdir "$TMPD" 2>/dev/null
-      break
+    else
+      echo "  · 解不开 $arc（本机可能缺 bzip2）；改用其它方式"
     fi
+    find "$TMPD" -mindepth 1 -delete 2>/dev/null; rmdir "$TMPD" 2>/dev/null
+    usable "$MAMBA" && break
+  done
+fi
+
+if ! usable "$MAMBA"; then
+  # 先试国内镜像上的固定版本包：地址稳定，不需要解析 repodata，
+  # 比 fetch_micromamba.sh 那条「先查仓库再下载」的链路更抗折腾。
+  echo "· 从国内镜像直接下载 micromamba（$PLATFORM）…"
+  mkdir -p "$SETUP"
+  for u in \
+    "https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud/conda-forge/$PLATFORM/micromamba-2.9.0-0.tar.bz2" \
+    "https://mirrors.ustc.edu.cn/anaconda/cloud/conda-forge/$PLATFORM/micromamba-2.9.0-0.tar.bz2" \
+  ; do
+    TMPD="$(mktemp -d)"
+    if curl -fL --connect-timeout 15 --max-time 900 -o "$TMPD/mm.tar.bz2" "$u" 2>/dev/null; then
+      if extract_archive "$TMPD/mm.tar.bz2" "$TMPD"; then
+        if [ -f "$TMPD/bin/micromamba" ]; then
+          mkdir -p "$SETUP/bin"
+          cp -f "$TMPD/bin/micromamba" "$MAMBA"
+          chmod +x "$MAMBA"
+        fi
+      else
+        echo "  · 下载成功但解压失败（本机缺 bzip2），继续试下一个源…"
+      fi
+    else
+      echo "  · 下载失败：$u"
+    fi
+    find "$TMPD" -mindepth 1 -delete 2>/dev/null; rmdir "$TMPD" 2>/dev/null
+    if usable "$MAMBA"; then break; fi
   done
 fi
 
@@ -148,6 +199,16 @@ export MAMBA_ROOT_PREFIX="$SETUP/mamba"
 mkdir -p "$MAMBA_ROOT_PREFIX"
 
 # ---------------------------------------------------------------- 已装则跳过
+# 上一次安装中途失败时，envs/md 可能只建了一半（有目录、没有 gmx）。
+# 这种残骸会让后面的 create 直接报 "prefix already exists"，先清掉再装。
+if [ -d "$ENV_PREFIX" ] \
+   && [ ! -x "$ENV_PREFIX/bin/gmx" ] \
+   && [ ! -x "$ENV_PREFIX/bin.ARM_NEON_ASIMD/gmx" ]; then
+  echo "· 发现上次未装完的残留环境，先清理：$ENV_PREFIX"
+  chmod -R u+w "$ENV_PREFIX" 2>/dev/null || true
+  rm -rf "$ENV_PREFIX"
+fi
+
 if [ -x "$ENV_PREFIX/bin/gmx" ] || [ -x "$ENV_PREFIX/bin.ARM_NEON_ASIMD/gmx" ]; then
   echo "· 检测到已存在的环境：$ENV_PREFIX"
   ans="n"
@@ -187,22 +248,40 @@ elif [ "$PLATFORM" = "linux-64" ] || [ "$PLATFORM" = "linux-aarch64" ]; then
     echo "  仍会继续安装；装完后先确认 nvidia-smi 能看到显卡，再跑 GPU 计算。"
   fi
   echo "· 按包名解析安装 GPU 版（这一步要下约 3 GB，视网速 5–40 分钟）…"
-  CONDA_OVERRIDE_CUDA="${CONDA_OVERRIDE_CUDA:-12.0}" \
-  CONDA_OVERRIDE_GLIBC="${CONDA_OVERRIDE_GLIBC:-2.35}" \
-  "$MAMBA" create -y -p "$ENV_PREFIX" -c "$CHANNEL" \
-    python=3.11 \
-    "gromacs=2026.3=nompi_cuda_*" mdanalysis mdtraj dssp pymol-open-source \
-    matplotlib numpy scipy pandas seaborn \
-    pyqt=5 pyyaml
+  create_env() {
+    CONDA_OVERRIDE_CUDA="${CONDA_OVERRIDE_CUDA:-12.0}" \
+    CONDA_OVERRIDE_GLIBC="${CONDA_OVERRIDE_GLIBC:-2.35}" \
+    "$MAMBA" create -y -p "$ENV_PREFIX" -c "$CHANNEL" \
+      python=3.11 \
+      "gromacs=2026.3=nompi_cuda_*" mdanalysis mdtraj dssp pymol-open-source openpyxl pdb2pqr \
+      matplotlib numpy scipy pandas seaborn \
+      pyqt=5 pyyaml
+  }
+  if ! create_env; then
+    echo
+    echo "⚠ 第一次安装中断了（多半是网络抖动）。已下载的包会保留，60 秒后自动重试一次…"
+    sleep 60
+    rm -rf "$ENV_PREFIX"
+    create_env
+  fi
 else
   echo "· 按包名解析安装（这一步要下 2–3 GB，视网速 5–40 分钟）…"
   "$MAMBA" create -y -p "$ENV_PREFIX" -c "$CHANNEL" \
     python=3.11 \
-    gromacs mdanalysis mdtraj dssp pymol-open-source \
+    gromacs mdanalysis mdtraj dssp pymol-open-source openpyxl pdb2pqr \
     matplotlib numpy scipy pandas seaborn \
     pyqt=5 pyyaml
 fi
 
 echo
 echo "✓ 环境创建完成"
+
+# v1.1 可选依赖：openpyxl 已随主环境安装；这里补齐 APBS 独立环境（Linux）
+# 并做一次存在性检查。失败不阻止部署，报告会明确标注 APBS 未运行。
+if [ -x "$SETUP/install_extras.sh" ]; then
+  echo
+  echo "· 检查 v1.1 可选依赖（APBS / Excel）…"
+  bash "$SETUP/install_extras.sh" || echo "  ! 可选依赖未完全就绪（不影响主流程）"
+fi
+
 exec bash "$HERE/verify.sh"

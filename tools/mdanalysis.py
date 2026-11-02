@@ -46,6 +46,18 @@ def load_analysis_cfg(root):
     return cfg
 
 
+def load_conditions(root):
+    """slug -> 条件 dict（旧 run_meta 只有 ref_p 也能用）。"""
+    try:
+        import conditions as condmod
+        with open(os.path.join(root, "04_md", "run_meta.json"), encoding="utf-8") as f:
+            meta = json.load(f)
+        return {c["slug"]: condmod.normalize(c, meta.get("prod_ns", 100.0))
+                for c in (meta.get("conditions") or [])}
+    except Exception:
+        return {}
+
+
 def ss_flag(name):
     """界面上的中文选项 -> analyze.py 的 --ss-method 取值。"""
     return "dssp3" if "简化" in str(name) else "dssp8"
@@ -119,7 +131,8 @@ def strip_protein(root, run, force=False, log=print):
     cmd = [gmx(root), "trjconv", "-s", run["tpr"], "-f", run["xtc"],
            "-o", out, "-pbc", "mol", "-center"]
     p = subprocess.run(cmd, input=f"{PROTEIN_GROUP}\n{PROTEIN_GROUP}\n",
-                       capture_output=True, text=True, env=env_for(root))
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env=env_for(root))
     if p.returncode != 0 or not os.path.exists(out):
         log(p.stdout[-1500:])
         log(p.stderr[-1500:])
@@ -131,7 +144,15 @@ def strip_protein(root, run, force=False, log=print):
 
 ANALYSIS_SUFFIXES = ["_rmsd.csv", "_rmsf.csv", "_rg.csv", "_sasa_total.csv",
                       "_sasa_perres.csv", "_distances.csv", "_dssp_summary.csv",
-                      "_dssp_perframe.csv", "_meta.json"]
+                      "_dssp_perframe.csv", "_meta.json",
+                      "_hbond_perframe.csv", "_hbond_pairs.csv", "_hbond_perres.csv",
+                      "_hbond_meta.json", "_saltbridge_perframe.csv",
+                      "_saltbridge_pairs.csv", "_saltbridge_meta.json",
+                      "_cluster_summary.csv", "_cluster_rmsd_matrix.csv",
+                      "_cluster_meta.json", "_displacement_perres.csv",
+                      "_ss_heatmap.csv", "_electrostatics_perres.csv",
+                      "_electrostatics.pdb", "_electrostatics_meta.json",
+                      "_apbs_status.json", "_force_events.csv", "_force_metrics.json"]
 
 
 def purge_outputs(prefix, log=print):
@@ -159,9 +180,17 @@ def run_analyze(root, run, pep, acfg, force=False, log=print):
     items = acfg.get("items") or DEFAULTS["items"]
     ss = ss_flag(acfg.get("ss_method"))
     pairs = acfg.get("pairs") or []
+    cond = load_conditions(root).get(run["slug"], {})
+    force_pn = cond.get("force_pN") if cond.get("kind") == "constant_force" else None
     want = {"items": sorted(items), "stride": int(acfg["stride"]),
             "discard_ns": float(acfg["discard_ns"]), "ss_method": ss,
-            "pairs": [str(p.get("name", "")) for p in pairs]}
+            "pairs": [str(p.get("name", "")) for p in pairs],
+            "hbond": bool(acfg.get("hbond", True)),
+            "saltbridge": bool(acfg.get("saltbridge", True)),
+            "cluster": bool(acfg.get("cluster", True)),
+            "electrostatics": bool(acfg.get("electrostatics", True)),
+            "apbs_frames": int(acfg.get("apbs_frames", 0) or 0),
+            "force_pN": force_pn}
     meta_p = prefix + "_meta.json"
     if os.path.exists(meta_p) and not force:
         try:
@@ -184,7 +213,18 @@ def run_analyze(root, run, pep, acfg, force=False, log=print):
                 "--items", ",".join(items))
     if pairs:
         cmd += ["--pairs-json", json.dumps(pairs, ensure_ascii=False)]
-    p = subprocess.run(cmd, capture_output=True, text=True, env=env_for(root))
+    for k, flag in (("hbond", "--hbond"), ("saltbridge", "--saltbridge"),
+                    ("cluster", "--cluster"), ("electrostatics", "--electrostatics")):
+        if acfg.get(k, True):
+            cmd.append(flag)
+    if int(acfg.get("apbs_frames", 0) or 0) > 0:
+        cmd += ["--apbs-frames", str(int(acfg.get("apbs_frames")))]
+    if force_pn is not None:
+        cmd += ["--force-pn", str(force_pn), "--tag", run["tag"]]
+    elif acfg.get("cluster", True):
+        cmd += ["--tag", run["tag"]]
+    p = subprocess.run(cmd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", env=env_for(root))
     tail = [l for l in p.stdout.splitlines() if l.strip()][-16:]
     for l in tail:
         log("        " + l)

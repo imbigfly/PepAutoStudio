@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>ITIM-2 分子模拟配置台 · 界面设计稿</title>
+<title>肽省心 · 多肽分子模拟全流程工作台 · 界面设计稿</title>
 <style>
 :root{
   --bg:#f4f6f9; --card:#fff; --pri:#2563eb; --pri-d:#1d4ed8; --txt:#1f2937;
@@ -100,8 +100,8 @@ td input,td select{padding:4px 7px}
 </head>
 <body>
 <header>
-  <div class="logo">ITIM-2 分子模拟配置台</div>
-  <div class="sub">界面设计稿 v1.0.0 · 生成于 2026-10-10 12:37:11</div>
+  <div class="logo">肽省心</div>
+  <div class="sub">界面设计稿 v1.5.0 · 生成于 2026-11-02 09:26:09</div>
   <div class="spacer"></div>
   <button class="btn ghost">导入配置</button>
   <button class="btn ghost">导出 config.yaml</button>
@@ -129,6 +129,8 @@ td input,td select{padding:4px 7px}
       <div class="p"><b>本项目（已确认）</b><span>按客户口径：常压 1.0 bar + 加压 1.16 bar，各 2 条重复，100 ns；0.15 mol/L NaCl</span></div>
       <div class="p"><b>快速测试</b><span>1 ns 短跑 + 单条件单重复（NVT/NPT 各 50 ps）。用于开跑前确认整条链路（建模→EM→NVT→NPT→生产→分析）没有报错；实测约 40–75 分钟（机器越忙越久），不是 10 分钟</span></div>
       <div class="p"><b>高压加固对照</b><span>在已确认参数上再加一条 3000 bar 真加压条件，用于观察构象是否响应</span></div>
+      <div class="p"><b>力扫描试点（3 档）</b><span>0 pN 对照 + 200/600/1200 pN × 2 重复 × 50 ns（共 400 ns）。机械拉伸实验，不是垂直生理压力；先看 go/no-go 再决定是否扩到 6 档</span></div>
+      <div class="p"><b>力扫描正式（3 档 × 10 重复）</b><span>0 pN 对照 + 200/600/1200 pN × 10 条独立重复 × 50 ns（共 2 µs）。只用于有足够事件后估计速率与不确定度；200–1200 pN 是机械加速实验，不是生理压力，也不能直接解释 CD 的真实 β 含量</span></div>
     </div>
     <div class="card">
       <h3>基本设置</h3>
@@ -164,6 +166,29 @@ td input,td select{padding:4px 7px}
         <div class="p-label">净电荷（自动计算）<span class="req">*</span></div>
         <div class="p-input"><input value="0" readonly style="background:#f9fafb"><span class="unit">e</span></div>
         <div class="p-desc">由序列自动计算，决定是否需要补反离子。</div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>初始结构来源 <span class="tag">不能静默回退成直链；构建前会校验序列与来源指纹</span></h3>
+      <div class="param">
+        <div class="p-label">结构来源<span class="req">*</span></div>
+        <div class="p-input"><select><option selected>AlphaFold 预测模型</option><option>上传 PDB/CIF</option><option>伸展链（仅诊断对照）</option></select></div>
+        <div class="p-desc">决定 700–710 这段肽段从哪种三维结构出发。<span class="def">推荐 AlphaFold 预测模型</span></div>
+      </div>
+      <div class="param">
+        <div class="p-label">结构文件<span class="req">*</span></div>
+        <div class="p-input"><input value="02_structure/ITIM2_from_AF.pdb"><button class="btn" type="button">选择…</button></div>
+        <div class="p-desc">AlphaFold CIF/PDB 或上传的 PDB/CIF；伸展链模式下忽略。</div>
+      </div>
+      <div class="param">
+        <div class="p-label">结构链<span class="req">*</span></div>
+        <div class="p-input"><input type="text" value="A"></div>
+        <div class="p-desc">文件有多条链时指定使用哪一条；留空则自动搜索序列。</div>
+      </div>
+      <div class="param">
+        <div class="p-label">结构角色<span class="req">*</span></div>
+        <div class="p-input"><select><option selected>production</option><option>diagnostic</option></select></div>
+        <div class="p-desc">区分正式生产结构与诊断/方法学对照结构。</div>
       </div>
     </div>
     <div class="card">
@@ -227,12 +252,12 @@ td input,td select{padding:4px 7px}
       <div class="param">
         <div class="p-label">阳离子类型<span class="req">*</span></div>
         <div class="p-input"><select><option selected>Na+</option><option>K+</option><option>MG2+</option><option>CA2+</option></select></div>
-        <div class="p-desc">用什么阳离子补足浓度，Na⁺ 是最常规的选择。</div>
+        <div class="p-desc">用什么阳离子补足浓度，Na+ 是最常规的选择。</div>
       </div>
       <div class="param">
         <div class="p-label">阴离子类型<span class="req">*</span></div>
         <div class="p-input"><select><option selected>Cl-</option><option>BR-</option><option>IOD-</option></select></div>
-        <div class="p-desc">用什么阴离子补足浓度，Cl⁻ 是最常规的选择。</div>
+        <div class="p-desc">用什么阴离子补足浓度，Cl- 是最常规的选择。</div>
       </div>
     </div>
     <div class="card">
@@ -297,7 +322,7 @@ td input,td select{padding:4px 7px}
       </div>
       <div class="param">
         <div class="p-label">NVT 时长<span class="req">*</span></div>
-        <div class="p-input"><input type="number" value="500.0" step="any"><span class="unit">ps</span></div>
+        <div class="p-input"><input type="number" value="50.0" step="any"><span class="unit">ps</span></div>
         <div class="p-desc">只控温不控压的阶段长度，方案要求 500 ps。<span class="def">推荐 500（方案值）</span></div>
       </div>
     </div>
@@ -326,7 +351,7 @@ td input,td select{padding:4px 7px}
       </div>
       <div class="param">
         <div class="p-label">NPT 时长<span class="req">*</span></div>
-        <div class="p-input"><input type="number" value="500.0" step="any"><span class="unit">ps</span></div>
+        <div class="p-input"><input type="number" value="50.0" step="any"><span class="unit">ps</span></div>
         <div class="p-desc">同时控温控压的阶段长度，方案要求 500 ps。<span class="def">推荐 500（方案值）</span></div>
       </div>
     </div>
@@ -403,12 +428,12 @@ td input,td select{padding:4px 7px}
       <h3>时长与采样</h3>
       <div class="param">
         <div class="p-label">生产时长<span class="req">*</span></div>
-        <div class="p-input"><input type="number" value="100.0" step="any"><span class="unit">ns</span></div>
+        <div class="p-input"><input type="number" value="1.4000000000000004" step="any"><span class="unit">ns</span></div>
         <div class="p-desc">已确认：100 ns。这是每组条件各自的时长，不是总和。<span class="def">推荐 100（本项目已确认）</span></div>
       </div>
       <div class="param">
         <div class="p-label">轨迹保存间隔<span class="req">*</span></div>
-        <div class="p-input"><input type="number" value="5.0" step="any"><span class="unit">ps</span></div>
+        <div class="p-input"><input type="number" value="1.0" step="any"><span class="unit">ps</span></div>
         <div class="p-desc">每隔多久存一帧结构，方案值 5 ps。<span class="def">推荐 5（方案值）</span></div>
       </div>
       <div class="param">
@@ -441,18 +466,23 @@ td input,td select{padding:4px 7px}
     <div class="card">
       <h3>重复与并行 <span class="tag">影响结论可信度与总工期</span></h3>
       <div class="param">
+        <div class="p-label">实验批次标签<span class="req">*</span></div>
+        <div class="p-input"><input type="text" value=""></div>
+        <div class="p-desc">给这一批实验起个名字，便于在结果页切换历史批次。</div>
+      </div>
+      <div class="param">
         <div class="p-label">重复次数<span class="req">*</span></div>
-        <div class="p-input"><input type="number" step="1" value="2"><span class="unit">条</span></div>
+        <div class="p-input"><input type="number" step="1" value="1"><span class="unit">条</span></div>
         <div class="p-desc">同一条件用不同随机种子重复跑几条，建议 3。<span class="def">推荐 3（可发表标准）</span></div>
       </div>
       <div class="param">
         <div class="p-label">每条轨迹线程数<span class="req">*</span></div>
-        <div class="p-input"><input type="number" step="1" value="4"><span class="unit">核</span></div>
+        <div class="p-input"><input type="number" step="1" value="8"><span class="unit">核</span></div>
         <div class="p-desc">本机共 8 核，给得越多单条越快，但同时能跑的就少。<span class="def">推荐 4</span></div>
       </div>
       <div class="param">
         <div class="p-label">同时运行条数<span class="req">*</span></div>
-        <div class="p-input"><input type="number" step="1" value="2"><span class="unit">条</span></div>
+        <div class="p-input"><input type="number" step="1" value="1"><span class="unit">条</span></div>
         <div class="p-desc">并行跑几条，2 条 × 4 核 的总产出比 1 条 × 8 核 更高。<span class="def">推荐 2</span></div>
       </div>
     </div>
@@ -515,31 +545,60 @@ td input,td select{padding:4px 7px}
       <h3>压强条件 <span class="tag">本项目的核心设置 — 每一行会产生一条独立的轨迹</span></h3>
 <div class="p-desc" style="background:#fffbeb;color:#92400e;border-radius:8px;padding:9px 12px;margin:4px 0 10px">⚠️ 方案原文写「0.2–0.5 大气压」，<b>比常压还低</b>，物理上属于减压。11 肽受到的实际作用力比热噪声还小 3 个数量级，几乎不可能产生构象差异。建议同时保留一个 1000–5000 bar 的高压条件做对照。</div>
       <table>
-        <thead><tr><th>标签</th><th>压强</th><th>说明</th></tr></thead>
+        <thead><tr><th>类型</th><th>标签</th><th>静水压(bar)</th><th>xy压强(bar)</th><th>z压强(bar)</th><th>力(pN)</th><th>几何</th><th>轴向</th><th>时长(ns)</th><th>说明</th></tr></thead>
         <tbody>
-        <tr><td>常压</td><td>1.0</td><td>对照组，所有比较的基准</td></tr>
-        <tr><td>低压_复刻</td><td>0.20265</td><td>严格按确认单字面值（0.2 atm）。预期与常压无差异，用于验证原报告</td></tr>
-        <tr><td>低压_复刻2</td><td>0.506625</td><td>严格按确认单字面值（0.5 atm）</td></tr>
-        <tr><td>高压_有效</td><td>1500.0</td><td>物理上真正能观察到构象响应的加压（≈1480 atm）</td></tr>
+        <tr><td></td><td>常压</td><td>1.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td>对照组，所有比较的基准</td></tr>
+        <tr><td></td><td>低压_复刻</td><td>0.20265</td><td></td><td></td><td></td><td></td><td></td><td></td><td>严格按确认单字面值（0.2 atm）。预期与常压无差异，用于验证原报告</td></tr>
+        <tr><td></td><td>低压_复刻2</td><td>0.506625</td><td></td><td></td><td></td><td></td><td></td><td></td><td>严格按确认单字面值（0.5 atm）</td></tr>
+        <tr><td></td><td>高压_有效</td><td>1500.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td>物理上真正能观察到构象响应的加压（≈1480 atm）</td></tr>
         </tbody>
       </table>    </div>
     <div class="card">
       <h3>任务量与工期预估</h3>
-      <div class="p-desc" style="font-size:13px;line-height:2">压强条件数：<b>4</b> 组　|　重复次数：<b>1</b> 条　|　总轨迹数：<b>4</b> 条<br>总模拟时长：<b style="color:#2563eb">400 ns</b>　|　单条速度：约 29.4 ns/天　|　预计总机时：<b style="color:#2563eb">≈ 6.8 天</b><br>预计轨迹体积：约 6.0 GB</div>    </div>
+      <div class="p-desc" style="font-size:13px;line-height:2">压强条件数：<b>4</b> 组　|　重复次数：<b>3</b> 条　|　总轨迹数：<b>12</b> 条<br>总模拟时长：<b style="color:#2563eb">1200 ns</b>　|　单条速度：约 29.4 ns/天　|　预计总机时：<b style="color:#2563eb">≈ 6.8 天</b><br>预计轨迹体积：约 18.0 GB</div>    </div>
   </section>
   <section id="p6" class="page">
     <h2>分析与出图</h2>
     <div class="hint">从轨迹里算出交付物要求的所有数值：结构稳定性、位点暴露度、原子间距离、二级结构占比。</div>
     <div class="card">
+      <h3>CD 实验数据（可选） <span class="tag">只登记实验口径，不把 CD% 与 DSSP% 相减</span></h3>
+      <div class="param">
+        <div class="p-label">导入 CD 数据<span class="req">*</span></div>
+        <div class="p-input"><label class="chk"><input type="checkbox"> 启用</label></div>
+        <div class="p-desc">有原始 CD 谱与拟合口径时开启；没有就保持关闭。</div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>CD 实验数据（可选） · 高级 <span class="tag">只登记实验口径，不把 CD% 与 DSSP% 相减</span></h3>
+      <details class="adv">
+        <summary>▸ 高级参数（3 项，一般无需修改）</summary>
+      <div class="param">
+        <div class="p-label">CD 原始谱<span class="req">*</span></div>
+        <div class="p-input"><input value=""><button class="btn" type="button">选择…</button></div>
+        <div class="p-desc">两列 CSV：波长(nm) / 信号(mdeg 或 Δε)。</div>
+      </div>
+      <div class="param">
+        <div class="p-label">CD 元数据<span class="req">*</span></div>
+        <div class="p-input"><input value=""><button class="btn" type="button">选择…</button></div>
+        <div class="p-desc">JSON 或 key,value CSV；记录拟合方法、参考集、浓度、缓冲液、温度、光程、聚集状态。</div>
+      </div>
+      <div class="param">
+        <div class="p-label">CD 备注<span class="req">*</span></div>
+        <div class="p-input"><input type="text" value=""></div>
+        <div class="p-desc">记录样品批次、是否离心/过滤、是否观察到聚集等。</div>
+      </div>
+      </details>
+    </div>
+    <div class="card">
       <h3>分析设置</h3>
       <div class="param">
         <div class="p-label">丢弃平衡段<span class="req">*</span></div>
-        <div class="p-input"><input type="number" value="5.0" step="any"><span class="unit">ns</span></div>
+        <div class="p-input"><input type="number" value="0.1" step="any"><span class="unit">ns</span></div>
         <div class="p-desc">轨迹开头一般还没稳定，把这部分排除在统计之外。<span class="def">推荐 5–10</span></div>
       </div>
       <div class="param">
         <div class="p-label">抽帧步长<span class="req">*</span></div>
-        <div class="p-input"><input type="number" step="1" value="10"><span class="unit">帧</span></div>
+        <div class="p-input"><input type="number" step="1" value="5"><span class="unit">帧</span></div>
         <div class="p-desc">每隔多少帧取一帧来算，越大越快。<span class="def">推荐 10</span></div>
       </div>
       <div class="param">
@@ -551,6 +610,34 @@ td input,td select{padding:4px 7px}
         <div class="p-label">分析项目<span class="req">*</span></div>
         <div class="p-input"><input value="已选 6 项 ▾" readonly style="background:#f9fafb"></div>
         <div class="p-desc">要计算哪些指标，可多选。</div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>结构解读（v1.1 新增） <span class="tag">缺数据时报告显示“未计算”，不会崩溃</span></h3>
+      <div class="param">
+        <div class="p-label">氢键分析<span class="req">*</span></div>
+        <div class="p-input"><label class="chk"><input type="checkbox" checked> 启用</label></div>
+        <div class="p-desc">主链-主链、侧链-侧链、肽-水氢键。</div>
+      </div>
+      <div class="param">
+        <div class="p-label">盐桥分析<span class="req">*</span></div>
+        <div class="p-input"><label class="chk"><input type="checkbox" checked> 启用</label></div>
+        <div class="p-desc">Arg/Lys 正电基团与 Asp/Glu 负电基团距离 ≤4.0 Å。</div>
+      </div>
+      <div class="param">
+        <div class="p-label">结构叠合与聚类<span class="req">*</span></div>
+        <div class="p-input"><label class="chk"><input type="checkbox" checked> 启用</label></div>
+        <div class="p-desc">Cα RMSD 矩阵、每残基平均位移、GROMOS 聚类（cutoff 0.15 nm）。</div>
+      </div>
+      <div class="param">
+        <div class="p-label">表面静电（轻量近似）<span class="req">*</span></div>
+        <div class="p-input"><label class="chk"><input type="checkbox" checked> 启用</label></div>
+        <div class="p-desc">形式电荷 + Debye-Hückel 屏蔽电势（0.15 M，κ≈1.26 nm⁻¹），映射到 SASA。</div>
+      </div>
+      <div class="param">
+        <div class="p-label">APBS 代表帧数<span class="req">*</span></div>
+        <div class="p-input"><input type="number" step="1" value="3"><span class="unit">帧</span></div>
+        <div class="p-desc">每个条件取首帧、末帧、最大簇 medoid 做严格静电计算。</div>
       </div>
     </div>
     <div class="card">
@@ -661,7 +748,7 @@ td input,td select{padding:4px 7px}
 </div>
 
 <script>
-var HELP = {"项目名称": {"what": "这个项目的名字，会出现在：分析报告的标题与文件名、结构图的图题、以及调度日志的开头。", "how": "建议用英文/数字，避免空格和特殊符号，方便脚本处理。\n改名后重新出图 / 重新生成报告，就能看到新名字。", "rec": "", "rng": ""}, "工作目录": {"what": "模拟产生的全部文件（结构、拓扑、轨迹、分析结果）都放在本项目文件夹下，各步骤之间靠相对位置互相寻找产物，所以它不能单独挪走。", "how": "本项目是「整包可搬」的：把整个项目文件夹拷到另一台电脑（或另一块硬盘）再跑 2_安装.sh 即可，工作目录会自动变成新位置。\n想换硬盘 → 搬整个文件夹；不要只改这一项。\n此项已锁定为自动值；若要腾空间，请把整个项目文件夹放到空闲 ≥50 GB 的 SSD 上。", "rec": "与本项目文件夹一致（自动）", "rng": ""}, "断点续跑": {"what": "开启后，如果某一段模拟被中断（关机/断电/手动停止），下次启动会读取 .cpt 检查点文件，从断掉的地方继续。\n关闭后，被中断的那一段会丢弃检查点、从头重跑；已经完全跑完的段仍然会跳过，不会重做。", "how": "强烈建议开启。分子模拟动辄几天，重跑代价极高。\n只有当你怀疑检查点文件损坏、或想故意重跑某段结果时才关闭。", "rec": "", "rng": ""}, "氨基酸序列": {"what": "要模拟的肽段的氨基酸序列，用 20 种氨基酸的单字母缩写表示。", "how": "本项目的序列 TVYSEIRKVDP 对应 UniProt Q08481（小鼠 PECAM-1）第 700–710 位。\nT=苏氨酸 V=缬氨酸 Y=酪氨酸 S=丝氨酸 E=谷氨酸 I=异亮氨酸\nR=精氨酸 K=赖氨酸 V=缬氨酸 D=天冬氨酸 P=脯氨酸", "rec": "TVYSEIRKVDP", "rng": ""}, "起始残基编号": {"what": "这条肽段第一个氨基酸在整个蛋白里的序号。", "how": "设为 700 后，肽段就是 700–710，其中酪氨酸（Y）正好是 702 号，\n与客户方案和原报告中的 Y702 完全对应。改成别的值会导致位点对不上。", "rec": "700", "rng": "1 ～ 9999"}, "净电荷（自动计算）": {"what": "整条肽段在生理 pH 下带的总电荷，由带正电的氨基酸（K/R）和带负电的（D/E）以及两端共同决定。", "how": "本序列 E、D 各带 -1，K、R 各带 +1，加上两端后正好抵消，净电荷 = 0，\n因此按客户方案“电荷为 0 则不加中和离子”处理。此项自动计算，不可编辑。", "rec": "", "rng": ""}, "蛋白力场": {"what": "力场是一整套描述原子间作用力（键、键角、二面角、静电、范德华）的参数集合。\n同一结构用不同力场模拟，结果会不同。", "how": "客户方案原文指定的就是 amber14sb，本机 GROMACS 已自带，无需额外安装。\namber99sb-ildn 是更老但同样常用的版本；charmm27 与 oplsaa 是另外两个通用力场。\n注意：不同力场能搭配的水模型不一样，界面会自动校验。", "rec": "amber14sb（与方案一致）", "rng": "amber14sb / amber99sb-ildn / charmm27 / oplsaa"}, "水模型": {"what": "水分子有不同表示方法：3 个作用点的（TIP3P）或 4 个点的（TIP4P）。\n不同水模型的密度、扩散系数略有差别。", "how": "TIP3P 与 amber 力场是标准搭配，也是客户方案指定值。\n不同力场自带的水模型文件不同（例如 amber14sb 没有 TIP4P，charmm27 没有 TIP4P/Ew）；\n界面会按所选力场校验，选了跑不通的组合会直接报错，不会跑到一半才失败。", "rec": "TIP3P（与方案一致）", "rng": "TIP3P / TIP4P / TIP4P/Ew / SPC / SPC/E / OPC"}, "端基处理": {"what": "真实蛋白里这一段肽链两端连接着其它氨基酸；单独拿出来模拟时，\n两端是自由的，理论上可以带电（NH3⁺ / COO⁻）、不带电（NH2 / COOH）\n或用 ACE / NME 封端。", "how": "⚠️ 实测结论：本机 GROMACS（2026.3）的 17 个力场目录里，\n**没有任何一个定义了 `[ termini ]` 段**，也就是说 `pdb2gmx -ter`\n根本不会询问端基，力场一律按“带电端基 NH3⁺ / COO⁻”生成。\n因此：选「中性端基」或「封端」都会被参数校验直接拦下并说明原因，\n不会等跑到一半才失败。\npH 7 下带电端基本来就是物理上正确的选择，保持默认即可。", "rec": "", "rng": "带电端基 NH3+ / COO- / 中性端基 NH2 / COOH / 封端 ACE / NME"}, "自动补氢": {"what": "结构文件里的氢原子命名方式常常与力场要求不一致，导致报错。", "how": "建议保持开启。程序会删掉原有氢原子，再按力场规则重新加上并自动加氢到正确位置。", "rec": "", "rng": ""}, "盒子形状": {"what": "分子模拟使用“周期性边界”：盒子会在各个方向无限重复，\n这样表面的分子就不会跑进真空。盒子可以是立方体或更“圆”的十二面体。", "how": "立方体直观、与客户方案一致；十二面体在相同安全距离下能少装约 30% 的水，\n速度提升约 1.4 倍，是文献里的常规做法。追求速度可选十二面体。", "rec": "立方体（与方案一致）；追求速度选十二面体", "rng": "立方体 cubic / 十二面体 dodecahedron"}, "边界距离 d": {"what": "盒子壁与溶质分子之间的最小间隔。", "how": "太小：分子会“看到”自己的周期性镜像并与之发生虚假相互作用，结果不可信；\n太大：盒子里水太多，纯粹浪费算力。\n常规取值 1.0–1.2 nm。本体系取 1.0 nm 即 10 Å，与客户方案一致。", "rec": "1.0 nm（方案值）", "rng": "0.5 ～ 3.0 nm"}, "溶质居中": {"what": "让溶质位于盒子几何中心，四周留白均匀。", "how": "建议开启，否则溶质可能贴着盒壁，导致局部水层过薄。", "rec": "", "rng": ""}, "盐浓度": {"what": "向水中额外加入溶解盐（NaCl）的浓度（不含中和反离子）。", "how": "客户 2026-10-09 确认：**盐浓度 = 0.15 mol/L**。\n0.15 mol/L 是标准生理盐浓度，作用是屏蔽静电、更贴近体内环境，\n也是客户方案里“电荷不为 0 时才加中和离子”之外额外指定的条件。\n本肽净电荷为 0，所以不会有额外的中和离子，只有等量的 Na⁺ / Cl⁻。\n⚠️ 改动此值会改变体系成分 → 触发体系重建（已有轨迹会被归档）。", "rec": "0.15（本项目已确认）", "rng": "0.0 ～ 1.0 mol/L"}, "阳离子类型": {"what": "带正电的离子种类，用于中和负电荷或补足盐浓度。", "how": "Na⁺（钠）是最通用的选择。K⁺（钾）更接近细胞内环境。", "rec": "", "rng": "Na+ / K+ / MG2+ / CA2+"}, "阴离子类型": {"what": "带负电的离子种类。", "how": "Cl⁻（氯）与 Na⁺ 搭配即为生理盐水。", "rec": "", "rng": "Cl- / BR- / IOD-"}, "中和体系电荷": {"what": "如果整体带净电荷，模拟会产生人为的静电假象，必须加反离子中和。", "how": "本体系净电荷 = 0，此项不会生效（这是符合客户方案的）。\n注意：这与上面的「盐浓度 0.15」是两回事——中和是为了电中性，\n盐浓度是为了离子强度。本项目只需要后者。\n如果将来换成带电肽段，请保持开启。", "rec": "", "rng": ""}, "最小化算法": {"what": "计算机逐步移动原子，让整个体系的势能降到最低。\n最陡下降(steep)：每一步都朝“下坡”方向走，稳健但慢；\n共轭梯度(cg)：利用历史信息加速，收敛快但容易卡在局部极小。", "how": "经验做法：先用最陡下降跑一段，再用共轭梯度精修。\n本方案按客户要求只用最陡下降即可。", "rec": "steep（方案指定）", "rng": "最陡下降 steep / 共轭梯度 cg"}, "收敛判据 emtol": {"what": "能量最小化的停止标准，单位是力（kJ/mol/nm）。", "how": "1000 kJ/mol/nm 是常用值，也是客户方案指定值。\n调小（如 100）会让结构更“干净”，但要多花时间。", "rec": "1000（方案值）", "rng": "1.0 ～ 100000.0 kJ/mol/nm"}, "初始步长 emstep": {"what": "最小化算法每次迭代移动原子的步长上限。", "how": "保持 0.01 即可。调大容易让结构“崩掉”，调小则收敛变慢。", "rec": "", "rng": "0.0001 ～ 0.1 nm"}, "最大步数": {"what": "能量最小化的迭代次数上限。", "how": "50000 步对本体系绰绰有余（实测 801 步就收敛了）。", "rec": "", "rng": "1 ～ 1000000 步"}, "温度": {"what": "分子模拟的目标温度，直接影响原子运动剧烈程度。", "how": "人体生理温度其实是 310.15 K（37 ℃）。客户方案写的是 298.15 K（25 ℃），\n本工具默认跟随方案；若要贴近生理可改为 310.15。", "rec": "298.15（方案值）/ 310.15（生理温度 37℃）", "rng": "1.0 ～ 1000.0 K"}, "控温器": {"what": "模拟过程中温度会随机涨落，控温器负责把它维持在目标值附近。\nV-rescale：能正确重现正则系综且不扭曲动力学，现代标准；\nNosé-Hoover：同样严谨，但振荡周期长；\nBerendsen：控温快但会抑制涨落，不适合用于产出数据。", "how": "用 V-rescale。这是客户方案指定值，也是目前最推荐的做法。", "rec": "V-rescale（方案指定）", "rng": "V-rescale / Nose-Hoover / Berendsen"}, "控温时间常数": {"what": "控温器与热浴的耦合强度时间常数。", "how": "0.1 ps 是通用推荐值。太小（<0.01）会产生人为的高频振荡；\n太大（>1）则温度回复很慢。", "rec": "", "rng": "0.001 ～ 5.0 ps"}, "NVT 时长": {"what": "在恒定体积、恒定温度下让体系先热平衡的时间。", "how": "一般 100–500 ps。客户方案要求总预平衡 500 ps，这里默认取一半。", "rec": "500（方案值）", "rng": "1.0 ～ 10000.0 ps"}, "平衡控压器": {"what": "控压器通过缩放盒子体积来调节体系压强。\nParrinello-Rahman(P-R)：严谨、能重现正确的系综涨落，但小体系里容易剧烈震荡；\nC-rescale：稳定、收敛快，适合平衡阶段；\nBerendsen：最快但系综不正确，仅用于粗略平衡。", "how": "⚠️ 客户方案写的是 Parrinello-Rahman。但对约 2 万原子的小体系，\nP-R 在平衡初期容易把盒子“甩飞”，导致模拟崩溃。\n推荐平衡阶段用 C-rescale 稳住，进入生产模拟再切回 P-R（既稳又符合方案）。", "rec": "C-rescale（平衡阶段更稳）", "rng": "C-rescale / Parrinello-Rahman / Berendsen"}, "平衡压强": {"what": "1 bar ≈ 1 个标准大气压，即常压。", "how": "平衡阶段统一用 1 bar，把体系先稳到常压状态；\n真正的“加压”实验放到生产模拟阶段去做。", "rec": "1.0（常压）", "rng": "0.001 ～ 100000.0 bar"}, "控压时间常数": {"what": "控压器与压力浴的耦合时间常数。", "how": "常规 2–5 ps。太小会让盒子剧烈抖动。", "rec": "", "rng": "0.1 ～ 20.0 ps"}, "压缩系数": {"what": "控压器需要知道“要多用力才能压缩这个体系”，这个参数就是水的等温压缩系数。", "how": "对水溶液体系固定用 4.5e-5 /bar，不要改。", "rec": "", "rng": ""}, "NPT 时长": {"what": "让体系在目标温度、目标压强下达到正确密度的时间。", "how": "一般 100–500 ps。判断标准：密度曲线走平即可。", "rec": "500（方案值）", "rng": "1.0 ～ 10000.0 ps"}, "积分步长 dt": {"what": "分子动力学把时间切成一小步一小步推进，每步的时长就是 dt。", "how": "⚠️ 这是最“危险”的参数：调大能让模拟变快，但会算错（能量不守恒、体系爆炸）。\n2 fs 是配合“约束含氢键”和普通氢原子的安全上限。\n除非启用氢质量重分配(HMR)，否则不要改。已锁定以防误改。", "rec": "0.002（方案值，不建议改）", "rng": ""}, "键长约束": {"what": "含氢的化学键振动频率极高，必须用最短的步长才能描述；\n用 LINCS 算法把这些键长固定住，就可以用 2 fs 的大步长。", "how": "选 h-bonds（只约束含氢键），与 2 fs 步长配套。\n选 none 则必须把 dt 降到 0.5 fs，速度慢 4 倍。", "rec": "h-bonds", "rng": "h-bonds / all-bonds / none"}, "静电算法": {"what": "静电作用衰减很慢，不能简单截断，否则结果严重偏差。\nPME（粒子网格 Ewald）把静电精确地分成短程+长程两部分计算。", "how": "保持 PME。这是分子模拟的行业标准，也是客户方案指定值。", "rec": "", "rng": "PME / cutoff / Ewald"}, "静电截断": {"what": "短程静电相互作用的计算半径。", "how": "与范德华截断保持一致取 1.0 nm。再大收益很小但明显变慢。", "rec": "", "rng": "0.7 ～ 2.0 nm"}, "范德华截断": {"what": "范德华（色散）相互作用的计算半径。", "how": "常规取 1.0–1.2 nm。", "rec": "", "rng": "0.7 ～ 2.0 nm"}, "色散校正": {"what": "因为范德华力被截断了，需要用理论公式补回被“切掉”的那部分能量和压强。", "how": "保持 EnerPres（同时校正能量和压强），是客户方案指定值。", "rec": "", "rng": "EnerPres / Ener / no"}, "邻接表更新间隔": {"what": "为提高效率，程序会维护一个“附近有哪些原子”的列表。", "how": "20 步是通用值，无需修改。", "rec": "", "rng": "1 ～ 100 步"}, "周期性边界": {"what": "让盒子像“俄罗斯方块”一样在 x/y/z 三个方向无缝拼接，消除表面效应。", "how": "保持 xyz。溶剂化体系必须开启。", "rec": "", "rng": "xyz / xy / no"}, "生产时长": {"what": "正式采集数据的模拟时长。分子模拟的“采样量”就是靠时长累积的。", "how": "⚠️ 100 ns 是“每组条件各跑 100 ns”。本项目 2 条件 × 2 重复 = 4 条，\n总模拟量 = 400 ns，按本机实测算力（约 58.8 ns/天）≈ 6.8 天。\n时长越短结论越不稳；对无序肽段，100 ns 仍属偏短，\n后续可用同一配置延长（本脚本支持续跑，不会从头重算）。", "rec": "100（本项目已确认）", "rng": "0.1 ～ 10000.0 ns"}, "轨迹保存间隔": {"what": "轨迹文件(.xtc)的采样频率。模拟是每 2 fs 算一步，但不会每步都存。", "how": "5 ps 对应 100 ns 共 20,000 帧，约 1.5–2 GB。\n存太密（如 0.1 ps）会产出几十 GB，硬盘吃不消；\n存太疏（如 100 ps）会丢失快速运动的细节。", "rec": "5（方案值）", "rng": "0.1 ～ 1000.0 ps"}, "生产控压器": {"what": "生产阶段维持目标压强的方法。", "how": "生产阶段建议用 Parrinello-Rahman——它给出正确的系综涨落，\n是客户方案指定值，也是发表数据的标准选择。", "rec": "Parrinello-Rahman（方案指定）", "rng": "Parrinello-Rahman / C-rescale / Berendsen"}, "生产控压时间常数": {"what": "生产阶段控压器的时间常数。", "how": "比平衡阶段（2 ps）更大一些更稳，5 ps 是常规推荐。", "rec": "5.0", "rng": "0.5 ～ 20.0 ps"}, "能量保存间隔": {"what": "温度、压强、能量等标量数据的保存间隔。", "how": "与轨迹保存间隔保持一致即可（5 ps）。", "rec": "", "rng": "0.1 ～ 1000.0 ps"}, "日志输出间隔": {"what": "GROMACS 向 .log 文件写进度信息的频率。", "how": "默认 25000 步（=50 ps）。调小（如 2500 步 = 5 ps）能让界面进度刷新更快。", "rec": "", "rng": "100 ～ 1000000 步"}, "重复次数": {"what": "分子模拟是随机的：原子初始速度随机分配，所以同样的体系跑两次结果也不会完全相同。\n只跑 1 条时，“两组有差别”可能只是随机涨落，无法证明是压强导致的。", "how": "⚠️ 本项目尤其重要：ITIM-2 是无序区（AlphaFold 置信度仅 36），\n涨落本来就大。建议至少 3 条重复，报告“均值 ± 标准差”。\n若时间紧张，可先跑 1 条拿交付物，再补重复。", "rec": "3（可发表标准）", "rng": "1 ～ 20 条"}, "种子分配方式": {"what": "随机数种子决定“初始速度”这一随机过程的结果。", "how": "自动：第 N 条重复用 run.seed + (N-1)，保证各条彼此独立；\n手动：所有重复都用 run.seed —— 只用于复现某一条特定轨迹，\n此时重复之间会完全相同，没有统计意义（校验会给警告）。", "rec": "", "rng": "自动（按重复编号递增） / 手动指定"}, "基准种子": {"what": "生成初始速度用的随机数种子基准。", "how": "固定住它，任何时候重跑都能得到同一条轨迹（可复现）。\n想换一批独立样本时改这个数即可。", "rec": "保持 42；只有想复现时才改", "rng": "0 ～ 1000000"}, "每条轨迹线程数": {"what": "GROMACS 用多少个 CPU 核心来算这一条轨迹。", "how": "单条 100 ns 在 4 核下约 2 天。经验上 2 条 × 4 核 的总产出\n高于 1 条 × 8 核，因为并行效率随核数增加而下降（本机实测 58.8 ns/天）。", "rec": "4", "rng": "1 ～ 8 核"}, "同时运行条数": {"what": "同时启动多少条轨迹。总数 = 条件数 × 重复次数。", "how": "建议设为“核心总数 ÷ 每条线程数”。本机 8 核、每条 4 线程 → 设为 2。\n设为 1 会浪费一半算力。", "rec": "2", "rng": "1 ～ 8 条"}, "计算设备": {"what": "决定 mdrun 要不要把非键相互作用、PME、键合项和积分都卸载到 GPU。\n「自动」会先探测本机 gmx 是否编译了 CUDA、以及 nvidia-smi 能否看到显卡。", "how": "Mac（无 NVIDIA 卡）只能纯 CPU；Windows 那台 RTX A2000 会自动走 GPU。\n选「强制 GPU」时会先做探测，探测不过就直接报错，不会静默退回 CPU——\n免得你以为在用显卡、其实一直在用 CPU 慢慢磨。", "rec": "自动（有 GPU 就用）", "rng": "自动（有 GPU 就用） / 强制 CPU（不用 GPU） / 强制 GPU（没有就报错）"}, "GPU 编号": {"what": "传给 mdrun 的 -gpu_id。", "how": "本项目是单卡（RTX A2000），保持 0。", "rec": "", "rng": "0 ～ 15"}, "每条轨迹线程数（覆盖）": {"what": "传给 mdrun 的 -ntomp，即每条轨迹用多少个 CPU 核心。", "how": "一般不用填。GPU 模式下 CPU 只负责键合项与通信，给满物理核最稳；\n把这里留 0 交给自动选择即可。", "rec": "", "rng": "0 ～ 128 核"}, "同时运行条数（覆盖）": {"what": "同时跑几条轨迹。一块 GPU 只能喂饱一条轨迹，所以有 GPU 时自动值是 1。", "how": "留着 0 让程序按平台决定：Mac 走 2 条 × 4 线程，Windows（单卡 GPU）走 1 条独占。", "rec": "", "rng": "0 ～ 32 条"}, "gmx 路径（覆盖）": {"what": "gmx 可执行文件的绝对路径。", "how": "默认留空：程序会在 01_setup/envs/md/bin.<SIMD>/gmx 里找架构正确的那一份。\n只有你把 GROMACS 装到了别的位置，才需要在这里指定。", "rec": "", "rng": ""}, "mdrun 额外参数": {"what": "直接追加到 mdrun 命令行的参数串（空格分隔）。", "how": "默认留空最省心。例如 GPU 全卸载会自动生成：\n-nb gpu -pme gpu -pmefft gpu -bonded gpu -update gpu -gpu_id 0", "rec": "", "rng": ""}, "丢弃平衡段": {"what": "模拟刚开始时体系还在适应，前一段数据不代表平衡态，统计时应剔除。", "how": "常规丢弃 5–10 ns。判断标准：看 RMSD 曲线何时走平。", "rec": "5–10", "rng": "0.0 ～ 1000.0 ns"}, "抽帧步长": {"what": "分析时不必用全部帧（可能有上万帧），隔几帧取一帧即可。", "how": "取 10 意味着用 1/10 的帧，速度快 10 倍而统计精度几乎不变。", "rec": "10", "rng": "1 ～ 1000 帧"}, "二级结构算法": {"what": "把每一帧里每个残基归类为 α-螺旋、β-折叠、转角、卷曲等。\nDSSP 是基于主链氢键几何的经典算法，是文献公认标准。", "how": "⚠️ 必须用八类原始分类（H G I E B T S C）。\n原服务商报告把 DSSP 的 “Bend(弯曲)“ 当成了 ”β-折叠(E)”，\n导致“β-折叠增加 10.7%”这个核心结论其实是错的。本工具不会犯这个错。", "rec": "DSSP 八类", "rng": "DSSP 八类（H G I E B T S C） / 简化三类（螺旋/折叠/卷曲）"}, "分析项目": {"what": "每一类指标对应客户交付物的不同条目。", "how": "RMSD=整体结构是否稳定（交付物④）\nRMSF=每个残基的柔性大小（交付物④）\nSASA=酪氨酸暴露程度，核心指标（交付物②③）\n原子距离=特定位点间距离（交付物③⑤）\n二级结构=各结构类型占比（交付物⑥）", "rec": "", "rng": "RMSD / RMSF / SASA / 回转半径 / 原子距离 / 二级结构"}, "出图工具": {"what": "把分析结果画成结构示意图的工具。", "how": "PyMOL 与原报告图 2/图 3 的风格一致，推荐使用，也是目前唯一接入了自动流程的选项。选 VMD 只会提示未接入并跳过；选「不出图」则完全不跑这一步。", "rec": "", "rng": "PyMOL / VMD / 不出图"}, "图片分辨率": {"what": "输出图片的像素密度。", "how": "屏幕展示 150 够用；论文插图建议 300；印刷 600。", "rec": "300", "rng": "72 ～ 1200 dpi"}, "本项目（已确认）": {"what": "按客户口径：常压 1.0 bar + 加压 1.16 bar，各 2 条重复，100 ns；0.15 mol/L NaCl", "how": "", "rec": "", "rng": ""}, "快速测试": {"what": "1 ns 短跑 + 单条件单重复（NVT/NPT 各 50 ps）。用于开跑前确认整条链路（建模→EM→NVT→NPT→生产→分析）没有报错；实测约 40–75 分钟（机器越忙越久），不是 10 分钟", "how": "", "rec": "", "rng": ""}, "高压加固对照": {"what": "在已确认参数上再加一条 3000 bar 真加压条件，用于观察构象是否响应", "how": "", "rec": "", "rng": ""}};
+var HELP = {"项目名称": {"what": "这个项目的名字，会出现在：分析报告的标题与文件名、结构图的图题、以及调度日志的开头。", "how": "建议用英文/数字，避免空格和特殊符号，方便脚本处理。\n改名后重新出图 / 重新生成报告，就能看到新名字。", "rec": "", "rng": ""}, "工作目录": {"what": "模拟产生的全部文件（结构、拓扑、轨迹、分析结果）都放在本项目文件夹下，各步骤之间靠相对位置互相寻找产物，所以它不能单独挪走。", "how": "本项目是「整包可搬」的：把整个项目文件夹拷到另一台电脑（或另一块硬盘）再跑 2_安装.sh 即可，工作目录会自动变成新位置。\n想换硬盘 → 搬整个文件夹；不要只改这一项。\n此项已锁定为自动值；若要腾空间，请把整个项目文件夹放到空闲 ≥50 GB 的 SSD 上。", "rec": "与本项目文件夹一致（自动）", "rng": ""}, "断点续跑": {"what": "开启后，如果某一段模拟被中断（关机/断电/手动停止），下次启动会读取 .cpt 检查点文件，从断掉的地方继续。\n关闭后，被中断的那一段会丢弃检查点、从头重跑；已经完全跑完的段仍然会跳过，不会重做。", "how": "强烈建议开启。分子模拟动辄几天，重跑代价极高。\n只有当你怀疑检查点文件损坏、或想故意重跑某段结果时才关闭。", "rec": "", "rng": ""}, "氨基酸序列": {"what": "要模拟的肽段的氨基酸序列，用 20 种氨基酸的单字母缩写表示。", "how": "本项目的序列 TVYSEIRKVDP 对应 UniProt Q08481（小鼠 PECAM-1）第 700–710 位。\nT=苏氨酸 V=缬氨酸 Y=酪氨酸 S=丝氨酸 E=谷氨酸 I=异亮氨酸\nR=精氨酸 K=赖氨酸 V=缬氨酸 D=天冬氨酸 P=脯氨酸", "rec": "TVYSEIRKVDP", "rng": ""}, "起始残基编号": {"what": "这条肽段第一个氨基酸在整个蛋白里的序号。", "how": "设为 700 后，肽段就是 700–710，其中酪氨酸（Y）正好是 702 号，\n与客户方案和原报告中的 Y702 完全对应。改成别的值会导致位点对不上。", "rec": "700", "rng": "1 ～ 9999"}, "净电荷（自动计算）": {"what": "整条肽段在生理 pH 下带的总电荷，由带正电的氨基酸（K/R）和带负电的（D/E）以及两端共同决定。", "how": "本序列 E、D 各带 -1，K、R 各带 +1，加上两端后正好抵消，净电荷 = 0，\n因此按客户方案“电荷为 0 则不加中和离子”处理。此项自动计算，不可编辑。", "rec": "", "rng": ""}, "结构来源": {"what": "初始构象决定了模拟能采样到什么。把一条完全伸展的直链摇 100 ns，不能期待它自动折成稳定的 β-折叠；因此不能把直链当成 AlphaFold 或实验结构的替身。", "how": "推荐选择「AlphaFold 预测模型」，并指向本项目 02_structure/ITIM2_from_AF.pdb。\n选择「上传 PDB/CIF」时，文件必须包含与序列一致的目标肽段。\n「伸展链」只用于诊断对照；选择它时日志和报告会明确标注。", "rec": "AlphaFold 预测模型", "rng": "AlphaFold 预测模型 / 上传 PDB/CIF / 伸展链（仅诊断对照）"}, "结构文件": {"what": "用于截取目标肽段的原始结构文件。构建时会记录 SHA256，并把目标区域统一重编号到 700–710，保证 Y702 等位点编号一致。", "how": "AlphaFold 全长模型：02_structure/AF-Q08481-F1-model_v6.pdb\n已截取的对照结构：02_structure/ITIM2_from_AF.pdb\n如果文件缺失或序列不匹配，构建会停止并报出原因，不会改用直链。", "rec": "", "rng": ""}, "结构链": {"what": "AlphaFold 单链模型通常为 A。多链复合物请明确填写链 ID，避免截到错误的同源肽段。", "how": "不区分大小写。找不到指定链或序列对不上时会直接报错。", "rec": "", "rng": ""}, "结构角色": {"what": "production 表示用于正式结论；diagnostic 表示用于检验初始结构影响，不能把诊断对照与正式批次混在一起解释。", "how": "同一序列的 α-螺旋、β-发夹等人工构象只能作为诊断对照；不能为了匹配 CD 的某个百分比反向构造初始结构。", "rec": "", "rng": "production / diagnostic"}, "蛋白力场": {"what": "力场是一整套描述原子间作用力（键、键角、二面角、静电、范德华）的参数集合。\n同一结构用不同力场模拟，结果会不同。", "how": "客户方案原文指定的就是 amber14sb，本机 GROMACS 已自带，无需额外安装。\namber99sb-ildn 是更老但同样常用的版本；charmm27 与 oplsaa 是另外两个通用力场。\n注意：不同力场能搭配的水模型不一样，界面会自动校验。", "rec": "amber14sb（与方案一致）", "rng": "amber14sb / amber99sb-ildn / charmm27 / oplsaa"}, "水模型": {"what": "水分子有不同表示方法：3 个作用点的（TIP3P）或 4 个点的（TIP4P）。\n不同水模型的密度、扩散系数略有差别。", "how": "TIP3P 与 amber 力场是标准搭配，也是客户方案指定值。\n不同力场自带的水模型文件不同（例如 amber14sb 没有 TIP4P，charmm27 没有 TIP4P/Ew）；\n界面会按所选力场校验，选了跑不通的组合会直接报错，不会跑到一半才失败。", "rec": "TIP3P（与方案一致）", "rng": "TIP3P / TIP4P / TIP4P/Ew / SPC / SPC/E / OPC"}, "端基处理": {"what": "真实蛋白里这一段肽链两端连接着其它氨基酸；单独拿出来模拟时，\n两端是自由的，理论上可以带电（NH3+ / COO-）、不带电（NH2 / COOH）\n或用 ACE / NME 封端。", "how": "⚠ 实测结论：本机 GROMACS（2026.3）的 17 个力场目录里，\n**没有任何一个定义了 `[ termini ]` 段**，也就是说 `pdb2gmx -ter`\n根本不会询问端基，力场一律按“带电端基 NH3+ / COO-”生成。\n因此：选「中性端基」或「封端」都会被参数校验直接拦下并说明原因，\n不会等跑到一半才失败。\npH 7 下带电端基本来就是物理上正确的选择，保持默认即可。", "rec": "", "rng": "带电端基 NH3+ / COO- / 中性端基 NH2 / COOH / 封端 ACE / NME"}, "自动补氢": {"what": "结构文件里的氢原子命名方式常常与力场要求不一致，导致报错。", "how": "建议保持开启。程序会删掉原有氢原子，再按力场规则重新加上并自动加氢到正确位置。", "rec": "", "rng": ""}, "盒子形状": {"what": "分子模拟使用“周期性边界”：盒子会在各个方向无限重复，\n这样表面的分子就不会跑进真空。盒子可以是立方体或更“圆”的十二面体。", "how": "立方体直观、与客户方案一致；十二面体在相同安全距离下能少装约 30% 的水，\n速度提升约 1.4 倍，是文献里的常规做法。追求速度可选十二面体。", "rec": "立方体（与方案一致）；追求速度选十二面体", "rng": "立方体 cubic / 十二面体 dodecahedron"}, "边界距离 d": {"what": "盒子壁与溶质分子之间的最小间隔。", "how": "太小：分子会“看到”自己的周期性镜像并与之发生虚假相互作用，结果不可信；\n太大：盒子里水太多，纯粹浪费算力。\n常规取值 1.0–1.2 nm。本体系取 1.0 nm 即 10 Å，与客户方案一致。", "rec": "1.0 nm（方案值）", "rng": "0.5 ～ 3.0 nm"}, "溶质居中": {"what": "让溶质位于盒子几何中心，四周留白均匀。", "how": "建议开启，否则溶质可能贴着盒壁，导致局部水层过薄。", "rec": "", "rng": ""}, "盐浓度": {"what": "向水中额外加入溶解盐（NaCl）的浓度（不含中和反离子）。", "how": "客户 2026-10-09 确认：**盐浓度 = 0.15 mol/L**。\n0.15 mol/L 是标准生理盐浓度，作用是屏蔽静电、更贴近体内环境，\n也是客户方案里“电荷不为 0 时才加中和离子”之外额外指定的条件。\n本肽净电荷为 0，所以不会有额外的中和离子，只有等量的 Na+ / Cl-。\n⚠ 改动此值会改变体系成分 → 触发体系重建（已有轨迹会被归档）。", "rec": "0.15（本项目已确认）", "rng": "0.0 ～ 1.0 mol/L"}, "阳离子类型": {"what": "带正电的离子种类，用于中和负电荷或补足盐浓度。", "how": "Na+（钠）是最通用的选择。K+（钾）更接近细胞内环境。", "rec": "", "rng": "Na+ / K+ / MG2+ / CA2+"}, "阴离子类型": {"what": "带负电的离子种类。", "how": "Cl-（氯）与 Na+ 搭配即为生理盐水。", "rec": "", "rng": "Cl- / BR- / IOD-"}, "中和体系电荷": {"what": "如果整体带净电荷，模拟会产生人为的静电假象，必须加反离子中和。", "how": "本体系净电荷 = 0，此项不会生效（这是符合客户方案的）。\n注意：这与上面的「盐浓度 0.15」是两回事——中和是为了电中性，\n盐浓度是为了离子强度。本项目只需要后者。\n如果将来换成带电肽段，请保持开启。", "rec": "", "rng": ""}, "最小化算法": {"what": "计算机逐步移动原子，让整个体系的势能降到最低。\n最陡下降(steep)：每一步都朝“下坡”方向走，稳健但慢；\n共轭梯度(cg)：利用历史信息加速，收敛快但容易卡在局部极小。", "how": "经验做法：先用最陡下降跑一段，再用共轭梯度精修。\n本方案按客户要求只用最陡下降即可。", "rec": "steep（方案指定）", "rng": "最陡下降 steep / 共轭梯度 cg"}, "收敛判据 emtol": {"what": "能量最小化的停止标准，单位是力（kJ/mol/nm）。", "how": "1000 kJ/mol/nm 是常用值，也是客户方案指定值。\n调小（如 100）会让结构更“干净”，但要多花时间。", "rec": "1000（方案值）", "rng": "1.0 ～ 100000.0 kJ/mol/nm"}, "初始步长 emstep": {"what": "最小化算法每次迭代移动原子的步长上限。", "how": "保持 0.01 即可。调大容易让结构“崩掉”，调小则收敛变慢。", "rec": "", "rng": "0.0001 ～ 0.1 nm"}, "最大步数": {"what": "能量最小化的迭代次数上限。", "how": "50000 步对本体系绰绰有余（实测 801 步就收敛了）。", "rec": "", "rng": "1 ～ 1000000 步"}, "温度": {"what": "分子模拟的目标温度，直接影响原子运动剧烈程度。", "how": "人体生理温度其实是 310.15 K（37 ℃）。客户方案写的是 298.15 K（25 ℃），\n本工具默认跟随方案；若要贴近生理可改为 310.15。", "rec": "298.15（方案值）/ 310.15（生理温度 37℃）", "rng": "1.0 ～ 1000.0 K"}, "控温器": {"what": "模拟过程中温度会随机涨落，控温器负责把它维持在目标值附近。\nV-rescale：能正确重现正则系综且不扭曲动力学，现代标准；\nNosé-Hoover：同样严谨，但振荡周期长；\nBerendsen：控温快但会抑制涨落，不适合用于产出数据。", "how": "用 V-rescale。这是客户方案指定值，也是目前最推荐的做法。", "rec": "V-rescale（方案指定）", "rng": "V-rescale / Nose-Hoover / Berendsen"}, "控温时间常数": {"what": "控温器与热浴的耦合强度时间常数。", "how": "0.1 ps 是通用推荐值。太小（<0.01）会产生人为的高频振荡；\n太大（>1）则温度回复很慢。", "rec": "", "rng": "0.001 ～ 5.0 ps"}, "NVT 时长": {"what": "在恒定体积、恒定温度下让体系先热平衡的时间。", "how": "一般 100–500 ps。客户方案要求总预平衡 500 ps，这里默认取一半。", "rec": "500（方案值）", "rng": "1.0 ～ 10000.0 ps"}, "平衡控压器": {"what": "控压器通过缩放盒子体积来调节体系压强。\nParrinello-Rahman(P-R)：严谨、能重现正确的系综涨落，但小体系里容易剧烈震荡；\nC-rescale：稳定、收敛快，适合平衡阶段；\nBerendsen：最快但系综不正确，仅用于粗略平衡。", "how": "⚠ 客户方案写的是 Parrinello-Rahman。但对约 2 万原子的小体系，\nP-R 在平衡初期容易把盒子“甩飞”，导致模拟崩溃。\n推荐平衡阶段用 C-rescale 稳住，进入生产模拟再切回 P-R（既稳又符合方案）。", "rec": "C-rescale（平衡阶段更稳）", "rng": "C-rescale / Parrinello-Rahman / Berendsen"}, "平衡压强": {"what": "1 bar ≈ 1 个标准大气压，即常压。", "how": "平衡阶段统一用 1 bar，把体系先稳到常压状态；\n真正的“加压”实验放到生产模拟阶段去做。", "rec": "1.0（常压）", "rng": "0.001 ～ 100000.0 bar"}, "控压时间常数": {"what": "控压器与压力浴的耦合时间常数。", "how": "常规 2–5 ps。太小会让盒子剧烈抖动。", "rec": "", "rng": "0.1 ～ 20.0 ps"}, "压缩系数": {"what": "控压器需要知道“要多用力才能压缩这个体系”，这个参数就是水的等温压缩系数。", "how": "对水溶液体系固定用 4.5e-5 /bar，不要改。", "rec": "", "rng": ""}, "NPT 时长": {"what": "让体系在目标温度、目标压强下达到正确密度的时间。", "how": "一般 100–500 ps。判断标准：密度曲线走平即可。", "rec": "500（方案值）", "rng": "1.0 ～ 10000.0 ps"}, "积分步长 dt": {"what": "分子动力学把时间切成一小步一小步推进，每步的时长就是 dt。", "how": "⚠ 这是最“危险”的参数：调大能让模拟变快，但会算错（能量不守恒、体系爆炸）。\n2 fs 是配合“约束含氢键”和普通氢原子的安全上限。\n除非启用氢质量重分配(HMR)，否则不要改。已锁定以防误改。", "rec": "0.002（方案值，不建议改）", "rng": ""}, "键长约束": {"what": "含氢的化学键振动频率极高，必须用最短的步长才能描述；\n用 LINCS 算法把这些键长固定住，就可以用 2 fs 的大步长。", "how": "选 h-bonds（只约束含氢键），与 2 fs 步长配套。\n选 none 则必须把 dt 降到 0.5 fs，速度慢 4 倍。", "rec": "h-bonds", "rng": "h-bonds / all-bonds / none"}, "静电算法": {"what": "静电作用衰减很慢，不能简单截断，否则结果严重偏差。\nPME（粒子网格 Ewald）把静电精确地分成短程+长程两部分计算。", "how": "保持 PME。这是分子模拟的行业标准，也是客户方案指定值。", "rec": "", "rng": "PME / cutoff / Ewald"}, "静电截断": {"what": "短程静电相互作用的计算半径。", "how": "与范德华截断保持一致取 1.0 nm。再大收益很小但明显变慢。", "rec": "", "rng": "0.7 ～ 2.0 nm"}, "范德华截断": {"what": "范德华（色散）相互作用的计算半径。", "how": "常规取 1.0–1.2 nm。", "rec": "", "rng": "0.7 ～ 2.0 nm"}, "色散校正": {"what": "因为范德华力被截断了，需要用理论公式补回被“切掉”的那部分能量和压强。", "how": "保持 EnerPres（同时校正能量和压强），是客户方案指定值。", "rec": "", "rng": "EnerPres / Ener / no"}, "邻接表更新间隔": {"what": "为提高效率，程序会维护一个“附近有哪些原子”的列表。", "how": "20 步是通用值，无需修改。", "rec": "", "rng": "1 ～ 100 步"}, "周期性边界": {"what": "让盒子像“俄罗斯方块”一样在 x/y/z 三个方向无缝拼接，消除表面效应。", "how": "保持 xyz。溶剂化体系必须开启。", "rec": "", "rng": "xyz / xy / no"}, "生产时长": {"what": "正式采集数据的模拟时长。分子模拟的“采样量”就是靠时长累积的。", "how": "⚠ 100 ns 是“每组条件各跑 100 ns”。本项目 2 条件 × 2 重复 = 4 条，\n总模拟量 = 400 ns，按本机实测算力（约 58.8 ns/天）≈ 6.8 天。\n时长越短结论越不稳；对无序肽段，100 ns 仍属偏短，\n后续可用同一配置延长（本脚本支持续跑，不会从头重算）。", "rec": "100（本项目已确认）", "rng": "0.1 ～ 10000.0 ns"}, "轨迹保存间隔": {"what": "轨迹文件(.xtc)的采样频率。模拟是每 2 fs 算一步，但不会每步都存。", "how": "5 ps 对应 100 ns 共 20,000 帧，约 1.5–2 GB。\n存太密（如 0.1 ps）会产出几十 GB，硬盘吃不消；\n存太疏（如 100 ps）会丢失快速运动的细节。", "rec": "5（方案值）", "rng": "0.1 ～ 1000.0 ps"}, "生产控压器": {"what": "生产阶段维持目标压强的方法。", "how": "生产阶段建议用 Parrinello-Rahman——它给出正确的系综涨落，\n是客户方案指定值，也是发表数据的标准选择。", "rec": "Parrinello-Rahman（方案指定）", "rng": "Parrinello-Rahman / C-rescale / Berendsen"}, "生产控压时间常数": {"what": "生产阶段控压器的时间常数。", "how": "比平衡阶段（2 ps）更大一些更稳，5 ps 是常规推荐。", "rec": "5.0", "rng": "0.5 ～ 20.0 ps"}, "能量保存间隔": {"what": "温度、压强、能量等标量数据的保存间隔。", "how": "与轨迹保存间隔保持一致即可（5 ps）。", "rec": "", "rng": "0.1 ～ 1000.0 ps"}, "日志输出间隔": {"what": "GROMACS 向 .log 文件写进度信息的频率。", "how": "默认 25000 步（=50 ps）。调小（如 2500 步 = 5 ps）能让界面进度刷新更快。", "rec": "", "rng": "100 ～ 1000000 步"}, "实验批次标签": {"what": "批次 = 一次完整的参数+轨迹+分析+报告。每批独立存到 runs/<编号>/，不覆盖旧数据。", "how": "留空则自动用“日期_时间”。例如：20261026_压力扫描。\n同一批次内重复运行会续跑；要换参数重跑，请先点结果页「新建批次」。", "rec": "", "rng": ""}, "重复次数": {"what": "分子模拟是随机的：原子初始速度随机分配，所以同样的体系跑两次结果也不会完全相同。\n只跑 1 条时，“两组有差别”可能只是随机涨落，无法证明是压强导致的。", "how": "⚠ 本项目尤其重要：ITIM-2 是无序区（AlphaFold 置信度仅 36），\n涨落本来就大。建议至少 3 条重复，报告“均值 ± 标准差”。\n若时间紧张，可先跑 1 条拿交付物，再补重复。", "rec": "3（可发表标准）", "rng": "1 ～ 20 条"}, "种子分配方式": {"what": "随机数种子决定“初始速度”这一随机过程的结果。", "how": "自动：第 N 条重复用 run.seed + (N-1)，保证各条彼此独立；\n手动：所有重复都用 run.seed —— 只用于复现某一条特定轨迹，\n此时重复之间会完全相同，没有统计意义（校验会给警告）。", "rec": "", "rng": "自动（按重复编号递增） / 手动指定"}, "基准种子": {"what": "生成初始速度用的随机数种子基准。", "how": "固定住它，任何时候重跑都能得到同一条轨迹（可复现）。\n想换一批独立样本时改这个数即可。", "rec": "保持 42；只有想复现时才改", "rng": "0 ～ 1000000"}, "每条轨迹线程数": {"what": "GROMACS 用多少个 CPU 核心来算这一条轨迹。", "how": "单条 100 ns 在 4 核下约 2 天。经验上 2 条 × 4 核 的总产出\n高于 1 条 × 8 核，因为并行效率随核数增加而下降（本机实测 58.8 ns/天）。", "rec": "4", "rng": "1 ～ 8 核"}, "同时运行条数": {"what": "同时启动多少条轨迹。总数 = 条件数 × 重复次数。", "how": "建议设为“核心总数 ÷ 每条线程数”。本机 8 核、每条 4 线程 → 设为 2。\n设为 1 会浪费一半算力。", "rec": "2", "rng": "1 ～ 8 条"}, "计算设备": {"what": "决定 mdrun 要不要把非键相互作用、PME、键合项和积分都卸载到 GPU。\n「自动」会先探测本机 gmx 是否编译了 CUDA、以及 nvidia-smi 能否看到显卡。", "how": "Mac（无 NVIDIA 卡）只能纯 CPU；Windows 那台 RTX A2000 会自动走 GPU。\n选「强制 GPU」时会先做探测，探测不过就直接报错，不会静默退回 CPU——\n免得你以为在用显卡、其实一直在用 CPU 慢慢磨。", "rec": "自动（有 GPU 就用）", "rng": "自动（有 GPU 就用） / 强制 CPU（不用 GPU） / 强制 GPU（没有就报错）"}, "GPU 编号": {"what": "传给 mdrun 的 -gpu_id。", "how": "本项目是单卡（RTX A2000），保持 0。", "rec": "", "rng": "0 ～ 15"}, "每条轨迹线程数（覆盖）": {"what": "传给 mdrun 的 -ntomp，即每条轨迹用多少个 CPU 核心。", "how": "一般不用填。GPU 模式下 CPU 只负责键合项与通信，给满物理核最稳；\n把这里留 0 交给自动选择即可。", "rec": "", "rng": "0 ～ 128 核"}, "同时运行条数（覆盖）": {"what": "同时跑几条轨迹。一块 GPU 只能喂饱一条轨迹，所以有 GPU 时自动值是 1。", "how": "留着 0 让程序按平台决定：Mac 走 2 条 × 4 线程，Windows（单卡 GPU）走 1 条独占。", "rec": "", "rng": "0 ～ 32 条"}, "gmx 路径（覆盖）": {"what": "gmx 可执行文件的绝对路径。", "how": "默认留空：程序会在 01_setup/envs/md/bin.<SIMD>/gmx 里找架构正确的那一份。\n只有你把 GROMACS 装到了别的位置，才需要在这里指定。", "rec": "", "rng": ""}, "mdrun 额外参数": {"what": "直接追加到 mdrun 命令行的参数串（空格分隔）。", "how": "默认留空最省心。例如 GPU 全卸载会自动生成：\n-nb gpu -pme gpu -pmefft gpu -bonded gpu -update gpu -gpu_id 0", "rec": "", "rng": ""}, "导入 CD 数据": {"what": "CD 是整个样品的光学信号，DSSP 是逐帧逐残基的氢键结构分类；两者不是同一把尺子。系统会把 CD 的拟合方法、参考集、浓度、缓冲液、温度、光程和聚集状态写入报告，但不会做“CD 百分比 − DSSP 百分比”的减法。", "how": "开启后请同时提供 CD 谱 CSV（两列：波长、信号）和元数据 JSON/CSV。缺少的元数据会明确标成“未提供”，不会填猜测值。", "rec": "", "rng": ""}, "CD 原始谱": {"what": "原始谱用于核验峰位、波长范围和数据点数量，也用于报告做形状/区间对照。", "how": "支持带表头或无表头的两列 CSV；数据点少于 3 个会报错。", "rec": "", "rng": ""}, "CD 元数据": {"what": "这些信息决定 CD 的 β 百分比能否被合理解释。只保存用户给出的结果，系统不自行反卷积。", "how": "推荐用 `python tools/cd_experiment.py --root <项目> --write-template <文件>` 生成模板。", "rec": "", "rng": ""}, "CD 备注": {"what": "自由文本，会原样进入 CD 口径表。", "how": "例如：同一批样品在 215 nm 出现明显散射；或“未做浓度复核”。", "rec": "", "rng": ""}, "丢弃平衡段": {"what": "模拟刚开始时体系还在适应，前一段数据不代表平衡态，统计时应剔除。", "how": "常规丢弃 5–10 ns。判断标准：看 RMSD 曲线何时走平。", "rec": "5–10", "rng": "0.0 ～ 1000.0 ns"}, "抽帧步长": {"what": "分析时不必用全部帧（可能有上万帧），隔几帧取一帧即可。", "how": "取 10 意味着用 1/10 的帧，速度快 10 倍而统计精度几乎不变。", "rec": "10", "rng": "1 ～ 1000 帧"}, "二级结构算法": {"what": "把每一帧里每个残基归类为 α-螺旋、β-折叠、转角、卷曲等。\nDSSP 是基于主链氢键几何的经典算法，是文献公认标准。", "how": "⚠ 必须用八类原始分类（H G I E B T S C）。\n原服务商报告把 DSSP 的 “Bend(弯曲)“ 当成了 ”β-折叠(E)”，\n导致“β-折叠增加 10.7%”这个核心结论其实是错的。本工具不会犯这个错。", "rec": "DSSP 八类", "rng": "DSSP 八类（H G I E B T S C） / 简化三类（螺旋/折叠/卷曲）"}, "分析项目": {"what": "每一类指标对应客户交付物的不同条目。", "how": "RMSD=整体结构是否稳定（交付物④）\nRMSF=每个残基的柔性大小（交付物④）\nSASA=酪氨酸暴露程度，核心指标（交付物②③）\n原子距离=特定位点间距离（交付物③⑤）\n二级结构=各结构类型占比（交付物⑥）", "rec": "", "rng": "RMSD / RMSF / SASA / 回转半径 / 原子距离 / 二级结构"}, "氢键分析": {"what": "按距离 ≤3.5 Å、角度 ≥120° 判定氢键；输出每帧数量、每残基占有率与关键氢键寿命。", "how": "肽-水氢键需要含水的原始轨迹，速度较慢；可在高级里关掉。", "rec": "", "rng": ""}, "盐桥分析": {"what": "输出每帧数量、残基对占有率与 Top 盐桥表。", "how": "对 ITIM-2 这种带电多的肽段很有信息量。", "rec": "", "rng": ""}, "结构叠合与聚类": {"what": "聚类代表结构会导出 PDB，可直接用 PyMOL 打开。", "how": "聚类是贪心 GROMOS 近似实现，结果稳定可复算。", "rec": "", "rng": ""}, "表面静电（轻量近似）": {"what": "全体帧快速计算，输出每残基平均电势与 PyMOL 着色脚本。", "how": "这是近似值，用于看趋势；严格值请用 APBS 代表帧。", "rec": "", "rng": ""}, "APBS 代表帧数": {"what": "需要 pdb2pqr + apbs；Mac 上不可用时自动降级并明确标注“APBS 未运行”。", "how": "默认 3 帧。设为 0 表示不做 APBS。", "rec": "", "rng": "0 ～ 10 帧"}, "出图工具": {"what": "把分析结果画成结构示意图的工具。", "how": "PyMOL 与原报告图 2/图 3 的风格一致，推荐使用，也是目前唯一接入了自动流程的选项。选 VMD 只会提示未接入并跳过；选「不出图」则完全不跑这一步。", "rec": "", "rng": "PyMOL / VMD / 不出图"}, "图片分辨率": {"what": "输出图片的像素密度。", "how": "屏幕展示 150 够用；论文插图建议 300；印刷 600。", "rec": "300", "rng": "72 ～ 1200 dpi"}, "本项目（已确认）": {"what": "按客户口径：常压 1.0 bar + 加压 1.16 bar，各 2 条重复，100 ns；0.15 mol/L NaCl", "how": "", "rec": "", "rng": ""}, "快速测试": {"what": "1 ns 短跑 + 单条件单重复（NVT/NPT 各 50 ps）。用于开跑前确认整条链路（建模→EM→NVT→NPT→生产→分析）没有报错；实测约 40–75 分钟（机器越忙越久），不是 10 分钟", "how": "", "rec": "", "rng": ""}, "高压加固对照": {"what": "在已确认参数上再加一条 3000 bar 真加压条件，用于观察构象是否响应", "how": "", "rec": "", "rng": ""}, "力扫描试点（3 档）": {"what": "0 pN 对照 + 200/600/1200 pN × 2 重复 × 50 ns（共 400 ns）。机械拉伸实验，不是垂直生理压力；先看 go/no-go 再决定是否扩到 6 档", "how": "", "rec": "", "rng": ""}, "力扫描正式（3 档 × 10 重复）": {"what": "0 pN 对照 + 200/600/1200 pN × 10 条独立重复 × 50 ns（共 2 µs）。只用于有足够事件后估计速率与不确定度；200–1200 pN 是机械加速实验，不是生理压力，也不能直接解释 CD 的真实 β 含量", "how": "", "rec": "", "rng": ""}};
 function showTip(lb){
   var d = HELP[lb] || {what:'（该参数在设计稿中未收录详细说明，真机界面已内置完整说明。）',how:'',rec:'',rng:''};
   var h = '<h4>'+lb+'</h4><div class="kk">点击左侧 ⓘ 可查看任意参数的完整说明</div>';

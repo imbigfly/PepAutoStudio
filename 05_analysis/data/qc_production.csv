@@ -1,0 +1,2 @@
+tag,rep,slug,energy_ok,n_samples,temperature_mean_K,temperature_sd_K,pressure_mean_bar,pressure_sd_bar,density_mean_kg_m3,density_sd_kg_m3,temperature_drift_per_ns,rmsd_converged,error
+rep1_p1,1,p1,True,97,298.09300659793814,2.1923246904258886,-6.874082113402059,158.43114847047207,996.4764033402063,3.5582029148844985,-1.949976635809268,,

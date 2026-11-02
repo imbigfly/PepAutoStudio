@@ -1,5 +1,5 @@
 #!/bin/bash
-# ITIM-2 分子模拟配置台 —— 打包成 macOS .app（可双击启动）
+# 肽省心 · 多肽分子模拟全流程工作台 —— 打包成 macOS .app（可双击启动）
 #
 # 为什么用"包装式" .app 而不是 py2app/PyInstaller：
 #   本项目的科学计算环境在 01_setup/envs/md（micromamba，约 1.5 GB，
@@ -8,13 +8,13 @@
 #   所以界面里跑的任务和命令行跑的结果**完全一致**。
 #
 # 用法:
-#   ./build_app.sh              # 生成/重建 ITIM-2 分子模拟配置台.app
+#   ./build_app.sh              # 生成/重建 肽省心.app
 #   ./build_app.sh --install    # 额外在 /Applications 放一个快捷方式
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 ROOT="$(cd "$HERE/.." && pwd -P)"
-APP="$HERE/ITIM-2 分子模拟配置台.app"
+APP="$HERE/肽省心.app"
 MAMBA="$ROOT/01_setup/bin/micromamba"
 ENV="$ROOT/01_setup/envs/md"
 
@@ -42,16 +42,18 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 # ---------- 3) Info.plist ----------
 echo "[3/5] 写 Info.plist…"
-# 版本号与打包时间的唯一来源（gui/build_stamp.py），顺便把这次打包时间记下来
+# 版本号以 gui/__init__.py 的 __version__ 为准；打包时间由 build_stamp.py 写入。
+# 这里必须先读 __version__，不能读 BUILD_INFO.json：后者是上一次打包的结果，
+# 否则刚升级版本号时 Info.plist 会落后一个版本。
 VER="$("${PY[@]}" -c "
 import sys; sys.path.insert(0, '$HERE')
-from gui.build_stamp import build_info
-print(build_info()[0])" 2>/dev/null || echo 1.0.0)"
+from gui import __version__
+print(__version__)" 2>/dev/null || echo 1.0.0)"
 VER_SHORT="$(printf '%s' "$VER" | cut -d. -f1-2)"
 STAMP="$("${PY[@]}" -c "
 import sys; sys.path.insert(0, '$HERE')
 from gui.build_stamp import write_build_info
-print(write_build_info()[1])" 2>/dev/null || date '+%Y-%m-%d %H:%M:%S')"
+print(write_build_info(version='$VER')[1])" 2>/dev/null || date '+%Y-%m-%d %H:%M:%S')"
 echo "       版本 ${VER}（短号 ${VER_SHORT}） · 打包于 ${STAMP}"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -60,9 +62,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>ITIM-2 分子模拟配置台</string>
+	<string>肽省心</string>
 	<key>CFBundleName</key>
-	<string>ITIM-2 分子模拟配置台</string>
+	<string>肽省心</string>
 	<key>CFBundleExecutable</key>
 	<string>launch</string>
 	<key>CFBundleIconFile</key>
@@ -112,7 +114,7 @@ fi
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 if [ ! -x "$GUI_DIR/run_gui.sh" ]; then
-    /usr/bin/osascript -e 'display alert "ITIM-2 分子模拟配置台" message "找不到项目目录：\n__FALLBACK_ROOT__\n\n整个项目文件夹被移动或改名了。请把本 app 放回 08_gui/ 里，或重新运行 08_gui/build_app.sh。" as critical' >/dev/null 2>&1
+    /usr/bin/osascript -e 'display alert "肽省心" message "找不到项目目录：\n__FALLBACK_ROOT__\n\n整个项目文件夹被移动或改名了。请把本 app 放回 08_gui/ 里，或重新运行 08_gui/build_app.sh。" as critical' >/dev/null 2>&1
     exit 1
 fi
 
@@ -133,11 +135,38 @@ touch "$APP"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" >/dev/null 2>&1 || true
 codesign --force -s - "$APP" >/dev/null 2>&1 || echo "  （ad-hoc 签名跳过，不影响使用）"
 
+# 旧名称的 .app 不再放在 08_gui 根目录，避免用户误双击旧版本。
+LEGACY_APP="$HERE/ITIM-2 分子模拟配置台.app"
+if [ -d "$LEGACY_APP" ] && [ "$LEGACY_APP" != "$APP" ]; then
+    mkdir -p "$HERE/_backup"
+    BAK="$HERE/_backup/legacy_ITIM-2_$(date +%Y%m%d_%H%M%S).app"
+    mv "$LEGACY_APP" "$BAK"
+    echo "旧名称 app 已移入备份：$BAK"
+fi
+
 # ---------- 可选：/Applications 快捷方式 ----------
 if [ "${1:-}" = "--install" ]; then
-    LINK="/Applications/ITIM-2 分子模拟配置台.app"
+    LINK="/Applications/肽省心.app"
+    LEGACY_LINK="/Applications/ITIM-2 分子模拟配置台.app"
+    if [ -L "$LEGACY_LINK" ]; then
+        rm -f "$LEGACY_LINK"
+        echo "已移除旧名称快捷方式 → $LEGACY_LINK"
+    fi
     if [ -e "$LINK" ] && [ ! -L "$LINK" ]; then
-        echo "⚠️  $LINK 已存在且不是快捷方式，未覆盖"
+        # 旧版本是一个实体 .app 副本。先确认它确实是本项目（bundle id 相同），
+        # 再备份成 .old_时间戳 并换成指向最新 .app 的快捷方式，避免“装了新版却
+        # 从启动台打开仍是旧版”。
+        OLD_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \
+                  "$LINK/Contents/Info.plist" 2>/dev/null || true)"
+        if [ "$OLD_ID" = "com.itim2.mdgui" ]; then
+            BAK="$LINK.old_$(date +%Y%m%d_%H%M%S)"
+            mv "$LINK" "$BAK"
+            echo "已备份旧 app → $BAK"
+            ln -sfn "$APP" "$LINK"
+            echo "已在 /Applications 建立快捷方式 → $APP"
+        else
+            echo "⚠️  $LINK 已存在且不是本项目，未覆盖"
+        fi
     else
         ln -sfn "$APP" "$LINK"
         echo "已在 /Applications 建立快捷方式 → $APP"

@@ -11,6 +11,8 @@
 # ============================================================
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
 export MAMBA_ROOT_PREFIX="$HERE/mamba"
 BIN="$HERE/bin"; MAMBA="$BIN/micromamba"
 CH="https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud/conda-forge"   # 国内加速镜像
@@ -59,7 +61,7 @@ fi
 # 2) 创建环境
 if [ "$IS_MAC" = 1 ]; then
   "$MAMBA" create -y -p "$HERE/envs/md" -c "$CH" \
-    python=3.11 gromacs mdanalysis mdtraj dssp pymol-open-source \
+    python=3.11 gromacs mdanalysis mdtraj dssp pymol-open-source openpyxl pdb2pqr \
     matplotlib numpy scipy pandas seaborn pyqt=5 pyyaml
 else
   if ! command -v nvidia-smi >/dev/null 2>&1; then
@@ -74,7 +76,7 @@ else
   CONDA_OVERRIDE_CUDA="${CONDA_OVERRIDE_CUDA:-12.0}" \
   CONDA_OVERRIDE_GLIBC="${CONDA_OVERRIDE_GLIBC:-2.35}" \
   "$MAMBA" create -y -p "$HERE/envs/md" -c "$CH" \
-    python=3.11 "gromacs=2026.3=nompi_cuda_*" mdanalysis mdtraj dssp pymol-open-source \
+    python=3.11 "gromacs=2026.3=nompi_cuda_*" mdanalysis mdtraj dssp pymol-open-source openpyxl pdb2pqr \
     matplotlib numpy scipy pandas seaborn pyqt=5 pyyaml
 fi
 

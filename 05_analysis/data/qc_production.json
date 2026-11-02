@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "root": "/Users/dafei/ITIM2_MD",
+  "n_runs": 1,
+  "n_energy_ok": 1,
+  "runs": [
+    {
+      "tag": "rep1_p1",
+      "rep": 1,
+      "slug": "p1",
+      "condition": {
+        "kind": "hydrostatic",
+        "tag": "测试",
+        "note": "仅验证流程",
+        "duration_ns": 1.0,
+        "ref_p": 1.0,
+        "slug": "p1",
+        "display": "静水压 1 bar"
+      },
+      "edr": "/Users/dafei/ITIM2_MD/04_md/rep1/p1/prod.edr",
+      "energy": {
+        "ok": true,
+        "edr": "/Users/dafei/ITIM2_MD/04_md/rep1/p1/prod.edr",
+        "n_samples": 97,
+        "series": {
+          "temperature_K": {
+            "mean": 298.09300659793814,
+            "sd": 2.1923246904258886,
+            "min": 292.397919,
+            "max": 305.516052,
+            "drift": {
+              "slope_per_ns": -1.949976635809268,
+              "relative_drift_pct": -0.3139921985660306
+            },
+            "autocorrelation": {
+              "n": 97,
+              "tau_frames": 0.5,
+              "tau_ps": 2.5,
+              "effective_sample_size": 97.0
+            },
+            "block_average": {
+              "n_blocks": 10,
+              "block_sem": 0.2510526122986722,
+              "naive_sem": 0.22259684671516747,
+              "sem_inflation": 1.1278354388367255
+            }
+          },
+          "pressure_bar": {
+            "mean": -6.874082113402059,
+            "sd": 158.43114847047207,
+            "min": -443.934967,
+            "max": 503.121368,
+            "drift": {
+              "slope_per_ns": 17.853959885861485,
+              "relative_drift_pct": -124.66974650339425
+            },
+            "autocorrelation": {
+              "n": 97,
+              "tau_frames": 0.5,
+              "tau_ps": 2.5,
+              "effective_sample_size": 97.0
+            },
+            "block_average": {
+              "n_blocks": 10,
+              "block_sem": 10.524300781692046,
+              "naive_sem": 16.086245903720886,
+              "sem_inflation": 0.6542421920367191
+            }
+          },
+          "density_kg_m3": {
+            "mean": 996.4764033402063,
+            "sd": 3.5582029148844985,
+            "min": 988.924866,
+            "max": 1007.162659,
+            "drift": {
+              "slope_per_ns": -1.032419882179425,
+              "relative_drift_pct": -0.04973138769618559
+            },
+            "autocorrelation": {
+              "n": 97,
+              "tau_frames": 1.8220648996103432,
+              "tau_ps": 9.110324498051716,
+              "effective_sample_size": 26.61815175209837
+            },
+            "block_average": {
+              "n_blocks": 10,
+              "block_sem": 0.3090627980029906,
+              "naive_sem": 0.3612807684395241,
+              "sem_inflation": 0.8554642953676223
+            }
+          },
+          "potential_kJ_mol": {
+            "mean": -295527.89497422683,
+            "sd": 614.5594962690423,
+            "min": -296848.25,
+            "max": -293489.9375,
+            "drift": {
+              "slope_per_ns": 263.48465771634505,
+              "relative_drift_pct": -0.04279549844689801
+            },
+            "autocorrelation": {
+              "n": 97,
+              "tau_frames": 2.143514196443285,
+              "tau_ps": 10.717570982216424,
+              "effective_sample_size": 22.626395514653293
+            },
+            "block_average": {
+              "n_blocks": 10,
+              "block_sem": 81.81815440004604,
+              "naive_sem": 62.399062778322076,
+              "sem_inflation": 1.3112080655876504
+            }
+          }
+        }
+      },
+      "rmsd_convergence": {
+        "available": false,
+        "converged": null,
+        "reason": "RMSD 表不可用：[Errno 2] No such file or directory: '/Users/dafei/ITIM2_MD/05_analysis/data/rep1_p1_rmsd.csv'"
+      }
+    }
+  ],
+  "replicate_statistics": {
+    "schema": 1,
+    "conditions": {},
+    "n_conditions": 0
+  },
+  "limitations": [
+    "温度/压强/密度的自相关时间与有效样本量按每个 .edr 单独估计。",
+    "RMSD 收敛判据是经验阈值，不替代自由能/构象空间收敛检验。",
+    "只有 2 条重复时只报均值和离散度，不计算 95% CI。"
+  ]
+}

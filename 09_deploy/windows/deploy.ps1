@@ -1,6 +1,7 @@
 #Requires -Version 5.1
 <#
-  ITIM-2 分子模拟 —— Windows(WSL2) 一键部署 · Windows 侧编排
+  肽省心（PepEase）· 多肽分子模拟全流程工作台
+  Windows(WSL2) 一键部署 · Windows 侧编排
 
   用法（正常情况直接双击 一键部署.cmd 即可，不需要手敲）：
       powershell -NoProfile -ExecutionPolicy Bypass -File deploy.ps1
@@ -39,7 +40,7 @@ try {
 function Write-Banner {
     Write-Host ""
     Write-Host "==============================================" -ForegroundColor Cyan
-    Write-Host " ITIM-2 分子模拟 . Windows/WSL2 一键部署" -ForegroundColor Cyan
+    Write-Host " 肽省心 PepEase . Windows/WSL2 一键部署" -ForegroundColor Cyan
     Write-Host "==============================================" -ForegroundColor Cyan
 }
 function Step($n, $t) { Write-Host ""; Write-Host ("---- [{0}] {1}" -f $n, $t) -ForegroundColor Cyan }
@@ -62,8 +63,17 @@ function Die($m) {
 
 # ------------------------------------------------------------------ WSL 工具
 function Get-Distros {
-    $raw = & wsl.exe -l -q 2>$null
-    if ($LASTEXITCODE -ne 0) { return ,@() }
+    # wsl.exe 会把「代理未镜像」「tar 忽略 xattr」这类警告写到 stderr。
+    # PowerShell 5.1 在 Stop 模式下会把它们当成致命异常，这里临时降级。
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $raw = & wsl.exe -l -q 2>$null
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEAP
+    }
+    if ($code -ne 0) { return ,@() }
     $list = @()
     foreach ($line in @($raw)) {
         if ($null -eq $line) { continue }
@@ -77,12 +87,19 @@ function Get-Distros {
 function Invoke-Wsl {
     param([string]$BashCommand, [switch]$Quiet)
     $wslArgs = @("-d", $script:Distro, "--", "bash", "-lc", $BashCommand)
-    if ($Quiet) {
-        & wsl.exe @wslArgs *> $null
-    } else {
-        & wsl.exe @wslArgs 2>&1 | ForEach-Object { Write-Host $_ }
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        if ($Quiet) {
+            & wsl.exe @wslArgs *> $null
+        } else {
+            & wsl.exe @wslArgs 2>&1 | ForEach-Object { Write-Host $_ }
+        }
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEAP
     }
-    return $LASTEXITCODE
+    return $code
 }
 
 function ConvertTo-WslPath {
@@ -105,8 +122,12 @@ function Find-TarBall {
         if (Test-Path -LiteralPath $Explicit) { return (Resolve-Path -LiteralPath $Explicit).Path }
         Die "指定的压缩包不存在：$Explicit"
     }
+    # 部署包目录里有就直接用它：避免桌面/下载里残留的旧压缩包被选中。
+    $local = Get-ChildItem -LiteralPath $BaseDir -Filter "ITIM2_MD_*.tar.gz" -File -ErrorAction SilentlyContinue
+    if ($local) {
+        return ($local | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+    }
     $dirs = @(
-        $BaseDir,
         (Split-Path $BaseDir -Parent),
         (Join-Path $env:USERPROFILE "Desktop"),
         (Join-Path $env:USERPROFILE "Downloads")
@@ -189,10 +210,16 @@ elseif ($distros -notcontains $script:Distro) {
 }
 Ok "使用发行版：$script:Distro"
 
-$wslVer = (& wsl.exe -d $script:Distro -- bash -lc 'echo $WSL_DISTRO_NAME' 2>$null)
-if ($LASTEXITCODE -ne 0) { Die "发行版 $script:Distro 启动失败，先在开始菜单里点开一次 Ubuntu 确认能进。" }
-
-$rel = (& wsl.exe -d $script:Distro -- bash -lc 'sed -n "s/^PRETTY_NAME=//p" /etc/os-release' 2>$null | Select-Object -First 1)
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    $wslVer = (& wsl.exe -d $script:Distro -- bash -lc 'echo $WSL_DISTRO_NAME' 2>$null)
+    $wslCode = $LASTEXITCODE
+    $rel = (& wsl.exe -d $script:Distro -- bash -lc 'sed -n "s/^PRETTY_NAME=//p" /etc/os-release' 2>$null | Select-Object -First 1)
+} finally {
+    $ErrorActionPreference = $prevEAP
+}
+if ($wslCode -ne 0) { Die "发行版 $script:Distro 启动失败，先在开始菜单里点开一次 Ubuntu 确认能进。" }
 if ($rel) { $rel = ([string]$rel).Trim('"').Trim() }
 Ok "WSL 内系统：$rel"
 
@@ -205,14 +232,20 @@ else {
     if (Test-Path $p) { $smi = $p }
 }
 if ($smi) {
-    $g = (& $smi --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>$null | Select-Object -First 1)
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $g = (& $smi --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>$null | Select-Object -First 1) }
+    finally { $ErrorActionPreference = $prevEAP }
     if ($g) { Ok "Windows 侧显卡：$g" } else { Warn "nvidia-smi 在，但查不到显卡" }
 } else {
     Warn "Windows 侧没找到 nvidia-smi（可能没装 NVIDIA 驱动）"
     Info "装 NVIDIA 驱动（>= 550），然后在管理员 PowerShell 里执行 wsl --update"
 }
 
-$gpuInWsl = (& wsl.exe -d $script:Distro -- bash -lc 'command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1' 2>$null | Select-Object -First 1)
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try { $gpuInWsl = (& wsl.exe -d $script:Distro -- bash -lc 'command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1' 2>$null | Select-Object -First 1) }
+finally { $ErrorActionPreference = $prevEAP }
 if ($gpuInWsl) { Ok "WSL 里能看到显卡：$gpuInWsl" }
 else {
     Warn "WSL 里看不到显卡 —— 这次会先装 CPU 路径，等驱动就位后重跑一次本脚本即可启用 GPU"
@@ -271,7 +304,9 @@ if ($SkipWslConfig) {
         Ok "已写入 $cfg"
         Info "  memory=${memGB}GB  processors=$proc   (本机物理内存 ${ramGB} GB / ${proc} 线程)"
         Info "正在重启 WSL 让配置生效（如果有别的 WSL 任务在跑，请先自行保存）…"
-        & wsl.exe --shutdown 2>$null
+        $prevEAP = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { & wsl.exe --shutdown 2>$null } finally { $ErrorActionPreference = $prevEAP }
         Start-Sleep -Seconds 3
     }
 }
@@ -304,12 +339,25 @@ if ($NoShortcut) {
     Info "已按要求跳过"
 } else {
     Step 7 "桌面快捷方式"
-    New-MdShortcut -Name "ITIM-2 分子模拟配置台" `
+    # 旧版本的桌面快捷方式改名后不再使用，顺手清掉，避免桌面上出现两个入口。
+    $desktop = [Environment]::GetFolderPath("Desktop")
+    foreach ($oldName in @("ITIM-2 分子模拟配置台", "ITIM-2 后台开跑")) {
+        $oldLnk = Join-Path $desktop "$oldName.lnk"
+        if (Test-Path -LiteralPath $oldLnk) {
+            try {
+                Remove-Item -LiteralPath $oldLnk -Force
+                Info "已清理旧快捷方式：$oldLnk"
+            } catch {
+                Warn "旧快捷方式没删掉（可手动删除）：$oldLnk"
+            }
+        }
+    }
+    New-MdShortcut -Name "肽省心" `
         -BashCommand "cd $relDir/08_gui && ./run_gui.sh" `
-        -Desc "打开 ITIM-2 分子模拟图形界面（WSL2）"
-    New-MdShortcut -Name "ITIM-2 后台开跑" `
+        -Desc "打开肽省心 · 多肽分子模拟全流程工作台（WSL2）"
+    New-MdShortcut -Name "肽省心 后台开跑" `
         -BashCommand "cd $relDir && bash 04_md/daemon.sh start && sleep 2 && bash 04_md/status.sh; exec bash" `
-        -Desc "在后台开始跑分子动力学模拟（WSL2）"
+        -Desc "在后台开始跑肽省心的分子动力学模拟（WSL2）"
 }
 
 # ------------------------------------------------------------- 收尾
@@ -319,7 +367,7 @@ Write-Host " 全部完成" -ForegroundColor Green
 Write-Host "==============================================" -ForegroundColor Green
 Write-Host @"
  项目位置 ： WSL 里的 $relDir
- 打开界面 ： 双击桌面上的「ITIM-2 分子模拟配置台」
+ 打开界面 ： 双击桌面上的「肽省心」
 
  想用命令行，在 WSL 终端里：
    cd $relDir

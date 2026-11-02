@@ -13,6 +13,7 @@
 """
 import hashlib
 import json
+import os
 
 
 def _sig(obj):
@@ -21,9 +22,36 @@ def _sig(obj):
     ).hexdigest()[:16]
 
 
+def _sha256(path):
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+        return h.hexdigest()
+    except OSError:
+        return ""
+
+
+def _structure_sig(e):
+    """结构来源不能只记一个路径字符串，还要绑定实际输入文件内容。"""
+    spec = (e or {}).get("structure") or {}
+    source = str(spec.get("source") or "").strip()
+    path = str(spec.get("path") or "").strip()
+    work = str((((e or {}).get("project") or {}).get("workdir")) or "")
+    expanded = os.path.expandvars(os.path.expanduser(path)) if path else ""
+    if expanded and not os.path.isabs(expanded):
+        expanded = os.path.join(work or ".", expanded)
+    digest = _sha256(os.path.realpath(expanded)) if expanded and source != "extended" else ""
+    return {"source": source, "path": os.path.realpath(expanded) if expanded else "",
+            "sha256": digest, "chain": str(spec.get("chain") or ""),
+            "role": str(spec.get("role") or "production")}
+
+
 def system_signature(e):
-    """体系指纹：序列 / 力场 / 水模型 / 端基 / 盒子 / 离子 —— 任一变化都要重建 03_system。"""
-    return _sig({"seq": e["seq"]["sequence"], "first": e["seq"]["first_resid"],
+    """体系指纹：结构来源 / 序列 / 力场 / 水模型 / 端基 / 盒子 / 离子。"""
+    return _sig({"structure": _structure_sig(e),
+                 "seq": e["seq"]["sequence"], "first": e["seq"]["first_resid"],
                  "ff": e["forcefield"]["ff"], "water": e["forcefield"]["water"],
                  "termini": e["forcefield"]["termini"], "ignh": e["forcefield"]["ignh"],
                  "box": [e["box"]["type"], e["box"]["distance"], e["box"]["center"]],

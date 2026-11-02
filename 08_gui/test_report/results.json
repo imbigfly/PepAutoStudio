@@ -1,0 +1,796 @@
+{
+  "started": "2026-11-02 09:23:56",
+  "t0": 1793582636.975643,
+  "sections": [
+    {
+      "name": "A. 启动与主界面外壳",
+      "desc": "窗口、导航、状态栏、顶部操作栏",
+      "checks": [
+        {
+          "name": "窗口可创建并显示",
+          "ok": true,
+          "detail": "1360×900",
+          "ms": 0
+        },
+        {
+          "name": "8 个步骤全部存在",
+          "ok": true,
+          "detail": "8 页",
+          "ms": 0
+        },
+        {
+          "name": "左侧导航分「参数配置 / 运行与结果」两组",
+          "ok": true,
+          "detail": "2 个分组标题",
+          "ms": 0
+        },
+        {
+          "name": "旧版底部常驻「参数校验」面板已移除",
+          "ok": true,
+          "detail": "页面底部不再占用高度",
+          "ms": 9
+        },
+        {
+          "name": "状态栏显示项目摘要与版本",
+          "ok": true,
+          "detail": "项目 ITIM2_MD　·　1 条件 × 1 重复 = 1 条轨迹　·　共 100 ns",
+          "ms": 0
+        },
+        {
+          "name": "顶部有参数校验徽标（可点击）",
+          "ok": true,
+          "detail": "! 1 项提醒",
+          "ms": 0
+        },
+        {
+          "name": "顶部操作栏按钮齐全（预设/配置/开始）",
+          "ok": true,
+          "detail": "预设、配置文件、校验、开始运行",
+          "ms": 0
+        },
+        {
+          "name": "左上角显示系统名、版本号与标语",
+          "ok": true,
+          "detail": "肽省心 / v1.5.0 / 从一条序列，到一份可交付的分子模拟报告。",
+          "ms": 0
+        },
+        {
+          "name": "中文字体可用（无方块字风险）",
+          "ok": true,
+          "detail": "PingFang SC",
+          "ms": 0
+        },
+        {
+          "name": "「关于」菜单弹窗含系统名、标语与版本号",
+          "ok": true,
+          "detail": "肽省心 / 从一条序列，到一份可交付的分子模拟报告。 / v1.5.0",
+          "ms": 2
+        },
+        {
+          "name": "「关于」菜单可打开名词解释并支持搜索/分类",
+          "ok": true,
+          "detail": "共 96 条；搜索、分类与空状态正常",
+          "ms": 55
+        },
+        {
+          "name": "所有按钮都接上了动作",
+          "ok": true,
+          "detail": "全部按钮均已接线",
+          "ms": 2
+        },
+        {
+          "name": "预设菜单/快捷键有 5 项",
+          "ok": true,
+          "detail": "本项目（已确认）、快速测试、高压加固对照、力扫描试点（3 档）、力扫描正式（3 档 × 10 重复）",
+          "ms": 0
+        }
+      ]
+    },
+    {
+      "name": "B. 参数页面（1–6）",
+      "desc": "67 个参数、配置回环、高级折叠、步骤导航",
+      "checks": [
+        {
+          "name": "67 个参数全部出现在界面上",
+          "ok": true,
+          "detail": "75/75 个参数",
+          "ms": 0
+        },
+        {
+          "name": "config.yaml → 界面 → 收集，参数不丢不变",
+          "ok": true,
+          "detail": "全部一致",
+          "ms": 0
+        },
+        {
+          "name": "高级参数默认折叠且能展开",
+          "ok": true,
+          "detail": "10 组，默认折叠、可展开",
+          "ms": 2
+        },
+        {
+          "name": "每个参数的 ⓘ 说明都能打开",
+          "ok": true,
+          "detail": "67 个说明弹窗均可构建",
+          "ms": 175
+        },
+        {
+          "name": "参数页有「上一步 / 下一步」",
+          "ok": true,
+          "detail": "6/6 个参数页有底线步骤导航",
+          "ms": 1
+        },
+        {
+          "name": "步骤导航按钮真的会切页",
+          "ok": true,
+          "detail": "点击后切回第 1 页",
+          "ms": 10
+        }
+      ]
+    },
+    {
+      "name": "C. 预设管理与模板",
+      "desc": "内置只读、用户快照、编辑/取消、导入导出、损坏兜底、布局",
+      "checks": [
+        {
+          "name": "五个预设都能套用，条件行数正确",
+          "ok": true,
+          "detail": "本项目（已确认）=2行；快速测试=1行；高压加固对照=3行；力扫描试点（3 档）=4行；力扫描正式（3 档 × 10 重复）=4行",
+          "ms": 655
+        },
+        {
+          "name": "套用预设后 8 个页面仍可正常切换",
+          "ok": true,
+          "detail": "8 页切换无异常",
+          "ms": 90
+        },
+        {
+          "name": "内置预设仍为只读模板",
+          "ok": true,
+          "detail": "5 套 overlay / builtin=True",
+          "ms": 0
+        },
+        {
+          "name": "从当前参数新建用户预设，重载后仍存在",
+          "ok": true,
+          "detail": "持久化测试预设 重启缓存后仍存在，73 项参数",
+          "ms": 6
+        },
+        {
+          "name": "用户快照套用后与保存时逐项一致",
+          "ok": true,
+          "detail": "67 项逐项一致",
+          "ms": 142
+        },
+        {
+          "name": "取消编辑恢复进入编辑前的参数（含未保存修改）",
+          "ok": true,
+          "detail": "恢复进入编辑前全部参数",
+          "ms": 299
+        },
+        {
+          "name": "编辑内置预设会自动复制，原内置不被修改",
+          "ok": true,
+          "detail": "原内置不变；自动生成「快速测试 测试副本」",
+          "ms": 145
+        },
+        {
+          "name": "复制、改名、删除与重名拦截",
+          "ok": true,
+          "detail": "复制/改名成功；重名被拦截；删除只删目标预设",
+          "ms": 113
+        },
+        {
+          "name": "内置预设不可删除、改名或直接保存",
+          "ok": true,
+          "detail": "删除/改名/直接保存均被拒绝",
+          "ms": 0
+        },
+        {
+          "name": "导入 / 导出 YAML 往返一致",
+          "ok": true,
+          "detail": "YAML 往返后参数、条件表、距离表一致",
+          "ms": 59
+        },
+        {
+          "name": "presets.yaml 损坏时自动备份并回退内置预设",
+          "ok": [
+            "presets.yaml.bad-20261102-092400"
+          ],
+          "detail": "回退 5 套内置；损坏文件已备份",
+          "ms": 2
+        },
+        {
+          "name": "旧版预设缺字段自动补默认值",
+          "ok": true,
+          "detail": "补齐 71 项默认值",
+          "ms": 0
+        },
+        {
+          "name": "未知字段保留并在保存时写回",
+          "ok": true,
+          "detail": "未知字段原样写回",
+          "ms": 6
+        },
+        {
+          "name": "预设文件原子写入且保留 .bak",
+          "ok": [
+            {
+              "name": "原子写入预设",
+              "description": "自动化测试",
+              "mode": "snapshot",
+              "created_at": "2026-11-02T09:24:00+08:00",
+              "updated_at": "2026-11-02T09:24:00+08:00",
+              "schema_version": 1,
+              "params": {
+                "project.name": "导入导出甲",
+                "project.resume": true,
+                "seq.sequence": "TVYSEIRKVDP",
+                "seq.first_resid": 700,
+                "structure.source": "AlphaFold 预测模型",
+                "structure.path": "02_structure/ITIM2_from_AF.pdb",
+                "structure.chain": "A",
+                "structure.role": "production",
+                "ff.forcefield": "amber14sb",
+                "ff.water": "TIP3P",
+                "ff.termini": "带电端基 NH3+ / COO-",
+                "ff.ignh": true,
+                "box.type": "立方体 cubic",
+                "box.distance": 1.0,
+                "box.center": true,
+                "ion.conc": 0.15,
+                "ion.cation": "Na+",
+                "ion.anion": "Cl-",
+                "ion.neutralize": true,
+                "em.integrator": "最陡下降 steep",
+                "em.emtol": 1000.0,
+                "em.emstep": 0.01,
+                "em.nsteps": 50000,
+                "eq.temperature": 298.15,
+                "eq.tcoupl": "V-rescale",
+                "eq.tau_t": 0.1,
+                "eq.nvt_time": 50.0,
+                "eq.pcoupl": "C-rescale",
+                "eq.ref_p": 1.0,
+                "eq.tau_p": 2.0,
+                "eq.compress": 4.5e-05,
+                "eq.npt_time": 50.0,
+                "common.dt": 0.002,
+                "common.constraints": "h-bonds",
+                "common.coulombtype": "PME",
+                "common.rcoulomb": 1.0,
+                "common.rvdw": 1.0,
+                "common.dispcorr": "EnerPres",
+                "common.nstlist": 20,
+                "common.pbc": "xyz",
+                "prod.time": 1.0,
+                "prod.nstxout": 1.0,
+                "prod.pcoupl": "Parrinello-Rahman",
+                "prod.tau_p": 5.0,
+                "prod.nstenergy": 5.0,
+                "prod.nstlog": 25000,
+                "run.label": "",
+                "run.replicas": 1,
+                "run.seed_mode": "自动（按重复编号递增）",
+                "run.seed": 42,
+                "run.nthreads": 8,
+                "run.parallel": 1,
+                "runtime.device": "自动（有 GPU 就用）",
+                "runtime.gpu_id": 0,
+                "runtime.ntomp": 0,
+                "runtime.parallel": 0,
+                "runtime.gmx_path": "",
+                "runtime.mdrun_flags": "",
+                "cd.enabled": false,
+                "cd.spectrum_path": "",
+                "cd.metadata_path": "",
+                "cd.notes": "",
+                "ana.discard_ns": 0.1,
+                "ana.stride": 5,
+                "ana.ss_method": "DSSP 八类（H G I E B T S C）",
+                "ana.items": [
+                  "RMSD",
+                  "RMSF",
+                  "SASA",
+                  "回转半径",
+                  "原子距离",
+                  "二级结构"
+                ],
+                "ana.hbond": true,
+                "ana.saltbridge": true,
+                "ana.cluster": true,
+                "ana.electrostatics": true,
+                "ana.apbs_frames": 3,
+                "fig.tool": "PyMOL",
+                "fig.dpi": 300
+              },
+              "pressure_conditions": [
+                {
+                  "kind": "hydrostatic",
+                  "tag": "测试",
+                  "ref_p": 1.0,
+                  "p_xy": "",
+                  "p_z": "",
+                  "force_pN": "",
+                  "geometry": "axial",
+                  "axis": "z",
+                  "duration_ns": 1.0,
+                  "note": "仅验证流程"
+                }
+              ],
+              "dist_pairs": [
+                {
+                  "name": "Y702-K707",
+                  "res1": 702,
+                  "atom1": "OH",
+                  "res2": 707,
+                  "atom2": "NZ"
+                },
+                {
+                  "name": "Y702-D709",
+                  "res1": 702,
+                  "atom1": "OH",
+                  "res2": 709,
+                  "atom2": "CG"
+                },
+                {
+                  "name": "S703-K707",
+                  "res1": 703,
+                  "atom1": "OG",
+                  "res2": 707,
+                  "atom2": "NZ"
+                },
+                {
+                  "name": "E704-K707",
+                  "res1": 704,
+                  "atom1": "CD",
+                  "res2": 707,
+                  "atom2": "NZ"
+                },
+                {
+                  "name": "T700-R706",
+                  "res1": 700,
+                  "atom1": "OG1",
+                  "res2": 706,
+                  "atom2": "CZ"
+                },
+                {
+                  "name": "V701-R706",
+                  "res1": 701,
+                  "atom1": "CA",
+                  "res2": 706,
+                  "atom2": "CA"
+                }
+              ]
+            }
+          ],
+          "detail": "无临时文件残留，presets.yaml.bak 存在",
+          "ms": 9
+        },
+        {
+          "name": "内置模板只覆盖列出项，其余继承当前",
+          "ok": true,
+          "detail": "模板只改列出的项，其余沿用当前",
+          "ms": 152
+        },
+        {
+          "name": "用户快照覆盖全部参数，结果确定",
+          "ok": true,
+          "detail": "同名参数全部按快照覆盖",
+          "ms": 161
+        },
+        {
+          "name": "工作目录与净电荷不写入快照，套用时重算",
+          "ok": true,
+          "detail": "工作目录不落盘，净电荷重新计算",
+          "ms": 36
+        },
+        {
+          "name": "删除预设不改 config.yaml、不删轨迹与结果",
+          "ok": true,
+          "detail": "config.yaml、04_md 轨迹清单均未改变",
+          "ms": 52
+        },
+        {
+          "name": "预设管理窗口 1024×720 下不溢出、搜索与页签正常",
+          "ok": true,
+          "detail": "4 页签；搜索正常；建议尺寸 588×488",
+          "ms": 268
+        },
+        {
+          "name": "差异页可一键复制「当前值 → 预设值」",
+          "ok": true,
+          "detail": "1 项差异已复制到剪贴板",
+          "ms": 93
+        },
+        {
+          "name": "编辑状态下开始运行出现三选一且分支正确",
+          "ok": true,
+          "detail": "保存并运行 / 不保存运行 / 取消 三个分支均正确",
+          "ms": 399
+        }
+      ]
+    },
+    {
+      "name": "D. 参数校验",
+      "desc": "徽标状态、明细弹窗、开始运行的拦截与二次确认",
+      "checks": [
+        {
+          "name": "正常配置显示校验徽标",
+          "ok": true,
+          "detail": "! 1 项提醒",
+          "ms": 0
+        },
+        {
+          "name": "注入错误后徽标变红并计数",
+          "ok": true,
+          "detail": "",
+          "ms": 0
+        },
+        {
+          "name": "校验弹窗按错误/提醒/提示分组列出",
+          "ok": true,
+          "detail": "1 个错误，弹窗 6 行",
+          "ms": 11
+        },
+        {
+          "name": "存在错误时点「开始运行」会被拦截",
+          "ok": true,
+          "detail": "已拦截，未启动 mdrun",
+          "ms": 0
+        },
+        {
+          "name": "有提醒时二次确认，选否不启动",
+          "ok": true,
+          "detail": "有提醒时必须确认；选「否」不会启动",
+          "ms": 0
+        }
+      ]
+    },
+    {
+      "name": "E. 压强 / 力学条件表",
+      "desc": "增删行、按类型禁用无关列、模板、工期联动",
+      "checks": [
+        {
+          "name": "条件表：添加一行 / 删除选中行",
+          "ok": true,
+          "detail": "1→2→1",
+          "ms": 12
+        },
+        {
+          "name": "类型表头 ⓘ 可打开三种力学条件说明",
+          "ok": true,
+          "detail": "表头含 ⓘ、点击可打开，三种类型与生活化例子齐全",
+          "ms": 0
+        },
+        {
+          "name": "静水压条件自动禁用无关列",
+          "ok": true,
+          "detail": "静水压行已禁用 xy/z/力/几何/轴向",
+          "ms": 0
+        },
+        {
+          "name": "恒力条件自动启用对应列",
+          "ok": true,
+          "detail": "恒力行启用 力/几何/轴向",
+          "ms": 2
+        },
+        {
+          "name": "「载入力扫描试点」生成 0/200/600/1200 四档",
+          "ok": true,
+          "detail": "4 个力档（重复数由第 5 页的「重复次数」决定）：[0.0, 200.0, 600.0, 1200.0]",
+          "ms": 12
+        },
+        {
+          "name": "「力扫描正式」设为 10 条独立重复",
+          "ok": true,
+          "detail": "4 档 × 10 重复；力档 [0.0, 200.0, 600.0, 1200.0]",
+          "ms": 21
+        },
+        {
+          "name": "工期预估跟随条件表实时更新",
+          "ok": true,
+          "detail": "轨迹总数 4 条（4 × 1）",
+          "ms": 0
+        },
+        {
+          "name": "条件表非法数字不被静默改写",
+          "ok": true,
+          "detail": "非法数字保留原文，交给校验提示，不会静默变 0",
+          "ms": 29
+        }
+      ]
+    },
+    {
+      "name": "F. 原子对距离表",
+      "desc": "增删行、默认 6 对、末列不拉伸",
+      "checks": [
+        {
+          "name": "默认 6 对距离且字段完整",
+          "ok": true,
+          "detail": "6 行，字段 ['atom1', 'atom2', 'name', 'res1', 'res2']",
+          "ms": 0
+        },
+        {
+          "name": "距离表：添加 / 删除",
+          "ok": true,
+          "detail": "增删正常",
+          "ms": 0
+        }
+      ]
+    },
+    {
+      "name": "G. 运行监控",
+      "desc": "状态、进度、剩余时间、设备、日志、力扫描",
+      "checks": [
+        {
+          "name": "运行中状态：任务表 / 进度条 / 总进度块同步",
+          "ok": true,
+          "detail": "表 1 行，进度 47%",
+          "ms": 0
+        },
+        {
+          "name": "「已运行 / 预计剩余」同时显示",
+          "ok": true,
+          "detail": "已运行 刚开始 · 预计剩余 46 分（建模 + 预平衡 + 生产） · 预计 今天 18:20 完成",
+          "ms": 0
+        },
+        {
+          "name": "设备块显示 GPU 型号与利用率",
+          "ok": true,
+          "detail": "RTX A2000 12GB / 利用率 37% · 显存 2.0/12.0 GB",
+          "ms": 0
+        },
+        {
+          "name": "暂停状态在状态块与时间行同步",
+          "ok": true,
+          "detail": "已暂停",
+          "ms": 0
+        },
+        {
+          "name": "日志追加与清空",
+          "ok": true,
+          "detail": "追加 / 清空正常",
+          "ms": 0
+        },
+        {
+          "name": "无恒力条件时给出明确说明",
+          "ok": true,
+          "detail": "力扫描：本批次没有恒力条件",
+          "ms": 0
+        }
+      ]
+    },
+    {
+      "name": "H. 结果与报告",
+      "desc": "总览、结构解读、二级结构、文件、报告预览、批次",
+      "checks": [
+        {
+          "name": "关键数字表读到了真实轨迹",
+          "ok": true,
+          "detail": "1 行",
+          "ms": 0
+        },
+        {
+          "name": "结果页显示实际批次与结构溯源",
+          "ok": true,
+          "detail": "15 项溯源信息",
+          "ms": 0
+        },
+        {
+          "name": "二级结构表有 8 类且列数≥1",
+          "ok": true,
+          "detail": "8 行 × 1 列",
+          "ms": 0
+        },
+        {
+          "name": "结构解读概览有内容",
+          "ok": true,
+          "detail": "demo_equil：氢键 <b>—</b>／帧，盐桥 <b>—</b>／帧，聚类 <b>—</b>",
+          "ms": 0
+        },
+        {
+          "name": "交付物清单列出了文件",
+          "ok": true,
+          "detail": "17 个文件",
+          "ms": 0
+        },
+        {
+          "name": "报告能直接在界面里预览",
+          "ok": true,
+          "detail": "885 字预览",
+          "ms": 0
+        },
+        {
+          "name": "实验批次下拉包含当前工作区",
+          "ok": true,
+          "detail": "当前工作区（实时）",
+          "ms": 0
+        },
+        {
+          "name": "结果页 4 个标签页可切换",
+          "ok": true,
+          "detail": "4 个标签页",
+          "ms": 0
+        },
+        {
+          "name": "未选中文件时打开有友好提示",
+          "ok": true,
+          "detail": "未选中时给出提示而不是报错",
+          "ms": 0
+        }
+      ]
+    },
+    {
+      "name": "I. 曲线图",
+      "desc": "7 张图、导出 PNG",
+      "checks": [
+        {
+          "name": "7 张曲线都能正常绘制",
+          "ok": true,
+          "detail": "7 张图均可绘制",
+          "ms": 214
+        },
+        {
+          "name": "导出全部曲线 PNG",
+          "ok": true,
+          "detail": "7 个 PNG",
+          "ms": 495
+        }
+      ]
+    },
+    {
+      "name": "J. 导出",
+      "desc": "Excel / Markdown / ZIP",
+      "checks": [
+        {
+          "name": "Excel 工作簿 ≥10 个 sheet",
+          "ok": true,
+          "detail": "19 个 sheet",
+          "ms": 97
+        },
+        {
+          "name": "Markdown 表格导出",
+          "ok": true,
+          "detail": "5170 字",
+          "ms": 6
+        },
+        {
+          "name": "ZIP 结果包含报告与数据",
+          "ok": true,
+          "detail": "22 个文件",
+          "ms": 32
+        },
+        {
+          "name": "导出到不可写目录不会静默失败",
+          "ok": true,
+          "detail": "目标目录不可写时抛出明确异常",
+          "ms": 11
+        }
+      ]
+    },
+    {
+      "name": "K. 分析报告",
+      "desc": "12 章结构、口径说明、缺数据兜底",
+      "checks": [
+        {
+          "name": "报告 12 章齐全",
+          "ok": true,
+          "detail": "12/12 章",
+          "ms": 0
+        },
+        {
+          "name": "报告写明三种物理量与阴性对照",
+          "ok": true,
+          "detail": "口径说明完整",
+          "ms": 0
+        },
+        {
+          "name": "缺 APBS 时明确标注而不是静默替代",
+          "ok": true,
+          "detail": "报告含 APBS 说明",
+          "ms": 0
+        },
+        {
+          "name": "没有分析数据时报告不崩溃",
+          "ok": true,
+          "detail": "空数据也能出报告",
+          "ms": 0
+        }
+      ]
+    },
+    {
+      "name": "L. 布局与窗口",
+      "desc": "8 页窄屏/宽屏无溢出、按钮不被裁掉、文案无乱码",
+      "checks": [
+        {
+          "name": "1024×720 下 8 页无横向溢出",
+          "ok": true,
+          "detail": "8 页均无横向滚动",
+          "ms": 1512
+        },
+        {
+          "name": "1600×1000 下无横向溢出",
+          "ok": true,
+          "detail": "8 页均无横向滚动",
+          "ms": 1418
+        },
+        {
+          "name": "结果页导出按钮不会被窗口裁掉",
+          "ok": true,
+          "detail": "按钮右边缘 977 / 页面 977，横向溢出 0",
+          "ms": 556
+        },
+        {
+          "name": "界面文案没有乱码字符",
+          "ok": true,
+          "detail": "界面文案无替换字符",
+          "ms": 156
+        }
+      ]
+    },
+    {
+      "name": "M. 全页面截图",
+      "desc": "改版后的 8 个页面与关键弹窗",
+      "checks": [
+        {
+          "name": "8 页 + 4 个结果标签页截图已生成",
+          "ok": true,
+          "detail": "17 张截图",
+          "ms": 0
+        }
+      ]
+    }
+  ],
+  "fixes": [
+    {
+      "title": "结果页在窄屏下横向溢出",
+      "before": "1024×720 时结果页最小宽度 854 px，横向滚动量 117 px；导出按钮看起来被裁切。",
+      "after": "曲线图工具栏与状态文字改为可收缩布局；结果页最小宽度降至 644 px，1024×720 横向溢出为 0。",
+      "impact": "小屏笔记本也能完整看到导出按钮与结果内容。"
+    },
+    {
+      "title": "导出按钮裁切测试出现误判",
+      "before": "旧断言只等 150 ms，窗口重排尚未完成，读到上一次 1024 宽的页面尺寸，可能误报。",
+      "after": "改为等待布局稳定后同时检查按钮右边缘与横向滚动条，覆盖全部 8 页。",
+      "impact": "测试结论与真实界面一致，不再靠“改小按钮”掩盖布局问题。"
+    },
+    {
+      "title": "参数校验曾在每个页面底部重复出现",
+      "before": "6 个参数页都常驻一块内容相同的校验面板，占用高度、重复干扰操作。",
+      "after": "改成顶部状态徽标；有错误/提醒时点击查看分组明细，开始运行前再做拦截或二次确认。",
+      "impact": "页面更干净，校验信息仍然随时可见、可追溯。"
+    },
+    {
+      "title": "版本与打包时间显示不一致",
+      "before": "代码版本已更新，但界面仍可能读上一次 BUILD_INFO，显示 v1.1.0。",
+      "after": "统一版本来源升到 v1.2.0；Mac App、Windows 迁移包和升级包均从同一版本号与打包时间生成。",
+      "impact": "打开软件即可确认手上运行的是哪一版、何时打包。"
+    },
+    {
+      "title": "Windows 压缩包中文文件名可能乱码",
+      "before": "macOS 自带 zip 没给中文文件名写 UTF-8 标志位，Windows 解压后可能把“一键部署.cmd / 一键升级.cmd”显示成乱码。",
+      "after": "改用标准 UTF-8 ZIP 打包器，保留中文名与可执行权限；两个包复验均为 0 个非 UTF-8 条目。",
+      "impact": "Windows 资源管理器里能直接看到并双击正确的中文部署/升级入口。"
+    }
+  ],
+  "env": {
+    "platform": "darwin",
+    "ui_font": "PingFang SC",
+    "qt": "5.15.15",
+    "python": "3.11.17",
+    "config": "/Users/dafei/ITIM2_MD/08_gui/config.yaml",
+    "version": "1.5.0"
+  },
+  "totals": {
+    "pass": 85,
+    "fail": 0,
+    "total": 85
+  },
+  "duration_s": 11.8,
+  "config_snapshot": {
+    "轨迹数": 1,
+    "重复": 1,
+    "生产时长": 1.4
+  }
+}

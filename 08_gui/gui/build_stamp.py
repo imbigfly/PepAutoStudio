@@ -22,11 +22,13 @@ import os
 import time
 
 from . import __version__ as VERSION
+from . import runtime
 
 FMT = "%Y-%m-%d %H:%M:%S"
 
-GUI_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-INFO_PATH = os.path.join(GUI_DIR, "BUILD_INFO.json")
+GUI_DIR = runtime.gui_dir()
+INFO_PATH = (runtime.resource_path("08_gui", "BUILD_INFO.json")
+             if runtime.is_frozen() else os.path.join(GUI_DIR, "BUILD_INFO.json"))
 
 
 def _source_mtime():

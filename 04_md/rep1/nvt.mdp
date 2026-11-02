@@ -1,0 +1,33 @@
+; 由 tools/mdconfig.py 于 2026-11-01 20:43:44 按 config.yaml 渲染，请勿手工修改
+integrator          = md
+dt                  = 0.002
+nsteps              = 25000        ; 50.0 ps
+
+continuation        = no
+gen_vel             = yes
+gen_temp            = 298.15
+gen_seed            = 42
+
+; --- 非键相互作用 ---
+cutoff-scheme       = Verlet
+nstlist             = 20
+ns_type             = grid
+coulombtype         = PME
+rcoulomb            = 1.0
+rvdw                = 1.0
+DispCorr            = EnerPres
+pbc                 = xyz
+
+constraints         = h-bonds
+constraint-algorithm= lincs
+
+tcoupl              = V-rescale
+tc-grps             = Protein Water_and_ions
+tau_t               = 0.1 0.1
+ref_t               = 298.15 298.15
+
+pcoupl              = no
+
+nstxout-compressed  = 500
+nstenergy           = 2500
+nstlog              = 25000

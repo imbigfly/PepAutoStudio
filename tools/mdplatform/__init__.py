@@ -38,13 +38,16 @@ def physical_cores():
     try:
         if kind == MACOS:
             out = subprocess.run(["sysctl", "-n", "hw.physicalcpu"],
-                                 capture_output=True, text=True, timeout=5).stdout
+                                 capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace",
+                                 timeout=5).stdout
             n = int(out.strip())
             if n > 0:
                 return n
         elif kind == LINUX:
             pairs = set()
-            with open("/proc/cpuinfo", errors="replace") as f:
+            with open("/proc/cpuinfo", encoding="utf-8",
+                      errors="replace") as f:
                 pid = cid = None
                 for line in f:
                     if line.startswith("physical id"):

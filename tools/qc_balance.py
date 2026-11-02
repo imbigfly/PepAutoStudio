@@ -27,6 +27,7 @@ def env_for(root):
 def gmx_run(root, args, stdin="", timeout=300):
     cmd = [gmxpick.gmx_bin(root)] + list(args)
     p = subprocess.run(cmd, input=stdin, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace",
                        env=env_for(root), timeout=timeout)
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 

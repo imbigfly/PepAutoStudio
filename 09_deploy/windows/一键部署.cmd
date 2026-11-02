@@ -1,11 +1,11 @@
 @echo off
 rem ============================================================
-rem  ITIM-2 MD - Windows/WSL2 one-click deploy
+rem  PepEase - Windows/WSL2 one-click deploy
 rem  Double-click this file. Nothing else to do.
 rem ============================================================
 setlocal
 chcp 65001 >nul 2>&1
-title ITIM-2 MD Deploy
+title PepEase Deploy
 
 set "HERE=%~dp0"
 if not exist "%HERE%deploy.ps1" (

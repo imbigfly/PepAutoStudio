@@ -39,6 +39,7 @@ except Exception:                                    # pragma: no cover
 # 体系/EM 指纹统一由 tools/signatures.py 提供，保证与 build_system 完全一致。
 sys.path.insert(0, _HERE)                            # noqa: E402
 from signatures import system_signature, em_signature   # noqa: E402
+import conditions as condmod                          # noqa: E402
 
 
 RUNTIME_KEYS = ("device", "gpu_id", "ntomp", "parallel", "gmx_path", "mdrun_flags")
@@ -62,9 +63,12 @@ def runtime_cfg(cfg):
 
 
 def slug_for(ref_p):
-    """压强 -> 文件名安全标签。  1.0 -> p1 ; 1.16 -> p1p16 ; 1500 -> p1500"""
-    s = ("%g" % float(ref_p))
-    return "p" + s.replace(".", "p").replace("-", "m")
+    """压强 -> 文件名安全标签。  1.0 -> p1 ; 1.16 -> p1p16 ; 1500 -> p1500
+
+    新的条件模型（单轴/恒力）请用 conditions.slug_for(cond)。
+    这个函数保留给旧代码与旧 run_meta 兼容。
+    """
+    return condmod.slug_for({"kind": "hydrostatic", "ref_p": ref_p})
 
 
 def _fallback_engine(cfg):
@@ -119,10 +123,6 @@ def _fallback_engine(cfg):
     }
 
 
-def slug_for(ref_p):
-    """压强 -> 文件名安全标签。  1.0 -> p1 ; 1.16 -> p1p16 ; 1500 -> p1500"""
-    s = ("%g" % float(ref_p))
-    return "p" + s.replace(".", "p").replace("-", "m")
 
 
 
@@ -227,6 +227,10 @@ def render_mdp(kind, eng, ref_p=None):
         L += ["", f"nstxout-compressed  = {_steps(c['prod']['nstxout_ps'], dt)}",
               f"nstenergy           = {_steps(c['prod']['nstenergy_ps'], dt)}",
               f"nstlog              = {c['prod']['nstlog']}"]
+    if kind == "prod":
+        # 恒力条件由 conditions.apply_to_mdp() 在这里插入 pull 段；
+        # 静水压/单轴条件保持为空。
+        L += ["", "__PULL__"]
     return "\n".join(L) + "\n"
 
 
@@ -285,19 +289,15 @@ def main():
 
     seen, entries, meta_conds = {}, [], []
     for r in rows:
-        try:
-            refp = float(r["ref_p"])
-        except (KeyError, TypeError, ValueError):
-            sys.exit(f"[mdconfig] 压强值非法：{r.get('ref_p')!r}")
-        s_ = slug_for(refp)
+        c = condmod.normalize(r, prod_ns)
+        s_ = c["slug"]
         if s_ in seen:
             if not a.quiet:
-                print(f"[mdconfig] 跳过重复压强 {refp} bar（标签「{r.get('tag')}」）")
+                print(f"[mdconfig] 跳过重复条件 {c['display']}（标签「{c['tag']}」）")
             continue
         seen[s_] = True
-        entries.append((s_, refp))
-        meta_conds.append({"slug": s_, "label": str(r.get("tag")).strip(),
-                           "ref_p": refp, "note": str(r.get("note", "")).strip()})
+        entries.append(c)
+        meta_conds.append(dict(c))
 
     # ---- 随机种子 ----
     manual_seed = "手动" in str(eng["run"]["seed_mode"])
@@ -371,8 +371,9 @@ def main():
         "# ---- 压强条件: \"标签:ref_p(bar)\"（快照；调度读 run_meta.json）----",
         "CONDITIONS=(",
     ]
-    for s_, refp in entries:
-        L.append(f'  "{s_}:{refp}"')
+    for c in entries:
+        refp = c.get("ref_p", "")
+        L.append(f'  "{c["slug"]}:{refp}#{c["kind"]}"')
     L += [
         ")",
         "",
@@ -414,6 +415,16 @@ def main():
         if str(p.get("name", "")).strip()
     ]
     ana["fig"] = dict(eng["figure"])
+    # v1.1 新增分析开关（界面第 ⑥ 页）；缺省全开，旧 analysis.json 仍能跑。
+    ana.update({
+        "hbond": bool(cfg.get("ana.hbond", True)),
+        "saltbridge": bool(cfg.get("ana.saltbridge", True)),
+        "cluster": bool(cfg.get("ana.cluster", True)),
+        "electrostatics": bool(cfg.get("ana.electrostatics", True)),
+        "apbs_frames": int(cfg.get("ana.apbs_frames", 3) or 0),
+        "conditions": meta_conds,
+        "force_scan": bool(any(c.get("kind") == "constant_force" for c in meta_conds)),
+    })
     with open(os.path.join(md, "analysis.json"), "w", encoding="utf-8") as f:
         json.dump(ana, f, ensure_ascii=False, indent=2)
 
@@ -423,6 +434,12 @@ def main():
     # 真正需要的标量都放进来，mdruns.py 就不用再去解析 bash 文件了。
     meta = {"schema": 2,
             "project_name": str(eng["project"]["name"] or "ITIM2_MD"),
+            "sequence": str(eng["seq"]["sequence"] or ""),
+            "first_resid": int(eng["seq"]["first_resid"]),
+            "forcefield": dict(eng.get("forcefield") or {}),
+            "box": dict(eng.get("box") or {}),
+            "ions": dict(eng.get("ions") or {}),
+            "temperature_K": float(eng["equil"]["temperature"]),
             # 断点续跑开关：mdruns.py 读它。关掉时，被中断的那一段会丢弃
             # .cpt 检查点从头重跑（已完成段仍然跳过）。
             "resume": 1 if eng["project"]["resume"] else 0,
@@ -435,7 +452,17 @@ def main():
             "npt_ps": float(eng["equil"]["npt_time"]),
             "config_yaml": os.path.abspath(a.config),
             "runtime": rt,
-            "conditions": meta_conds}
+            "conditions": meta_conds,
+            "condition_schema": 2,
+            "structure": eng.get("structure") or {},
+            "experiment_cd": eng.get("experiment_cd") or {},
+            "force_scan": bool(any(c.get("kind") == "constant_force" for c in meta_conds))}
+    try:
+        with open(os.path.join(root, "02_structure", "structure_source.json"),
+                  encoding="utf-8") as f:
+            meta["structure_record"] = json.load(f)
+    except Exception:
+        meta["structure_record"] = {}
     with open(os.path.join(md, "run_meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
 
@@ -443,7 +470,7 @@ def main():
         print(f"[mdconfig] 条件 {len(meta_conds)} 个 x 重复 {reps} = "
               f"{len(meta_conds)*reps} 条轨迹")
         for c in meta_conds:
-            print(f"           {c['slug']:>10s} {c['ref_p']:>10g} bar   {c['label']}")
+            print(f"           {c['slug']:>14s} {c['display']:<28s} {c['tag']}")
         print(f"[mdconfig] 体系指纹 {sig}（序列 {eng['seq']['sequence']} / "
               f"{eng['forcefield']['ff']}+{eng['forcefield']['water']} / "
               f"{eng['box']['type']} {eng['box']['distance']} nm / "

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  ITIM-2 分子模拟 —— 打包成可搬到别的电脑的压缩包
+#  肽省心（PepEase）—— 打包成可搬到别的电脑的压缩包
 #
 #  用法：
 #     bash 09_deploy/make_bundle.sh              # 只打代码+文档+已有结果（约 60 MB）
@@ -44,6 +44,7 @@ INCLUDE=(
   3_打包Windows部署包.sh
   00_docs
   01_setup/install.sh
+  01_setup/install_extras.sh
   01_setup/environment.txt
   02_structure
   03_system
@@ -67,14 +68,39 @@ EXCLUDES=(
   --exclude='#*#'
   --exclude='*.egg-info'
   --exclude='_archive*'
+  --exclude='_upgrade_backup_*'
   --exclude='_test_run_done'
   --exclude='_test_run'
   --exclude='_test_config.yaml'
   --exclude='shots/*.png.bak'
+  --exclude='.git'
+  --exclude='logs'
+  --exclude='runs'
+  --exclude='*/runs/*'
+  --exclude='01_setup/envs'
+  --exclude='01_setup/mamba'
+  --exclude='08_gui/_backup*'
+  --exclude='08_gui/*.app'
+  --exclude='08_gui/build'
+  --exclude='*.xtc'
+  --exclude='*.trr'
+  --exclude='*.cpt'
+  --exclude='*.edr'
 )
 
 if [ "$WITH_ENV" = "1" ]; then
   INCLUDE+=(01_setup/envs 01_setup/mamba)
+  # 完整包必须真正包含运行环境；同时带上同平台的 .app 启动器。
+  # 默认 portable 包仍会排除这几项，方便跨平台迁移后在目标机重建。
+  KEEP_EXCLUDES=()
+  for item in "${EXCLUDES[@]}"; do
+    case "$item" in
+      --exclude='01_setup/envs'|--exclude='01_setup/mamba'|--exclude='08_gui/*.app')
+        ;;
+      *) KEEP_EXCLUDES+=("$item") ;;
+    esac
+  done
+  EXCLUDES=("${KEEP_EXCLUDES[@]}")
   echo "⚠️  含环境模式：只能在【同 OS 同 CPU 架构】的机器上用（当前是 $(uname -s)/$(uname -m)）。"
   echo "   macOS -> Windows/WSL 属于跨平台，绝对不能用这个模式（CUDA 版 GROMACS 架构不同），"
   echo "   请改用默认模式 + 目标机器上跑 09_deploy/bootstrap.sh 重建（约 3 GB，5–40 分钟）。"
@@ -82,7 +108,7 @@ if [ "$WITH_ENV" = "1" ]; then
 fi
 
 echo "=============================================="
-echo " 打包 ITIM-2 分子模拟"
+echo " 打包 肽省心（PepEase）"
 echo "   源目录 : $ROOT"
 echo "   输出   : $TARBALL"
 echo "   含环境 : $([ "$WITH_ENV" = "1" ] && echo 是 || echo 否)"
@@ -98,7 +124,7 @@ done
 # 写一份清单进包
 MAN="$ROOT/09_deploy/BUNDLE_MANIFEST.txt"
 {
-  echo "ITIM-2 分子模拟 —— 迁移包清单"
+  echo "肽省心（PepEase）—— 迁移包清单"
   echo "打包时间 : $(date '+%Y-%m-%d %H:%M:%S %Z')"
   echo "来源机器 : $(uname -s) $(uname -m)  ($(sw_vers -productVersion 2>/dev/null || echo n/a))"
   echo "是否含环境: $([ "$WITH_ENV" = "1" ] && echo 是 || echo 否)"
@@ -141,7 +167,13 @@ if [ -f "$ROOT/08_gui/gui/build_stamp.py" ]; then
 fi
 
 echo "· 正在打包（默认不含环境，约 60 MB，几十秒）…"
-tar -czf "$TARBALL" -C "$PARENT" \
+# macOS 的 bsdtar 默认会把 com.apple.* 扩展属性写进归档，Linux 解包时
+# GNU tar 会逐条警告 "Ignoring unknown extended header keyword"。
+TAR_XATTR=""
+if tar --version 2>/dev/null | grep -qi 'bsdtar'; then
+  TAR_XATTR="--no-xattrs"
+fi
+tar $TAR_XATTR -czf "$TARBALL" -C "$PARENT" \
   "${EXCLUDES[@]}" \
   "${PRESENT[@]/#/$NAME/}"
 

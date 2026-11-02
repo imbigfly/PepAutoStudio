@@ -3,8 +3,8 @@
 #  在 Mac 上生成「Windows 一键部署包」
 #
 #  产物（默认输出到项目上一级目录）：
-#     ITIM2_Windows一键部署包_<日期>/       <—— 整个文件夹拷到 Windows
-#     ITIM2_Windows一键部署包_<日期>.zip    <—— 或者拷这个压缩包
+#     肽省心_Windows一键部署包_<日期>/       <—— 整个文件夹拷到 Windows
+#     肽省心_Windows一键部署包_<日期>.zip    <—— 或者拷这个压缩包
 #
 #  用法：
 #     bash 09_deploy/make_windows_kit.sh
@@ -42,8 +42,8 @@ for f in "一键部署.cmd" "deploy.ps1" "wsl_setup.sh" "说明.txt"; do
 done
 [ -d "$OUTDIR" ] || { echo "✗ 输出目录不存在：$OUTDIR" >&2; exit 1; }
 
-STAMP="$(date +%Y%m%d)"
-KITNAME="ITIM2_Windows一键部署包_$STAMP"
+STAMP="$(date +%Y%m%d_%H%M%S)"
+KITNAME="肽省心_Windows一键部署包_$STAMP"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/itim2_kit.XXXXXX")"
 KIT="$WORK/$KITNAME"
 mkdir -p "$KIT"
@@ -102,6 +102,22 @@ if [ "$WANT_MICROMAMBA" = "1" ]; then
   if bash "$HERE/fetch_micromamba.sh" --subdir linux-64 \
        --out-tar "$KIT/micromamba-linux-64.tar.bz2"; then
     echo "  ✓ 已就位：$(du -h "$KIT/micromamba-linux-64.tar.bz2" | cut -f1)"
+
+    # 同时导出一份【裸二进制】。目标机的 Ubuntu 精简镜像可能没有 bzip2，
+    # tar -j 会失败；直接 cp 二进制过去最稳，完全不需要解压工具。
+    MMX="$WORK/.mmx"
+    mkdir -p "$MMX"
+    if tar -xjf "$KIT/micromamba-linux-64.tar.bz2" -C "$MMX" bin/micromamba 2>/dev/null \
+       && [ -f "$MMX/bin/micromamba" ]; then
+      cp -f "$MMX/bin/micromamba" "$KIT/micromamba-linux-64"
+      chmod +x "$KIT/micromamba-linux-64"
+      shasum -a 256 "$KIT/micromamba-linux-64" | awk '{print $1}' \
+        > "$KIT/micromamba-linux-64.sha256"
+      echo "  ✓ 裸二进制已导出：$(du -h "$KIT/micromamba-linux-64" | cut -f1)"
+    else
+      echo "  ! 没能导出裸二进制（不影响：目标机会尝试解压或联网）"
+    fi
+    rm -rf "$MMX"
   else
     echo "  ! 没取到（不影响，Windows 侧会自己联网下载）"
   fi
@@ -121,8 +137,16 @@ to_crlf() { awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$1"; }
 
 printf '\xEF\xBB\xBF' > "$KIT/deploy.ps1"
 to_crlf "$WIN/deploy.ps1" >> "$KIT/deploy.ps1"
-to_crlf "$WIN/说明.txt"   >  "$KIT/说明.txt"
+printf '\xEF\xBB\xBF' > "$KIT/说明.txt"
+to_crlf "$WIN/说明.txt" >> "$KIT/说明.txt"
 to_crlf "$WIN/一键部署.cmd" > "$KIT/一键部署.cmd"
+
+# .cmd 必须保持纯 ASCII：cmd.exe 解析批处理时不一定按 UTF-8 读，
+# 中文注释/标题会在部分 Windows 上直接变乱码甚至影响执行。
+if tr -d '\r' < "$KIT/一键部署.cmd" | LC_ALL=C grep -n '[^ -~]' >/dev/null 2>&1; then
+  echo "✗ 一键部署.cmd 含非 ASCII 字符，Windows 上可能乱码/执行异常" >&2
+  exit 1
+fi
 
 if [ -n "$TARBALL" ]; then
   cp "$TARBALL" "$KIT/"
@@ -146,7 +170,11 @@ import os,sys
 try: os.remove(sys.argv[1])
 except OSError: pass
 " "$ZIP"
-( cd "$OUTDIR" && zip -qr "$ZIP" "$KITNAME" )
+if [ -n "${PY_RUN:-}" ]; then
+  "$PY_RUN" "$HERE/zip_utf8.py" "$DEST" "$ZIP"
+else
+  /usr/bin/python3 "$HERE/zip_utf8.py" "$DEST" "$ZIP"
+fi
 
 if [ "$KEEP_WORK" = "0" ]; then
   /usr/bin/python3 -c "

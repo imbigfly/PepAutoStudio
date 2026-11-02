@@ -18,22 +18,29 @@ import os
 import subprocess
 import sys
 
+from . import runtime
+
 
 def root():
     # realpath: 项目真实目录在家目录, 桌面位置是软链接; 统一用物理路径,
     # 保证交给 launchd 的路径不经过 macOS TCC 保护的「桌面」目录。
-    return os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    return runtime.project_root()
 
 
 def _run(args, timeout=120):
-    p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run(args, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=timeout)
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
 def sync_config(config_path):
     """config.yaml -> 04_md/config.sh + run_meta.json"""
     r = root()
-    return _run([sys.executable, os.path.join(r, "tools", "mdconfig.py"),
+    try:
+        py = runtime.python_or_error()
+    except RuntimeError as ex:
+        return 2, str(ex)
+    return _run([py, os.path.join(r, "tools", "mdconfig.py"),
                  "--config", config_path, "--root", r])
 
 
@@ -61,7 +68,11 @@ def resume():
 def status():
     """返回状态字典；失败返回 None。"""
     r = root()
-    code, out = _run([sys.executable, os.path.join(r, "tools", "mdstatus.py"),
+    try:
+        py = runtime.python_or_error()
+    except RuntimeError:
+        return None
+    code, out = _run([py, os.path.join(r, "tools", "mdstatus.py"),
                       "--root", r, "--json"])
     if code != 0:
         return None

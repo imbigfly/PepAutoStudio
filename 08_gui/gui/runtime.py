@@ -1,0 +1,188 @@
+# -*- coding: utf-8 -*-
+"""运行位置解析：源码运行、PyInstaller 可执行程序、便携版安装目录共用。"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+from functools import lru_cache
+
+
+PROGRAM_MARKERS = (
+    os.path.join("08_gui", "gui", "schema.py"),
+    os.path.join("08_gui", "app.py"),
+    os.path.join("tools", "mdconfig.py"),
+    os.path.join("04_md", "daemon.sh"),
+)
+
+
+def is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False) or hasattr(sys, "_MEIPASS"))
+
+
+def bundle_root() -> str:
+    """编译进程序包内的只读资源目录。"""
+    if is_frozen():
+        return os.path.realpath(getattr(sys, "_MEIPASS", os.path.dirname(sys.executable)))
+    return os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
+def source_root() -> str:
+    return os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
+def _user_root() -> str:
+    override = os.environ.get("PEPEASE_HOME", "").strip()
+    if override:
+        return os.path.realpath(os.path.expanduser(override))
+    if sys.platform == "darwin":
+        return os.path.realpath(os.path.expanduser(
+            os.path.join("~", "Library", "Application Support", "PepEase")))
+    if sys.platform.startswith("win"):
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        return os.path.realpath(os.path.join(base, "PepEase"))
+    return os.path.realpath(os.path.expanduser(
+        os.path.join(os.environ.get("XDG_DATA_HOME", "~/.local/share"), "pepease")))
+
+
+def _app_container() -> str:
+    """返回 .app 自身（macOS）或可执行文件所在目录。"""
+    exe = os.path.realpath(sys.executable)
+    if sys.platform == "darwin":
+        marker = ".app" + os.sep
+        pos = exe.find(marker)
+        if pos >= 0:
+            return exe[:pos + 4]
+    return os.path.dirname(exe)
+
+
+def _looks_like_root(path: str) -> bool:
+    return bool(path) and all(os.path.exists(os.path.join(path, rel))
+                              for rel in PROGRAM_MARKERS)
+
+
+def _candidates() -> list[str]:
+    out: list[str] = []
+
+    def add(path: str | None):
+        if path:
+            path = os.path.realpath(os.path.expanduser(path))
+            if path not in out:
+                out.append(path)
+
+    add(os.environ.get("ITIM2_ROOT", "").strip())
+    if not is_frozen():
+        add(source_root())
+        return out
+
+    container = _app_container()
+    app_dir = os.path.dirname(container) if container.endswith(".app") else container
+    add(os.path.join(app_dir, "runtime"))
+    add(os.path.join(app_dir, "肽省心运行时"))
+    add(os.path.join(app_dir, "ITIM2_MD"))
+    add(os.path.join(_user_root(), "runtime"))
+    add(_user_root())
+    return out
+
+
+@lru_cache(maxsize=1)
+def project_root() -> str:
+    for path in _candidates():
+        if _looks_like_root(path):
+            return path
+    return _user_root()
+
+
+def gui_dir() -> str:
+    return os.path.join(project_root(), "08_gui")
+
+
+def config_path() -> str:
+    return os.path.join(gui_dir(), "config.yaml")
+
+
+def presets_path() -> str:
+    return os.path.join(gui_dir(), "presets.yaml")
+
+
+def logs_dir() -> str:
+    path = os.path.join(project_root(), "logs")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def resource_path(*parts: str) -> str:
+    return os.path.join(bundle_root(), *parts)
+
+
+def assets_dir() -> str:
+    if is_frozen():
+        return resource_path("08_gui", "assets")
+    return os.path.join(source_root(), "08_gui", "assets")
+
+
+def runtime_python() -> str | None:
+    root = project_root()
+    candidates = []
+    if sys.platform.startswith("win"):
+        candidates += [os.path.join(root, "01_setup", "envs", "md", "python.exe"),
+                       os.path.join(root, "01_setup", "envs", "md", "Scripts", "python.exe")]
+    else:
+        candidates += [os.path.join(root, "01_setup", "envs", "md", "bin", "python"),
+                       os.path.join(root, "01_setup", "envs", "md", "bin", "python3")]
+    for path in candidates:
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    if not is_frozen():
+        return sys.executable
+    return None
+
+
+def python_or_error() -> str:
+    path = runtime_python()
+    if path:
+        return path
+    raise RuntimeError(
+        "没有找到肽省心的计算环境。\n\n"
+        f"程序目录：{project_root()}\n"
+        "请运行安装包中的「安装计算环境」，或执行 09_deploy/bootstrap.sh。")
+
+
+def _seed_runtime() -> None:
+    """首次单独启动 app 时，把随包携带的程序骨架复制到用户目录。"""
+    target = _user_root()
+    os.makedirs(target, exist_ok=True)
+    seed = resource_path("runtime_seed")
+    if os.path.isdir(seed):
+        for name in os.listdir(seed):
+            src = os.path.join(seed, name)
+            dst = os.path.join(target, name)
+            if os.path.isdir(src):
+                if not os.path.exists(dst):
+                    shutil.copytree(src, dst)
+            elif not os.path.exists(dst):
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst)
+    for rel in ("02_structure", "03_system", "04_md", "05_analysis", "06_figures",
+                "07_report", "08_gui", "logs"):
+        os.makedirs(os.path.join(target, rel), exist_ok=True)
+    config = os.path.join(target, "08_gui", "config.yaml")
+    if not os.path.exists(config):
+        src = resource_path("08_gui", "config.yaml")
+        if os.path.isfile(src):
+            shutil.copy2(src, config)
+    presets = os.path.join(target, "08_gui", "presets.yaml")
+    if not os.path.exists(presets):
+        with open(presets, "w", encoding="utf-8") as fh:
+            fh.write("version: 1\npresets: []\n")
+
+
+def bootstrap() -> str:
+    """冻结程序启动时定位/初始化运行目录，并写入 ITIM2_ROOT。"""
+    root = project_root()
+    if is_frozen() and not _looks_like_root(root):
+        _seed_runtime()
+        project_root.cache_clear()
+        root = project_root()
+    os.environ["ITIM2_ROOT"] = root
+    return root

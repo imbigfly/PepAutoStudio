@@ -1,27 +1,70 @@
 # -*- coding: utf-8 -*-
 """主窗口"""
+import copy
 import os, sys, json, time, traceback
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt, QProcess
 
-from . import schema, config_io, md_bridge, exporters, results, build_stamp
-from .theme import QSS
+from . import schema, config_io, md_bridge, exporters, results, build_stamp, paths, preset_store, runtime
+from . import __version__, APP_NAME, APP_NAME_EN, APP_SLOGAN
+from .widgets import (AboutDialog, ValidationBadge, ValidationDialog, summarize,
+                      NavItemDelegate, NAV_SUBTITLE_ROLE)
+from .glossary import GlossaryDialog
+from .theme import apply_ui_font, font_supports_chinese
 from .pages import build_pages, MonitorPage, ResultPage
 from . import report as report_mod
+from .titlefix import safe_title
+from .preset_dialog import PresetManagerDialog, PresetNameDialog
 
 NAV = [(p.pid, f"{p.num}  {p.title}") for p in schema.ALL_PAGES] + [
     ("p7", "7  运行监控"), ("p8", "8  结果与报告")]
+
+_KIND_CN = {"hydrostatic": "静水压", "semiisotropic": "单轴", "constant_force": "恒力"}
+
+NAV_SUBTITLES = {
+    "p1": "序列 · 力场 · 初始结构",
+    "p2": "溶剂化 · 离子 · 体系检查",
+    "p3": "消除结构冲突",
+    "p4": "NVT / NPT 平衡",
+    "p5": "条件 · 重复 · 时长",
+    "p6": "轨迹指标 · 图表",
+    "p7": "进度 · 日志 · 控制",
+    "p8": "导出 · 归档 · 报告",
+}
+
+
+def _condition_text(c):
+    """把一条条件写成监控页那行「条件」：标签 + 真正起作用的物理量。"""
+    c = dict(c or {})
+    kind = str(c.get("kind") or "hydrostatic")
+    tag = c.get("tag") or c.get("label") or c.get("slug") or kind
+    if kind == "constant_force":
+        return "%s（%.4g pN）" % (tag, float(c.get("force_pN") or 0))
+    if kind == "semiisotropic":
+        return "%s（xy %.4g / z %.4g bar）" % (
+            tag, float(c.get("p_xy") or 1), float(c.get("p_z") or 1.16))
+    return "%s（%.4g bar）" % (tag, float(c.get("ref_p") or 1))
+
+
+def _kind_text(c):
+    return _KIND_CN.get(str((c or {}).get("kind") or "hydrostatic"),
+                        str((c or {}).get("kind") or "静水压"))
 
 
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("ITIM-2 分子模拟配置台")
+        # WSLg 的窗口管理器（Weston）没有中文字体，标题栏会显示成方块。
+        # 界面内部的字体是程序自带的，不受影响；标题栏在 Linux 上改用英文。
+        _title = APP_NAME
+        if sys.platform.startswith("linux"):
+            # WSLg 标题栏没有中文字体，用英文品牌名。
+            _title = APP_NAME_EN
+        self.setWindowTitle(_title)
         self.resize(1280, 860)
 
-        root = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
-        self.current_cfg_path = os.path.abspath(
-            os.path.join(os.path.dirname(__file__), "..", "config.yaml"))
+        root = runtime.project_root()
+        self.current_cfg_path = runtime.config_path()
         # 启动时必须载入已有的 config.yaml。
         # 否则界面会显示"出厂默认值"，而点「开始运行」又会把当前界面值写回 config.yaml，
         # 结果是：只是打开界面点一下运行，就把之前确认好的参数静默覆盖掉了。
@@ -38,44 +81,107 @@ class MainWindow(QtWidgets.QMainWindow):
         self.proc = None
         self.timer = None
         self._logpos = {}
+        self._preset_edit_name = None
+        self._preset_edit_backup = None
+        self._preset_edit_dirty = False
+        self._preset_shortcuts = []
+        self.preset_menu = None
+        self.preset_menu_toolbar = None
 
         self._menubar()
+        if not sys.platform.startswith("darwin"):
+            # Windows / Linux：顶部已经有操作栏，不再显示一条传统菜单栏；
+            # 快捷键单独注册，功能一个不少。
+            self.menuBar().setVisible(False)
+            for key, slot in [("Ctrl+R", self.start_run), ("Ctrl+P", self.pause_run),
+                              ("F1", self.show_glossary)]:
+                sc = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
+                sc.activated.connect(slot)
 
         root_w = QtWidgets.QWidget(); root_w.setObjectName("Root")
         v = QtWidgets.QVBoxLayout(root_w)
         v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0)
-        v.addWidget(self._toolbar())
 
         body_w = QtWidgets.QWidget()
-        body = QtWidgets.QHBoxLayout(body_w); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(0)
-        self.nav = QtWidgets.QListWidget(); self.nav.setObjectName("Nav")
-        self.nav.setFixedWidth(190)
-        for _pid, label in NAV:
-            self.nav.addItem(label)
-        self.nav.currentRowChanged.connect(self._switch)
-        body.addWidget(self.nav)
+        body = QtWidgets.QHBoxLayout(body_w); body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
 
+        # ---------------- 左侧：品牌 + 步骤导航 ----------------
+        side = QtWidgets.QFrame(); side.setObjectName("Sidebar")
+        side.setFixedWidth(232)
+        sv = QtWidgets.QVBoxLayout(side)
+        sv.setContentsMargins(0, 0, 0, 0); sv.setSpacing(0)
+
+        brand = QtWidgets.QWidget(); brand.setObjectName("Brand")
+        bl = QtWidgets.QHBoxLayout(brand)
+        bl.setContentsMargins(18, 18, 14, 14); bl.setSpacing(10)
+        mark = QtWidgets.QLabel("肽")
+        mark.setFixedSize(40, 40)
+        mark.setAlignment(Qt.AlignCenter)
+        mark.setStyleSheet(
+            "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
+            "stop:0 #4f8ef7, stop:1 #1d4ed8);color:#ffffff;border-radius:12px;"
+            "font-size:18px;font-weight:700;")
+        bl.addWidget(mark)
+        bx = QtWidgets.QVBoxLayout(); bx.setSpacing(2)
+        bn = QtWidgets.QLabel(APP_NAME); bn.setObjectName("BrandName")
+        bs = QtWidgets.QLabel("v%s" % __version__)
+        bs.setObjectName("BrandSub")
+        bs.setToolTip("系统版本号")
+        bt = QtWidgets.QLabel(APP_SLOGAN)
+        bt.setObjectName("BrandSlogan")
+        bt.setWordWrap(True)
+        bt.setToolTip(APP_SLOGAN)
+        bx.addWidget(bn); bx.addWidget(bs); bx.addWidget(bt)
+        bl.addLayout(bx, 1)
+        sv.addWidget(brand)
+
+        self.nav = QtWidgets.QListWidget(); self.nav.setObjectName("Nav")
+        self.nav.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.nav.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.nav.setMouseTracking(True)
+        self.nav.viewport().setMouseTracking(True)
+        self.nav.setItemDelegate(NavItemDelegate(self.nav))
+        self.nav.currentRowChanged.connect(self._switch)
+        sv.addWidget(self.nav, 1)
+
+        foot = QtWidgets.QFrame(); foot.setObjectName("SideFoot")
+        fl = QtWidgets.QVBoxLayout(foot)
+        fl.setContentsMargins(16, 12, 16, 14); fl.setSpacing(8)
+        self.status_badge = ValidationBadge(compact=True)
+        self.status_badge.setFixedHeight(28)
+        self.status_badge.clicked.connect(self.show_validation)
+        fl.addWidget(self.status_badge)
+        self.lbl_side_note = QtWidgets.QLabel("参数只在本机保存")
+        self.lbl_side_note.setObjectName("GroupNote")
+        fl.addWidget(self.lbl_side_note)
+        sv.addWidget(foot)
+        body.addWidget(side)
+
+        # ---------------- 右侧：顶部操作栏 + 内容 ----------------
         right = QtWidgets.QWidget()
-        rv = QtWidgets.QVBoxLayout(right); rv.setContentsMargins(0, 0, 0, 0); rv.setSpacing(0)
+        rv = QtWidgets.QVBoxLayout(right); rv.setContentsMargins(0, 0, 0, 0)
+        rv.setSpacing(0)
+        rv.addWidget(self._toolbar())
+        self.edit_bar = self._edit_bar_widget()
+        rv.addWidget(self.edit_bar)
+
         self.stack = QtWidgets.QStackedWidget()
         self.pages = build_pages(self.cfg)
+        self._wire_pages()
         for pid, _ in NAV[:len(schema.ALL_PAGES)]:
             self.stack.addWidget(self._scroll(self.pages[pid]))
-        self.monitor = MonitorPage(); self.stack.addWidget(self.monitor)
+        self.monitor = MonitorPage(); self.stack.addWidget(self._scroll(self.monitor))
         self.result = ResultPage(); self.stack.addWidget(self._scroll(self.result))
         rv.addWidget(self.stack, 1)
-
-        # 校验面板
-        vp = QtWidgets.QWidget(); vv = QtWidgets.QVBoxLayout(vp)
-        vv.setContentsMargins(16, 4, 16, 8)
-        lab = QtWidgets.QLabel("参数校验"); lab.setObjectName("CardTitle")
-        vv.addWidget(lab)
-        from .widgets import ValidationPanel
-        self.val = ValidationPanel(); vv.addWidget(self.val)
-        rv.addWidget(vp)
         body.addWidget(right, 1)
         v.addWidget(body_w, 1)
         self.setCentralWidget(root_w)
+
+        self._build_nav()
+        self._build_statusbar()
+        self._rebuild_preset_menus()
 
         # 信号
         self.monitor.start_clicked.connect(self.start_run)
@@ -84,6 +190,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.result.export_report.connect(self.export_report)
         self.result.export_fig.connect(self.export_fig)
         self.result.export_csv.connect(self.export_csv)
+        self.result.export_excel.connect(self.export_excel)
+        self.result.export_md.connect(self.export_md)
+        self.result.export_zip.connect(self.export_zip)
+        self.result.batch_changed.connect(self.switch_batch)
+        self.result.archive_batch.connect(self.do_archive_batch)
+        self.result.new_batch.connect(self.do_new_batch)
         self.result.run_analysis.connect(self.run_analysis)
         self.result.refresh_clicked.connect(self._refresh_results)
         self.monitor.build_clicked.connect(self.rebuild_system)
@@ -102,25 +214,54 @@ class MainWindow(QtWidgets.QMainWindow):
         self._refresh_results()
 
     # ---------------------------------------------------------- 预设动作
-    def _preset_actions(self, parent):
-        """构造「套用预设」的三个动作（工具栏下拉菜单与菜单栏共用）。"""
-        acts = []
-        for i, (pname, pdata) in enumerate(schema.PRESETS.items(), start=1):
-            act = QtWidgets.QAction(pname, parent)
-            act.setToolTip(pdata.get("desc", ""))
-            act.setStatusTip(pdata.get("desc", ""))
-            # macOS 上 Qt 的 Ctrl 即 Command；菜单里会显示成 ⌘1 / ⌘2 / ⌘3
-            act.setShortcut(QtGui.QKeySequence(f"Ctrl+{i}"))
-            act.triggered.connect(lambda _c=False, n=pname: self.apply_preset(n))
-            acts.append(act)
-        return acts
+    def _fill_preset_menu(self, menu, with_shortcut=False):
+        """把内置 + 我的预设填进菜单；菜单项只保存名称，不保存旧数据。"""
+        menu.clear()
+        presets = preset_store.list_presets()
+        for i, p in enumerate(presets[:9], start=1):
+            tag = "内置" if p.builtin else "我的"
+            act = QtWidgets.QAction(f"[{tag}] {p.name}", menu)
+            act.setToolTip(p.description or p.mode_label)
+            act.setStatusTip(p.description or p.mode_label)
+            if with_shortcut:
+                # macOS 上 Qt 的 Ctrl 即 Command；菜单里会显示成 ⌘1 / ⌘2
+                act.setShortcut(QtGui.QKeySequence(f"Ctrl+{i}"))
+            act.triggered.connect(lambda _c=False, n=p.name: self.apply_preset(n))
+            menu.addAction(act)
+        menu.addSeparator()
+        a = QtWidgets.QAction("保存当前参数为预设…", menu)
+        a.triggered.connect(self.save_current_preset)
+        menu.addAction(a)
+        a = QtWidgets.QAction("管理预设…", menu)
+        a.triggered.connect(self.open_preset_manager)
+        menu.addAction(a)
+
+    def _rebuild_preset_menus(self):
+        """预设增删改后刷新两个菜单，并重建快捷键，避免重复触发。"""
+        for sc in list(getattr(self, "_preset_shortcuts", [])):
+            try:
+                sc.setEnabled(False)
+                sc.deleteLater()
+            except Exception:
+                pass
+        self._preset_shortcuts = []
+
+        if getattr(self, "preset_menu", None) is not None:
+            self._fill_preset_menu(
+                self.preset_menu, with_shortcut=sys.platform.startswith("darwin"))
+        if getattr(self, "preset_menu_toolbar", None) is not None:
+            self._fill_preset_menu(self.preset_menu_toolbar, with_shortcut=False)
+
+        if not sys.platform.startswith("darwin"):
+            for i, p in enumerate(preset_store.list_presets()[:9], start=1):
+                sc = QtWidgets.QShortcut(QtGui.QKeySequence(f"Ctrl+{i}"), self)
+                sc.activated.connect(lambda n=p.name: self.apply_preset(n))
+                self._preset_shortcuts.append(sc)
 
     def _menubar(self):
-        """菜单栏：预设也能从这里套用（快捷键 ⌘1 / ⌘2 / ⌘3）。"""
+        """菜单栏：预设也能从这里套用。"""
         mb = self.menuBar()
-        m = mb.addMenu("预设")
-        for act in self._preset_actions(m):
-            m.addAction(act)
+        self.preset_menu = mb.addMenu("预设")
         m2 = mb.addMenu("运行")
         for text, slot, key in [
             ("开始运行", self.start_run, "Ctrl+R"),
@@ -132,82 +273,490 @@ class MainWindow(QtWidgets.QMainWindow):
                 a.setShortcut(QtGui.QKeySequence(key))
             a.triggered.connect(lambda _c=False, f=slot: f())
             m2.addAction(a)
+        self.about_menu = mb.addMenu("关于")
+        self._fill_about_menu(
+            self.about_menu, with_shortcut=sys.platform.startswith("darwin"))
         return mb
+
+    def _fill_about_menu(self, menu, with_shortcut=False):
+        """「关于」菜单：系统信息 + 名词解释。"""
+        menu.clear()
+        about = QtWidgets.QAction(f"关于{APP_NAME}…", menu)
+        about.setToolTip(f"查看{APP_NAME}的系统名称、标语和版本号")
+        about.triggered.connect(self.show_about)
+        menu.addAction(about)
+        menu.addSeparator()
+        glossary = QtWidgets.QAction("名词解释…", menu)
+        glossary.setToolTip("查看系统专业术语的通俗解释")
+        if with_shortcut:
+            glossary.setShortcut(QtGui.QKeySequence("F1"))
+        glossary.triggered.connect(self.show_glossary)
+        menu.addAction(glossary)
 
     # ---------------------------------------------------------- UI
     def _toolbar(self):
-        bar = QtWidgets.QFrame(); bar.setObjectName("Toolbar")
-        h = QtWidgets.QHBoxLayout(bar); h.setContentsMargins(16, 10, 16, 10); h.setSpacing(9)
-        t = QtWidgets.QLabel("ITIM-2 分子模拟配置台"); t.setObjectName("AppTitle")
-        s = QtWidgets.QLabel(build_stamp.version_label()); s.setObjectName("AppSub")
-        s.setToolTip("版本号 · 打包时间（时间来自 08_gui/BUILD_INFO.json）")
-        h.addWidget(t); h.addWidget(s); h.addStretch(1)
-        # 预设模板：一键套用整套参数（设计文档承诺的功能，这里真正落地）
+        bar = QtWidgets.QFrame(); bar.setObjectName("Topbar")
+        h = QtWidgets.QHBoxLayout(bar)
+        h.setContentsMargins(26, 12, 20, 12); h.setSpacing(8)
+
+        self.crumb = QtWidgets.QLabel("工作台")
+        self.crumb.setObjectName("Crumb")
+        h.addWidget(self.crumb)
+        h.addStretch(1)
+
+        # 预设模板：一键套用整套参数
         self.preset_btn = QtWidgets.QToolButton()
         self.preset_btn.setObjectName("Preset")
-        self.preset_btn.setText("套用预设 ▾")
+        self.preset_btn.setText("套用预设  ▾")
         self.preset_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.preset_btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
         self.preset_btn.setCursor(QtCore.Qt.PointingHandCursor)
-        pmenu = QtWidgets.QMenu(self.preset_btn)
-        for act in self._preset_actions(pmenu):
-            pmenu.addAction(act)
-        self.preset_btn.setMenu(pmenu)
-        self.preset_btn.setToolTip("一键套用整套参数（也可以从菜单栏「预设」，或按 ⌘1 / ⌘2 / ⌘3）")
+        self.preset_menu_toolbar = QtWidgets.QMenu(self.preset_btn)
+        self.preset_btn.setMenu(self.preset_menu_toolbar)
+        self.preset_btn.setToolTip(
+            "一键套用整套参数；也可以按 Ctrl/⌘ + 1..9，或打开「管理预设…」编辑")
         h.addWidget(self.preset_btn)
 
-        for text, slot, name in [
-            ("导入配置", self.import_cfg, ""),
-            ("导出 config.yaml", self.export_cfg, ""),
-            ("校验参数", self._refresh_validation, ""),
-            ("重建体系", self.rebuild_system, ""),
-            ("▶ 开始运行", self.start_run, "Primary")]:
-            b = QtWidgets.QPushButton(text)
-            if name: b.setObjectName(name)
-            b.clicked.connect(slot)
-            h.addWidget(b)
+        # 配置文件读写收进一个菜单，顶部不再一排按钮
+        cfg_btn = QtWidgets.QToolButton()
+        cfg_btn.setObjectName("Preset")
+        cfg_btn.setText("配置文件  ▾")
+        cfg_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        cfg_btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
+        cfg_btn.setCursor(QtCore.Qt.PointingHandCursor)
+        cmenu = QtWidgets.QMenu(cfg_btn)
+        for text, slot in [("导入 config.yaml…", self.import_cfg),
+                           ("导出 config.yaml…", self.export_cfg)]:
+            a = QtWidgets.QAction(text, cmenu)
+            a.triggered.connect(lambda _c=False, f=slot: f())
+            cmenu.addAction(a)
+        cfg_btn.setMenu(cmenu)
+        h.addWidget(cfg_btn)
+
+        # Windows / Linux 不显示传统菜单栏，单独给「关于」一个入口。
+        if not sys.platform.startswith("darwin"):
+            self.about_btn = QtWidgets.QToolButton()
+            self.about_btn.setObjectName("Preset")
+            self.about_btn.setText("关于  ▾")
+            self.about_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+            self.about_btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
+            self.about_btn.setCursor(QtCore.Qt.PointingHandCursor)
+            self.about_btn.setToolTip(f"关于{APP_NAME}与名词解释")
+            self.about_menu_toolbar = QtWidgets.QMenu(self.about_btn)
+            self._fill_about_menu(self.about_menu_toolbar, with_shortcut=False)
+            self.about_btn.setMenu(self.about_menu_toolbar)
+            h.addWidget(self.about_btn)
+
+        self.val_badge = ValidationBadge()
+        self.val_badge.clicked.connect(self.show_validation)
+        h.addWidget(self.val_badge)
+
+        self.btn_run_top = QtWidgets.QPushButton("▶  开始运行")
+        self.btn_run_top.setObjectName("Primary")
+        self.btn_run_top.clicked.connect(self.start_run)
+        h.addWidget(self.btn_run_top)
         return bar
 
-    # ---------------------------------------------------------- 预设模板
-    def apply_preset(self, name):
-        """套用预设：改参数 + 换压强条件表，然后重建界面并刷新校验。"""
-        preset = schema.PRESETS.get(name)
-        if not preset:
+    def _build_nav(self):
+        """左侧导航：分「参数配置 / 运行与结果」两组，用不可选中的小标题分隔。"""
+        self.nav.clear()
+        self._nav_index = {}
+        added = {"cfg": False, "run": False}
+
+        def header(text):
+            it = QtWidgets.QListWidgetItem(text)
+            it.setFlags(Qt.NoItemFlags)
+            it.setSizeHint(QtCore.QSize(0, 34))
+            f = it.font(); f.setBold(True); f.setPointSizeF(9.0)
+            it.setFont(f)
+            it.setForeground(QtGui.QColor("#94a3b8"))
+            self.nav.addItem(it)
+
+        for idx, (pid, label) in enumerate(NAV):
+            if idx < len(schema.ALL_PAGES) and not added["cfg"]:
+                header("参数配置"); added["cfg"] = True
+            if idx == len(schema.ALL_PAGES) and not added["run"]:
+                header("运行与结果"); added["run"] = True
+            it = QtWidgets.QListWidgetItem(label)
+            it.setData(Qt.UserRole, idx)
+            it.setData(NAV_SUBTITLE_ROLE, NAV_SUBTITLES.get(pid, ""))
+            it.setSizeHint(QtCore.QSize(0, 52))
+            self.nav.addItem(it)
+            self._nav_index[pid] = self.nav.count() - 1
+        self.nav.setCurrentRow(self._nav_index.get("p1", 0))
+
+    def _build_statusbar(self):
+        sb = self.statusBar()
+        sb.setSizeGripEnabled(False)
+        self.lbl_status_proj = QtWidgets.QLabel("")
+        self.lbl_status_proj.setObjectName("StatusText")
+        sb.addWidget(self.lbl_status_proj, 1)
+        self.lbl_status_right = QtWidgets.QLabel("v" + __version__)
+        self.lbl_status_right.setObjectName("StatusText")
+        sb.addPermanentWidget(self.lbl_status_right)
+        sb.setFixedHeight(26)
+
+    def _wire_pages(self):
+        """参数页底部的「上一步 / 下一步」直接切页；编辑预设时标记未保存。"""
+        for page in self.pages.values():
+            if hasattr(page, "step_nav"):
+                try:
+                    page.step_nav.connect(self.goto)
+                except Exception:
+                    pass
+            if hasattr(page, "changed"):
+                try:
+                    page.changed.connect(self._mark_preset_dirty)
+                except Exception:
+                    pass
+
+    def goto(self, pid):
+        row = getattr(self, "_nav_index", {}).get(pid)
+        if row is not None:
+            self.nav.setCurrentRow(row)
+
+    def _page_title(self, idx):
+        if idx < len(schema.ALL_PAGES):
+            return schema.ALL_PAGES[idx].title
+        return "运行监控" if idx == len(schema.ALL_PAGES) else "结果与报告"
+
+    def show_validation(self):
+        """打开参数校验明细；不占用任何页面空间。"""
+        res = getattr(self, "_last_validation", None)
+        if res is None:
+            res = config_io.validate(self.collect())
+        dlg = ValidationDialog(res, self)
+        dlg.rerun.connect(lambda: (self._refresh_validation(), dlg.accept()))
+        dlg.exec_()
+
+    def show_about(self):
+        """打开「关于」：系统名称、标语与版本号。"""
+        dlg = AboutDialog(self)
+        dlg.exec_()
+
+    def show_glossary(self):
+        """打开「名词解释」：按主题浏览或搜索系统专业术语。"""
+        dlg = GlossaryDialog(self)
+        dlg.exec_()
+
+    # ---------------------------------------------------------- 预设管理
+    def _edit_bar_widget(self):
+        """编辑预设时出现在顶部操作栏下方的细条。"""
+        bar = QtWidgets.QFrame()
+        bar.setObjectName("PresetEditBar")
+        bar.setStyleSheet(
+            "QFrame#PresetEditBar { background:#eff6ff; border-bottom:1px solid #dbeafe; }"
+            "QLabel#PresetEditLabel { color:#1e40af; font-size:12.5px; font-weight:600; }")
+        bar.setVisible(False)
+        h = QtWidgets.QHBoxLayout(bar)
+        h.setContentsMargins(26, 7, 20, 7)
+        h.setSpacing(8)
+        self.edit_label = QtWidgets.QLabel("")
+        self.edit_label.setObjectName("PresetEditLabel")
+        h.addWidget(self.edit_label)
+        h.addStretch(1)
+        self.btn_preset_save = QtWidgets.QPushButton("保存")
+        self.btn_preset_save.setObjectName("Primary")
+        self.btn_preset_save.clicked.connect(self.save_preset_edit)
+        self.btn_preset_save_as = QtWidgets.QPushButton("另存为…")
+        self.btn_preset_save_as.clicked.connect(self.save_preset_as)
+        self.btn_preset_cancel = QtWidgets.QPushButton("取消编辑")
+        self.btn_preset_cancel.setObjectName("Ghost")
+        self.btn_preset_cancel.clicked.connect(self.cancel_preset_edit)
+        h.addWidget(self.btn_preset_save)
+        h.addWidget(self.btn_preset_save_as)
+        h.addWidget(self.btn_preset_cancel)
+        return bar
+
+    def _update_edit_bar(self):
+        if not hasattr(self, "edit_bar"):
             return
+        name = getattr(self, "_preset_edit_name", None)
+        if not name:
+            self.edit_bar.setVisible(False)
+            return
+        state = "未保存" if self._preset_edit_dirty else "已保存"
+        self.edit_label.setText(f"正在编辑预设：{name}（{state}）")
+        self.edit_bar.setVisible(True)
+
+    def _mark_preset_dirty(self, *_args):
+        if self._preset_edit_name and not self._preset_edit_dirty:
+            self._preset_edit_dirty = True
+            self._update_edit_bar()
+
+    def _clear_preset_edit_state(self):
+        self._preset_edit_name = None
+        self._preset_edit_backup = None
+        self._preset_edit_dirty = False
+        self._update_edit_bar()
+
+    def _load_cfg_into_workspace(self, cfg):
+        """把一份完整配置装回 8 个参数页（不弹确认框）。"""
+        self.cfg = copy.deepcopy(cfg or {})
+        self.cfg["project.workdir"] = self._md_root()
+        self.pages = build_pages(self.cfg)
+        self._wire_pages()
+        for i, (pid, _lbl) in enumerate(NAV[:len(schema.ALL_PAGES)]):
+            old = self.stack.widget(i)
+            self.stack.removeWidget(old)
+            if old is not None:
+                old.deleteLater()
+            self.stack.insertWidget(i, self._scroll(self.pages[pid]))
+        row = getattr(self, "_nav_index", {}).get("p1", 0)
+        self.nav.setCurrentRow(row)
+        self._switch(row)
+        return self.cfg
+
+    def apply_preset(self, name):
+        """套用预设：先确认，再加载到界面；不写 config.yaml。"""
+        preset = preset_store.get(name)
+        if preset is None:
+            return
+        if self._preset_edit_name:
+            r = QtWidgets.QMessageBox.question(
+                self, "正在编辑预设",
+                f"当前正在编辑「{self._preset_edit_name}」。\n"
+                f"套用「{name}」会退出编辑并丢弃未保存的修改。\n\n继续吗？",
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No)
+            if r != QtWidgets.QMessageBox.Yes:
+                return
+        if preset.is_overlay:
+            what = (f"将覆盖该模板列出的 {len(preset.overrides)} 项参数和条件表，"
+                    "其余参数沿用当前工作区。")
+        else:
+            what = "将覆盖全部参数和两张表，套用结果与保存时完全一致。"
+        try:
+            after = preset_store.resolve(preset, self.collect())
+            checks = config_io.validate(after)
+            n_err = sum(1 for lv, _k, _m in checks if lv == "error")
+            n_warn = sum(1 for lv, _k, _m in checks if lv == "warn")
+            if n_err:
+                what += f"\n注意：套用后仍有 {n_err} 项错误，开始运行前会被拦截。"
+            elif n_warn:
+                what += f"\n注意：套用后有 {n_warn} 项提醒，开始运行时会二次确认。"
+        except Exception:
+            pass
         if QtWidgets.QMessageBox.question(
                 self, f"套用预设「{name}」",
-                (preset.get("desc", "") + "\n\n这会覆盖当前的参数与压强条件表，"
-                 "但不会改动已经写好的 config.yaml，直到你点「开始运行」。\n\n确定套用吗？"),
+                (preset.description + "\n\n" if preset.description else "")
+                + what + "\n不会改动已经写好的 config.yaml，直到你点「开始运行」。\n\n确定套用吗？",
                 QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No
         ) != QtWidgets.QMessageBox.Yes:
             return
-        self.cfg.update(preset.get("overrides", {}))
-        if preset.get("pressure_rows") is not None:
-            self.cfg["pressure_conditions"] = [dict(r) for r in preset["pressure_rows"]]
-        if preset.get("dist_rows") is not None:
-            self.cfg["dist_pairs"] = [dict(r) for r in preset["dist_rows"]]
-        self.pages = build_pages(self.cfg)
-        for i, (pid, _lbl) in enumerate(NAV[:len(schema.ALL_PAGES)]):
-            self.stack.removeWidget(self.stack.widget(i))
-            self.stack.insertWidget(i, self._scroll(self.pages[pid]))
-        self.nav.setCurrentRow(0)
+        self._clear_preset_edit_state()
+        if not self._apply_preset_data(name):
+            return
         cfg = self._refresh_validation()
+        try:
+            total_ns = config_io.estimate(cfg).get("total_ns", 0)
+        except Exception:
+            total_ns = 0
         self.monitor.append_log(
-            f"[预设] 已套用「{name}」：{len(cfg.get('pressure_conditions', []))} 个压强条件 × "
-            f"{cfg.get('run.replicas')} 重复，每条 {cfg.get('prod.time')} ns。"
+            f"[预设] 已套用「{name}」：{len(cfg.get('pressure_conditions', []))} 个条件 × "
+            f"{cfg.get('run.replicas')} 重复 = 共 {total_ns:.6g} ns。"
             f"\n[预设] 点「开始运行」才会真正写进执行层。")
 
+    def _apply_preset_data(self, name):
+        """真正套用预设（不弹确认框），供按钮与测试共用。"""
+        preset = preset_store.get(name)
+        if preset is None:
+            return False
+        cfg = preset_store.resolve(preset, self.collect())
+        self._load_cfg_into_workspace(cfg)
+        return True
+
+    def save_current_preset(self):
+        cfg = self.collect()
+        default = preset_store.unique_name(
+            "我的预设_" + time.strftime("%Y%m%d_%H%M"), set(preset_store.all_names()))
+        dlg = PresetNameDialog(self, "保存当前参数为预设", default, "")
+        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        name, desc = dlg.values()
+        existing = preset_store.get(name)
+        overwrite = False
+        if existing:
+            if existing.builtin:
+                QtWidgets.QMessageBox.warning(
+                    self, "名称已被占用", f"「{name}」是内置预设名称，请换一个名称。")
+                return
+            r = QtWidgets.QMessageBox.question(
+                self, "覆盖预设",
+                f"已经有一个名为「{name}」的预设。\n覆盖它的参数和说明吗？",
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No)
+            if r != QtWidgets.QMessageBox.Yes:
+                return
+            overwrite = True
+        try:
+            preset_store.save_from_config(name, desc, cfg, overwrite=overwrite)
+        except Exception as e:
+            QtWidgets.QMessageBox.warning(self, "保存预设失败", str(e))
+            return
+        self._rebuild_preset_menus()
+        self.monitor.append_log(f"[预设] 已保存「{name}」；config.yaml 未改动。")
+        QtWidgets.QMessageBox.information(
+            self, "已保存", f"预设「{name}」已保存。\n\n它只改预设文件，不会改动 config.yaml。")
+
+    def open_preset_manager(self):
+        dlg = PresetManagerDialog(self, self.collect())
+        dlg.exec_()
+        self._rebuild_preset_menus()
+        if dlg.result_action == "apply" and dlg.result_name:
+            self.apply_preset(dlg.result_name)
+        elif dlg.result_action == "edit" and dlg.result_name:
+            self.enter_preset_edit(dlg.result_name)
+
+    def enter_preset_edit(self, name):
+        preset = preset_store.get(name)
+        if preset is None:
+            return
+        if preset.builtin:
+            default = preset_store.unique_name(
+                name + " 副本", set(preset_store.all_names()))
+            dlg = PresetNameDialog(
+                self, "内置预设只读，先复制一份", default, preset.description)
+            if dlg.exec_() != QtWidgets.QDialog.Accepted:
+                return
+            new_name, _desc = dlg.values()
+            try:
+                preset = preset_store.duplicate(name, new_name, self.collect())
+            except Exception as e:
+                QtWidgets.QMessageBox.warning(self, "复制失败", str(e))
+                return
+            name = preset.name
+        r = QtWidgets.QMessageBox.question(
+            self, "进入预设编辑",
+            f"会把「{name}」的参数加载到 8 个页面。\n"
+            "当前页面未保存的修改会被替换；点「取消编辑」可以恢复。\n\n继续吗？",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.Yes)
+        if r != QtWidgets.QMessageBox.Yes:
+            return
+        backup = copy.deepcopy(self.collect())
+        if not self._apply_preset_data(name):
+            return
+        self._preset_edit_name = name
+        self._preset_edit_backup = backup
+        self._preset_edit_dirty = False
+        self._update_edit_bar()
+        self.goto("p1")
+        self.monitor.append_log(f"[预设] 正在编辑「{name}」；保存只写预设文件。")
+
+    def save_preset_edit(self):
+        name = self._preset_edit_name
+        if not name:
+            return True
+        cfg = self.collect()
+        try:
+            p = preset_store.update(name, cfg)
+        except Exception as e:
+            QtWidgets.QMessageBox.warning(self, "保存预设失败", str(e))
+            return False
+        self._preset_edit_name = p.name
+        self._preset_edit_dirty = False
+        self._preset_edit_backup = copy.deepcopy(cfg)
+        self._rebuild_preset_menus()
+        self._update_edit_bar()
+        self.statusBar().showMessage(f"预设「{p.name}」已保存", 4000)
+        self.monitor.append_log(f"[预设] 已保存「{p.name}」；config.yaml 未改动。")
+        return True
+
+    def save_preset_as(self):
+        old = self._preset_edit_name
+        if not old:
+            return
+        default = preset_store.unique_name(
+            old + " 副本", set(preset_store.all_names()))
+        dlg = PresetNameDialog(self, "另存为预设", default, "")
+        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        name, desc = dlg.values()
+        try:
+            p = preset_store.save_from_config(name, desc, self.collect(),
+                                              overwrite=False)
+        except Exception as e:
+            QtWidgets.QMessageBox.warning(self, "另存失败", str(e))
+            return
+        self._preset_edit_name = p.name
+        self._preset_edit_dirty = False
+        self._preset_edit_backup = copy.deepcopy(self.collect())
+        self._rebuild_preset_menus()
+        self._update_edit_bar()
+        self.monitor.append_log(f"[预设] 已另存为「{p.name}」。")
+
+    def cancel_preset_edit(self):
+        name = self._preset_edit_name
+        if not name:
+            return
+        if self._preset_edit_dirty:
+            r = QtWidgets.QMessageBox.question(
+                self, "取消编辑",
+                f"「{name}」有未保存的修改。\n放弃修改并恢复进入编辑前的参数吗？",
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No)
+            if r != QtWidgets.QMessageBox.Yes:
+                return
+        backup = self._preset_edit_backup
+        if backup is not None:
+            self._load_cfg_into_workspace(backup)
+            self._refresh_validation()
+        self._clear_preset_edit_state()
+        self.monitor.append_log(f"[预设] 已取消编辑「{name}」，恢复进入编辑前的参数。")
+
+    def _prompt_edit_run(self):
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("正在编辑预设")
+        box.setIcon(QtWidgets.QMessageBox.Question)
+        box.setText(f"当前正在编辑「{self._preset_edit_name}」。\n开始运行前要先保存预设吗？")
+        b_save = box.addButton("保存预设并运行", QtWidgets.QMessageBox.AcceptRole)
+        b_discard = box.addButton("不保存直接运行", QtWidgets.QMessageBox.ActionRole)
+        box.addButton("取消", QtWidgets.QMessageBox.RejectRole)
+        box.setDefaultButton(b_save)
+        box.exec_()
+        clicked = box.clickedButton()
+        if clicked is b_save:
+            return "save"
+        if clicked is b_discard:
+            return "discard"
+        return "cancel"
+
     def _scroll(self, w):
-        sc = QtWidgets.QScrollArea(); sc.setWidgetResizable(True)
+        """内容区：统一留白，禁止横向滚动（避免说明文字被裁到屏幕外）。"""
+        sc = QtWidgets.QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QtWidgets.QFrame.NoFrame)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QtWidgets.QWidget()
         il = QtWidgets.QVBoxLayout(inner)
-        il.setContentsMargins(22, 18, 22, 22)
+        il.setContentsMargins(30, 24, 30, 30)
+        il.setSpacing(0)
         il.addWidget(w)
+        il.addStretch(1)
         sc.setWidget(inner)
         return sc
 
     def _switch(self, row):
-        self.stack.setCurrentIndex(row)
+        it = self.nav.item(row)
+        if it is None:
+            return
+        idx = it.data(Qt.UserRole)
+        if idx is None:      # 分组小标题，不可选
+            return
+        idx = int(idx)
+        self.stack.setCurrentIndex(idx)
+        # 运行监控页本身就有「开始运行」，顶部不再重复一个
+        if hasattr(self, "btn_run_top"):
+            self.btn_run_top.setVisible(idx != len(schema.ALL_PAGES))
+        title = self._page_title(idx)
+        self.crumb.setText(
+            f"{APP_NAME}&nbsp;&nbsp;<span style='color:#cbd5e1'>/</span>&nbsp;&nbsp;"
+            f"<b>{title}</b>")
+        # 进入「结果与报告」时自动刷新一次：自动收尾生成的新报告/图片/CSV
+        # 不需要用户再手动点「刷新清单」。
+        if idx == len(schema.ALL_PAGES) + 1:
+            self._refresh_results()
 
     # ---------------------------------------------------------- 配置收集
     def collect(self):
@@ -250,10 +799,24 @@ class MainWindow(QtWidgets.QMainWindow):
         cfg = self.collect()
         self.cfg = cfg
         res = config_io.validate(cfg)
-        self.val.show_results(res)
+        self._last_validation = res
+        # 校验结果只显示两处小徽标（顶部 + 左下角），不再占页面高度
+        for badge in (getattr(self, "val_badge", None),
+                      getattr(self, "status_badge", None)):
+            if badge is not None:
+                badge.set_results(res)
         n_err = sum(1 for lv, _, _ in res if lv == "error")
         n_warn = sum(1 for lv, _, _ in res if lv == "warn")
-        self.monitor.append_log(f"[校验] 错误 {n_err} 项，警告 {n_warn} 项")
+        if hasattr(self, "lbl_status_proj"):
+            try:
+                e = config_io.estimate(cfg)
+                self.lbl_status_proj.setText(
+                    f"项目 {cfg.get('project.name', '')}　·　"
+                    f"{e['n_conditions']} 条件 × {e['replicas']} 重复 = {e['n_runs']} 条轨迹　·　"
+                    f"共 {e['total_ns']:.0f} ns")
+            except Exception:
+                self.lbl_status_proj.setText("")
+        self.monitor.append_log(f"[校验] 错误 {n_err} 项，提醒 {n_warn} 项")
         # 更新结果页列名
         names = [str(r.get("tag", f"条件{i+1}")) for i, r in enumerate(cfg.get("pressure_conditions", []))]
         self.result.set_conditions(names)
@@ -266,7 +829,8 @@ class MainWindow(QtWidgets.QMainWindow):
         conds = cfg.get("pressure_conditions", []) or []
         for cond in conds:
             for rep in range(1, reps + 1):
-                rows.append({"cond": f"{cond.get('tag','')} ({cond.get('ref_p','')} bar)",
+                rows.append({"cond": _condition_text(cond),
+                             "kind": _kind_text(cond),
                              "rep": f"#{rep}", "status": "待运行",
                              "progress": "—", "speed": "—", "eta": "—"})
         self.task_rows = rows
@@ -282,7 +846,7 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.critical(self, "导入失败", str(e)); return
         # 迁移友好：在别人机器上导出的配置，工作目录在本机多半不存在，
         # 直接自动改回本机项目根目录，免得跑到一半才发现路径错了。
-        root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        root = runtime.project_root()
         wd = str(self.cfg.get("project.workdir") or "").strip()
         if not os.path.isdir(wd):
             self.cfg["project.workdir"] = root
@@ -306,14 +870,18 @@ class MainWindow(QtWidgets.QMainWindow):
         while self.stack.count():
             w = self.stack.widget(0); self.stack.removeWidget(w)
         self.pages = build_pages(self.cfg)
+        self._wire_pages()
         for pid, _ in NAV[:len(schema.ALL_PAGES)]:
             self.stack.addWidget(self._scroll(self.pages[pid]))
         self.stack.addWidget(self.monitor)
         self.stack.addWidget(self._scroll(self.result))
+        row = getattr(self, "_nav_index", {}).get("p1", 0)
+        self.nav.setCurrentRow(row)
+        self._switch(row)
 
     # ---------------------------------------------------------- 运行
     def _md_root(self):
-        return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        return runtime.project_root()
 
     def _build_task_rows(self):
         """按 run_meta.json 重建监控页任务表（rep 外层、条件内层，与 status 输出一致）"""
@@ -322,7 +890,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if meta:
             for rep in range(1, int(meta.get("replicas", 1)) + 1):
                 for c in meta.get("conditions", []):
-                    rows.append({"cond": f"{c.get('label') or c.get('slug')} ({c.get('ref_p')} bar)",
+                    rows.append({"cond": _condition_text(c),
+                                 "kind": _kind_text(c),
                                  "rep": f"#{rep}", "status": "待运行",
                                  "progress": "—", "speed": "—", "eta": "—"})
         self.task_rows = rows
@@ -349,17 +918,39 @@ class MainWindow(QtWidgets.QMainWindow):
             self.monitor.append_log("[提示] 检测到已有历史轨迹，点「开始运行」可继续未完成的部分")
 
     def start_run(self):
+        if self._preset_edit_name:
+            choice = self._prompt_edit_run()
+            if choice == "cancel":
+                return
+            if choice == "save":
+                if not self.save_preset_edit():
+                    return
+            self._clear_preset_edit_state()
         cfg = self._refresh_validation()
-        errs = [m for lv, _, m in config_io.validate(cfg) if lv == "error"]
+        checks = config_io.validate(cfg)
+        errs = [m for lv, _, m in checks if lv == "error"]
+        warns = [m for lv, _, m in checks if lv == "warn"]
         if errs:
-            QtWidgets.QMessageBox.warning(self, "参数有误",
-                "存在下列错误，无法开始运行：\n\n" + "\n".join("• " + e for e in errs[:8]))
+            QtWidgets.QMessageBox.warning(
+                self, "参数有误",
+                "存在下列错误，无法开始运行：\n\n" + "\n".join("• " + e for e in errs[:8])
+                + "\n\n点左下角「参数校验」可看完整明细。")
             return
+        if warns:
+            r = QtWidgets.QMessageBox.question(
+                self, "有 %d 项提醒" % len(warns),
+                "参数可以运行，但有 %d 项提醒：\n\n%s\n\n仍要开始运行吗？"
+                % (len(warns), "\n".join("• " + w for w in warns[:5])
+                   + ("\n…" if len(warns) > 5 else "")),
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.Yes)
+            if r != QtWidgets.QMessageBox.Yes:
+                return
 
-        path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "config.yaml"))
+        path = runtime.config_path()
         config_io.save(cfg, path)
         self.current_cfg_path = path
-        self.nav.setCurrentRow(len(schema.ALL_PAGES) + 0)
+        self.goto("p7")
 
         self.monitor.log.clear()
         self.monitor.append_log(f"[配置] 已保存 {path}")
@@ -407,6 +998,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self._poll()
 
     def stop_run(self):
+        r = QtWidgets.QMessageBox.question(
+            self, "停止计算",
+            "确定要停止当前计算吗？\n\n"
+            "停止后会先写下检查点，下次点「开始运行」可从断点续跑。\n"
+            "取消则保持当前运行状态。",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if r != QtWidgets.QMessageBox.Yes:
+            self.monitor.append_log("[停止] 已取消，未执行停止操作")
+            return
         if self.timer:
             self.timer.stop()
         code, out = md_bridge.stop()
@@ -434,27 +1035,75 @@ class MainWindow(QtWidgets.QMainWindow):
         eng = st.get("engine", "stopped")
         self.monitor.lbl_status.setText(
             {"running": "运行中…", "paused": "已暂停", "stopped": "已停止"}.get(eng, eng))
-        self.monitor.lbl_dev.setText(self._device_line(st))
-        self.monitor.lbl_dev.setToolTip(((st.get("gpu") or {}).get("detail") or ""))
+        if paths.is_historical():
+            self.monitor.lbl_batch.setText("批次：历史 · %s" % paths.active_id())
+        else:
+            self.monitor.lbl_batch.setText("批次：当前工作区（实时）")
+        dev, dev_sub = self._device_parts(st)
+        self.monitor.lbl_dev.setText(dev)
+        if hasattr(self.monitor, "lbl_dev_sub"):
+            self.monitor.lbl_dev_sub.setText(dev_sub)
+        self.monitor.lbl_dev.setToolTip(((st.get("gpu") or {}).get("detail") or dev_sub))
 
         for i, t in enumerate(tasks):
-            spd = f"{t['speed']:.1f} ns/d" if t.get("speed") else "—"
+            spd = f"{t['speed']:.1f} ns/d" if t.get("speed") else (
+                "测速中" if t.get("state") == "running" else "—")
+            eq = t.get("equil")
+            if t["state"] == "equilibration" and eq:
+                # 预平衡阶段生产进度必然是 0，显示 NVT/NPT 的 ps 才有意义
+                prog = f"{eq['phase']} {eq['ps']:.0f} / {eq['total_ps']:.0f} ps"
+            else:
+                prog = f"{t['ns']:.2f} / {t['total_ns']:g} ns"
             self.monitor.update_task(
                 i,
-                cond=f"{t['label']} ({t['ref_p']} bar)",
+                cond=t.get("cond") or t.get("label") or t.get("slug") or "",
+                kind=_KIND_CN.get(t.get("kind"), t.get("kind") or "—"),
                 rep=f"#{t['rep']}",
                 status=self._STATE_CN.get(t["state"], t["state"]),
-                progress=f"{t['ns']:.2f} / {t['total_ns']:g} ns",
+                progress=prog,
                 speed=spd,
-                eta=t.get("eta_text", "—"))
+                eta=(t.get("eta_text", "—") if t.get("speed") or t.get("state") != "running"
+                     else "测速中"))
+
+        force_tasks = [t for t in tasks if t.get("kind") == "constant_force"]
+        if force_tasks:
+            n_done = sum(1 for t in force_tasks if t.get("state") == "done")
+            active = [t for t in force_tasks if t.get("state") in ("running", "equilibration")]
+            cur = active[0] if active else (force_tasks[0] if len(force_tasks) == n_done else None)
+            if cur is not None:
+                self.monitor.lbl_force.setText(
+                    "力扫描：当前 %.4g pN（%s） · 已完成 %d/%d 条" % (
+                        float(cur.get("force_pN") or 0),
+                        cur.get("cond") or cur.get("label") or "",
+                        n_done, len(force_tasks)))
+            else:
+                self.monitor.lbl_force.setText(
+                    "力扫描：已完成 %d/%d 条" % (n_done, len(force_tasks)))
+        else:
+            self.monitor.lbl_force.setText("力扫描：本批次没有恒力条件")
 
         s = st.get("summary", {})
-        self.monitor.prog.setValue(int(s.get("pct", 0)))
+        pct = int(s.get("pct", 0))
+        self.monitor.prog.setValue(pct)
+        if hasattr(self.monitor, "tile_prog"):
+            self.monitor.tile_prog.set_value(f"{pct}%",
+                                             f"{s.get('total_ns_done', 0):.1f} / "
+                                             f"{s.get('total_ns_all', 0):g} ns")
+        if hasattr(self.monitor, "tile_state"):
+            self.monitor.tile_state.set_sub(
+                f"{s.get('n_done', 0)} / {s.get('n_total', 0)} 条完成")
+        if hasattr(self.monitor, "tile_time"):
+            done_all = (s.get("n_total") or 0) and s.get("n_done", 0) >= s["n_total"]
+            self.monitor.tile_time.set_value(
+                "已完成" if done_all else (s.get("remain_text") or "—"),
+                ("全部轨迹跑完" if done_all else
+                 "已运行 " + (s.get("elapsed_text") or "0 分")))
         extra = f"   合计 {s['speed_sum_ns_day']} ns/d" if s.get("speed_sum_ns_day") else ""
         self.monitor.lbl_prog_val.setText(
             f"{s.get('total_ns_done', 0):.1f}/{s.get('total_ns_all', 0):g} ns "
             f"({s.get('pct', 0):.1f}%){extra}")
         self.monitor.lbl_time.setText(self._time_line(st))
+        self.monitor.lbl_time.setToolTip(self._time_tooltip(st))
 
         self._tail_logs(st)
 
@@ -482,19 +1131,27 @@ class MainWindow(QtWidgets.QMainWindow):
             self.monitor.lbl_status.setText("已完成")
 
     @staticmethod
-    def _device_line(st):
-        """监控页那一行「设备: …」：CPU / GPU 型号 + 利用率 + 显存。"""
+    def _device_parts(st):
+        """把 GPU 状态拆成「大数字 + 副标题」，给监控页的统计块用。"""
         g = st.get("gpu") or {}
         if not (g.get("available") or g.get("gmx")):
-            return "设备: 未检测"
+            return "未检测", "CPU / GPU 未识别"
         if not g.get("available"):
-            return "设备: CPU（不用 GPU）"
-        txt = f"设备: GPU {g.get('device', '')}".strip()
+            return "CPU", "不使用 GPU（CPU 模式）"
+        name = str(g.get("device") or "GPU")
         u = g.get("usage")
         if u:
-            txt += (f" · 利用率 {u['util_pct']:.0f}%"
-                    f" · 显存 {u['mem_used_mb'] / 1024:.1f}/{u['mem_total_mb'] / 1024:.1f} GB")
-        return txt
+            sub = (f"利用率 {u['util_pct']:.0f}% · "
+                   f"显存 {u['mem_used_mb'] / 1024:.1f}/{u['mem_total_mb'] / 1024:.1f} GB")
+        else:
+            sub = "CUDA 已启用"
+        return name, sub
+
+    @staticmethod
+    def _device_line(st):
+        """监控页那一行「设备: …」：CPU / GPU 型号 + 利用率 + 显存。"""
+        dev, sub = MainWindow._device_parts(st)
+        return (dev + " · " + sub) if sub else dev
 
     @staticmethod
     def _human_dur(sec):
@@ -521,11 +1178,11 @@ class MainWindow(QtWidgets.QMainWindow):
         complete = total > 0 and done >= total
         bits = []
         if complete:
-            bits.append("✅ 全部完成")
+            bits.append("✓ 全部完成")
         elif eng == "paused":
-            bits.append("⏸ 已暂停")
+            bits.append("‖ 已暂停")
         elif eng == "stopped" and (s.get("total_ns_done") or 0) > 0:
-            bits.append("⏹ 已停止")
+            bits.append("■ 已停止")
 
         if (s.get("elapsed_s") or 0) > 0:
             bits.append(f"已运行 {s.get('elapsed_text', '—')}")
@@ -536,12 +1193,33 @@ class MainWindow(QtWidgets.QMainWindow):
 
         if not complete:
             if s.get("remain_text", "—") != "—":
-                bits.append(f"预计剩余 {s['remain_text']}")
+                short = s.get("estimate_breakdown_short") or ""
+                bits.append(f"预计剩余 {s['remain_text']}" + (f"（{short}）" if short else ""))
                 if eng == "running" and s.get("eta_text", "—") != "—":
                     bits.append(f"预计 {s['eta_text']} 完成")
+                if s.get("estimate_phase") in ("system", "em", "equil") and s.get("estimate_note"):
+                    bits.append(s["estimate_note"])
             elif eng == "running":
-                bits.append("预计剩余 正在测速…")
+                bits.append("预计剩余 正在估算…")
         return " · ".join(bits)
+
+    def _time_tooltip(self, st):
+        """把全流程估算的明细放进鼠标悬停提示。"""
+        s = st.get("summary", {}) or {}
+        bd = s.get("estimate_breakdown") or {}
+        if not bd:
+            return "「预计剩余」目前还没有足够信息估算；开始运行后会自动更新。"
+        lines = ["「预计剩余」= 建模/EM + NVT/NPT 预平衡 + 生产轨迹的合计值："]
+        lines.append(f"· 建模 / 能量最小化：{self._human_dur(bd.get('system_s', 0))}")
+        lines.append(f"· NVT/NPT 预平衡：{self._human_dur(bd.get('equil_s', 0))}")
+        lines.append(f"· 生产轨迹：{self._human_dur(bd.get('prod_s', 0))}")
+        lines.append(f"· 合计：{self._human_dur(bd.get('total_s', 0))}")
+        if s.get("estimate_note"):
+            lines.append("")
+            lines.append(s["estimate_note"])
+        lines.append("")
+        lines.append("生产阶段会按实测 ns/day 自动修正；暂停/续跑后会重新计算。")
+        return "\n".join(lines)
 
     def _tail_logs(self, st):
         """把每条轨迹新增的日志行推到监控页"""
@@ -562,7 +1240,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     pos = 0
                 if size == pos:
                     continue
-                with open(p, errors="replace") as f:
+                with open(p, encoding="utf-8", errors="replace") as f:
                     f.seek(pos)
                     chunk = f.read()
                 self._logpos[key] = size
@@ -574,11 +1252,23 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---------------------------------------------------------- 分析 / 导出
     def _refresh_results(self):
-        """把 05_analysis / 06_figures / 07_report 里已有的结果刷到第 8 页。"""
+        """把当前批次（或历史批次）的分析结果刷到第 8 页。"""
+        try:
+            self.result.set_batches(paths.list_batches(), paths.active_id())
+        except Exception:
+            pass
         d = exporters.data_dir()
         tags = exporters.analysis_tags()
         self.result.set_conditions(tags or [])
         self.result.charts.refresh(d, tags)
+
+        # 先展示实际批次来源；即使还没跑分析，也要让用户知道当前结果属于哪一批。
+        try:
+            _, provenance = report_mod.actual_summary(d, current_engine=self.collect())
+            self.result.set_provenance(provenance)
+        except Exception:
+            self.result.set_provenance({
+                "状态": "读取 run_meta / manifest 失败；请检查 04_md 与 02_structure"})
 
         # 关键数字总览
         try:
@@ -588,6 +1278,10 @@ class MainWindow(QtWidgets.QMainWindow):
         brief = (f"已分析 {len(tags)} 条轨迹：{'、'.join(tags)}　（数据目录 05_analysis/data）"
                  if tags else "")
         self.result.set_overview(rows, brief)
+        try:
+            self.result.set_extras(self._extras_rows(tags))
+        except Exception:
+            self.result.set_extras([])
 
         # 交付物清单 + 报告预览
         try:
@@ -682,31 +1376,43 @@ class MainWindow(QtWidgets.QMainWindow):
                 and self._ana.state() != QtCore.QProcess.NotRunning)
 
     def rebuild_system(self):
-        """按当前界面参数重建 03_system（幂等：参数没变直接跳过）。"""
+        """按当前界面参数重建 03_system（默认按需；可选强制从零重建）。"""
         if self._busy():
             QtWidgets.QMessageBox.information(self, "有任务在跑", "先等当前任务结束。")
+            return
+        st = md_bridge.status() or {}
+        if st.get("engine") in ("running", "paused"):
+            QtWidgets.QMessageBox.information(
+                self, "有计算在跑",
+                "检测到后台还有计算任务正在运行或暂停。\n\n"
+                "请先点「停止」并等它写完检查点，再执行「重建任务」。\n"
+                "这样不会把正在使用的轨迹归档掉。")
             return
         cfg = self._refresh_validation()
         if self._boot_loaded is not None:
             config_io.save(cfg, self.current_cfg_path)
             md_bridge.sync_config(self.current_cfg_path)
         box = QtWidgets.QMessageBox(self)
-        box.setWindowTitle("重建体系")
+        box.setWindowTitle(safe_title("重建任务"))
         box.setIcon(QtWidgets.QMessageBox.Question)
-        box.setText("按当前界面参数重建分子体系？")
+        box.setText("用当前界面参数重建分子体系？")
         box.setInformativeText(
             "会依次执行：建模 → 拓扑 → 加盒 → 溶剂化 → 加离子 → 能量最小化。\n\n"
-            "「强制重建」＝ 先归档已有的 04_md/rep* 轨迹，从头重来。\n"
-            "「按需重建」＝ 参数没变就直接跳过，参数变了才重建（推荐）。")
-        btn_force = box.addButton("强制重建", QtWidgets.QMessageBox.YesRole)
-        btn_auto = box.addButton("按需重建（推荐）", QtWidgets.QMessageBox.NoRole)
+            "默认会自动判断：\n"
+            "· 参数没变：直接跳过，不重复建模；\n"
+            "· 体系参数变了：自动归档旧轨迹，按新参数重建并从头计算；\n"
+            "· 只改了 EM 参数：只重跑能量最小化，保留已有轨迹。\n\n"
+            "如果参数没变但你想从零重跑，勾选下面的“强制从零重建”。")
+        force_box = QtWidgets.QCheckBox("强制从零重建（归档现有轨迹，慎用）")
+        box.setCheckBox(force_box)
+        btn_go = box.addButton("开始重建", QtWidgets.QMessageBox.YesRole)
         box.addButton("取消", QtWidgets.QMessageBox.RejectRole)
         box.exec_()
         clicked = box.clickedButton()
-        if clicked is not btn_force and clicked is not btn_auto:
+        if clicked is not btn_go:
             self.monitor.append_log("[体系] 已取消，未做任何改动。")
             return
-        force = (clicked is btn_force)
+        force = force_box.isChecked()
         self.nav.setCurrentRow(len(schema.ALL_PAGES))
         cmd = exporters.build_system_command(force=force)
         self.monitor.append_log("[体系] " + " ".join(cmd))
@@ -726,7 +1432,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         lines = []
         for c in res.get("checks", []):
-            mark = "✓" if c["pass"] else "✗"
+            mark = "✓" if c["pass"] else "×"
             self.monitor.append_log(
                 f"[检查] {mark} {c['name']}: {c['value']:g} {c.get('unit','')}"
                 f"（期望 {c['want']}；{c.get('note','')}）")
@@ -735,7 +1441,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ok = res.get("ok")
         self.monitor.append_log("[检查] 结论：" + ("正常，可以继续" if ok else "有项目超出范围"))
         box = QtWidgets.QMessageBox(self)
-        box.setWindowTitle("平衡质量检查")
+        box.setWindowTitle(safe_title("平衡质量检查"))
         box.setIcon(QtWidgets.QMessageBox.Information if ok
                     else QtWidgets.QMessageBox.Warning)
         box.setText("平衡正常 ✓" if ok else "有项目超出合理范围 ⚠")
@@ -775,13 +1481,194 @@ class MainWindow(QtWidgets.QMainWindow):
         if cb is not None:
             cb(code)
             return
+        report_path = self._auto_write_report() if code == 0 else None
         self._refresh_results()
         if code == 0:
             self.monitor.append_log("[分析] 完成，结果已写入 05_analysis/data")
+            msg = "结果已写入 05_analysis/data，第 8 页表格已更新。"
+            if report_path:
+                msg += f"\n\n分析报告已自动生成：\n{report_path}"
             QtWidgets.QMessageBox.information(
-                self, "分析完成", "结果已写入 05_analysis/data，第 8 页表格已更新。")
+                self, "分析完成", msg)
         else:
             self.monitor.append_log(f"[分析] 结束，但有失败（退出码 {code}），请看上方日志")
+
+    def _auto_write_report(self):
+        """分析完成后自动生成报告（不再要求用户再点一次「生成分析报告」）。"""
+        try:
+            if not exporters.analysis_tags():
+                return None
+            cfg = self._refresh_validation()
+            eng0 = config_io.to_engine(cfg)
+            adir = os.path.join(cfg.get("project.workdir") or ".", "05_analysis", "data")
+            proj, summary = report_mod.actual_summary(adir, current_engine=eng0)
+            out = os.path.join(cfg.get("project.workdir") or ".", "07_report",
+                               f"{proj}_分析报告_{time.strftime('%Y%m%d_%H%M%S')}.md")
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            report_mod.build_report(adir, summary, out, title=f"{proj} · 分子动力学模拟分析报告")
+            self.monitor.append_log(f"[报告] 已自动生成 {out}")
+            return out
+        except Exception as ex:
+            self.monitor.append_log(f"[报告] 自动生成失败：{ex}")
+            return None
+
+    def _extras_rows(self, tags):
+        import pandas as pd
+        d = exporters.data_dir()
+        rows = []
+        for t in tags or []:
+            r = {"tag": t, "hbond": "—", "salt": "—", "cluster": "—", "estat": "—"}
+            p = os.path.join(d, t + "_hbond_perframe.csv")
+            if os.path.exists(p):
+                try:
+                    r["hbond"] = "%.2f" % pd.read_csv(p)["n_hbond"].mean()
+                except Exception:
+                    pass
+            p = os.path.join(d, t + "_saltbridge_perframe.csv")
+            if os.path.exists(p):
+                try:
+                    r["salt"] = "%.2f" % pd.read_csv(p)["n_saltbridge"].mean()
+                except Exception:
+                    pass
+            p = os.path.join(d, t + "_cluster_summary.csv")
+            if os.path.exists(p):
+                try:
+                    r["cluster"] = "%d 簇" % len(pd.read_csv(p))
+                except Exception:
+                    pass
+            p = os.path.join(d, t + "_electrostatics_perres.csv")
+            if os.path.exists(p):
+                try:
+                    v = pd.read_csv(p)["potential_kcal_mol_e"]
+                    r["estat"] = "%.2f–%.2f" % (v.min(), v.max())
+                except Exception:
+                    pass
+            rows.append(r)
+        return rows
+
+    def switch_batch(self, run_id):
+        paths.set_batch(run_id or None)
+        self._refresh_results()
+        self.monitor.append_log("[批次] 切换到 %s" % (run_id or "当前工作区"))
+
+    def do_archive_batch(self):
+        if paths.is_historical():
+            QtWidgets.QMessageBox.information(
+                self, "当前在看历史批次",
+                "请先切换到「当前工作区」，再归档。")
+            return
+        label = str(self._refresh_validation().get("run.label", "") or "").strip()
+        try:
+            tools = os.path.join(md_bridge.root(), "tools")
+            if tools not in sys.path:
+                sys.path.insert(0, tools)
+            import runstore
+            m = runstore.archive(md_bridge.root(), label=label,
+                                 note="界面归档", clear=False)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "归档失败", str(e))
+            return
+        self.monitor.append_log("[批次] 已归档 %s" % m.get("run_id"))
+        self._refresh_results()
+        QtWidgets.QMessageBox.information(
+            self, "已归档", "批次 %s 已保存到 runs/。\n当前结果没有删除。"
+            % m.get("run_id"))
+
+    def do_new_batch(self):
+        if paths.is_historical():
+            QtWidgets.QMessageBox.information(self, "先切回当前工作区", "请先切换到当前工作区。")
+            return
+        st = md_bridge.status() or {}
+        if st.get("engine") in ("running", "paused"):
+            QtWidgets.QMessageBox.warning(self, "有计算在跑",
+                "请先停止计算，再新建批次。")
+            return
+        r = QtWidgets.QMessageBox.question(
+            self, "新建批次",
+            "会先把当前 03_system/04_md/05_analysis/06_figures/07_report 归档到 runs/，"
+            "然后清空工作区里的结果（保留 mdp 与脚本）。\n\n"
+            "旧数据已经复制保存，不会丢失。继续吗？",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if r != QtWidgets.QMessageBox.Yes:
+            return
+        label = str(self._refresh_validation().get("run.label", "") or "").strip()
+        try:
+            tools = os.path.join(md_bridge.root(), "tools")
+            if tools not in sys.path:
+                sys.path.insert(0, tools)
+            import runstore
+            m = runstore.archive(md_bridge.root(), label=label,
+                                 note="界面新建批次", clear=True)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "新建批次失败", str(e))
+            return
+        self.monitor.append_log("[批次] 新建 %s，工作区已清空" % m.get("run_id"))
+        self._refresh_results()
+        QtWidgets.QMessageBox.information(
+            self, "已新建批次", "批次 %s 已归档，工作区已清空。\n"
+            "现在可以改参数并重新运行。" % m.get("run_id"))
+
+    def export_excel(self):
+        tags = exporters.analysis_tags()
+        if not tags:
+            QtWidgets.QMessageBox.information(self, "还没有分析数据",
+                                               "请先点「一键收尾」运行分析。")
+            return
+        default = os.path.join(exporters.paths.report_dir(),
+                               "ITIM2_结果表_%s.xlsx" % time.strftime("%Y%m%d_%H%M"))
+        p, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "导出 Excel", default, "Excel (*.xlsx)")
+        if not p:
+            return
+        try:
+            path, n = exporters.export_excel(p, tags)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "导出失败", str(e))
+            return
+        self.monitor.append_log("[导出] Excel %d 个 sheet -> %s" % (n, path))
+        QtWidgets.QMessageBox.information(self, "已导出",
+                                          "%d 个工作表\n\n%s" % (n, path))
+
+    def export_md(self):
+        tags = exporters.analysis_tags()
+        if not tags:
+            QtWidgets.QMessageBox.information(self, "还没有分析数据",
+                                               "请先点「一键收尾」运行分析。")
+            return
+        default = os.path.join(exporters.paths.report_dir(),
+                               "ITIM2_数据表_%s.md" % time.strftime("%Y%m%d_%H%M"))
+        p, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "导出 Markdown 表", default, "Markdown (*.md)")
+        if not p:
+            return
+        try:
+            path = exporters.export_markdown_tables(p, tags)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "导出失败", str(e))
+            return
+        self.monitor.append_log("[导出] Markdown -> %s" % path)
+        QtWidgets.QMessageBox.information(self, "已导出", path)
+
+    def export_zip(self):
+        tags = exporters.analysis_tags()
+        if not tags:
+            QtWidgets.QMessageBox.information(self, "还没有分析数据",
+                                               "请先点「一键收尾」运行分析。")
+            return
+        default = os.path.join(exporters.paths.report_dir(),
+                               "ITIM2_完整结果包_%s.zip" % time.strftime("%Y%m%d_%H%M"))
+        p, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "导出完整结果包", default, "ZIP (*.zip)")
+        if not p:
+            return
+        try:
+            path = exporters.export_bundle(p, tags)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "导出失败", str(e))
+            return
+        self.monitor.append_log("[导出] ZIP -> %s" % path)
+        QtWidgets.QMessageBox.information(self, "已导出", path)
 
     def export_csv(self):
         if not exporters.analysis_tags():
@@ -837,24 +1724,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def export_report(self):
         cfg = self._refresh_validation()
         eng0 = config_io.to_engine(cfg)
-        proj = str(eng0["project"]["name"] or "ITIM2_MD").strip() or "ITIM2_MD"
         adir = os.path.join(cfg.get("project.workdir") or ".", "05_analysis", "data")
+        proj, summary = report_mod.actual_summary(adir, current_engine=eng0)
         out = os.path.join(cfg.get("project.workdir") or ".", "07_report",
                            f"{proj}_分析报告_{time.strftime('%Y%m%d_%H%M')}.md")
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        eng = eng0
-        summary = {
-            "项目名称": proj,
-            "序列": eng["seq"]["sequence"],
-            "力场 / 水模型": f"{eng['forcefield']['ff']} / {eng['forcefield']['water']}",
-            "盒子": f"{eng['box']['type']}，边界 {eng['box']['distance']} nm",
-            "盐浓度": f"{eng['ions']['conc']} mol/L",
-            "温度": f"{eng['equil']['temperature']} K",
-            "预平衡": f"NVT {eng['equil']['nvt_time']} ps + NPT {eng['equil']['npt_time']} ps",
-            "生产时长": f"{eng['prod']['time_ns']} ns × {len(eng['pressure_conditions'])} 条件 × {eng['run']['replicas']} 重复",
-            "压强条件": "；".join(f"{c.get('tag')}={c.get('ref_p')} bar" for c in eng["pressure_conditions"]),
-            "重复次数": eng["run"]["replicas"],
-        }
         if not exporters.analysis_tags():
             r = QtWidgets.QMessageBox.question(
                 self, "还没有分析数据",
@@ -871,10 +1745,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
 def _log_gui_error(text):
-    root = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                         "..", ".."))
-    d = os.path.join(root, "logs")
-    os.makedirs(d, exist_ok=True)
+    d = runtime.logs_dir()
     with open(os.path.join(d, "gui_errors.log"), "a", encoding="utf-8") as f:
         f.write("\n===== %s =====\n%s" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
 
@@ -883,7 +1754,7 @@ def install_excepthook():
     """把槽函数里没接住的异常变成"看得见的报错"，而不是让整个界面凭空消失。
 
     PyQt5 的默认行为是：槽里抛出未捕获异常 → 打印 traceback → 调 qFatal() → abort。
-    用户看到的只有系统弹的"「ITIM-2 分子模拟配置台」意外退出"，没有任何线索。
+    用户看到的只有系统弹的"「肽省心」意外退出"，没有任何线索。
     实测：只要 sys.excepthook 被换成非默认实现，PyQt5 就不再 abort，所以这里
     既写日志又弹中文提示框（弹框延后到事件循环空闲时，避免在深递归的残余栈上开窗口）。
     """
@@ -919,8 +1790,10 @@ def app_icon_path():
     优先用 .app 包里的（双击启动走这条），其次用 build/icon 下生成的那份
     （直接跑 run_gui.sh 时用）。找不到就返回 None，界面照常工作。
     """
-    gui_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    cands = [os.path.join(gui_dir, "build", "icon", "AppIcon.icns"),
+    gui_dir = runtime.gui_dir()
+    cands = [runtime.resource_path("08_gui", "build", "icon", "AppIcon.icns"),
+             runtime.resource_path("08_gui", "build", "icon", "AppIcon_1024.png"),
+             os.path.join(gui_dir, "build", "icon", "AppIcon.icns"),
              os.path.join(gui_dir, "build", "icon", "AppIcon_1024.png")]
     try:
         for name in sorted(os.listdir(gui_dir)):
@@ -938,8 +1811,11 @@ def app_icon_path():
 def run():
     install_excepthook()
     app = QtWidgets.QApplication(sys.argv)
-    app.setStyleSheet(QSS)
-    app.setApplicationName("ITIM-2 分子模拟配置台")
+    family = apply_ui_font(app)   # 必须在 QApplication 之后、创建窗口之前
+    if not font_supports_chinese(family):
+        print("[font] 当前字体缺少中文字形：%s" % family, file=sys.stderr)
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(__version__)
     # macOS 上 QApplication 的图标就是 Dock 图标。
     # 不加这一句，从 .app 双击启动时活动程序坞会显示一个通用图标。
     _icon = app_icon_path()

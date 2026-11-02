@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-ITIM-2 MD 运行状态采集（命令行表格 / 界面 JSON 共用同一实现）
+肽省心 MD 运行状态采集（命令行表格 / 界面 JSON 共用同一实现）
 
 用法:
   python tools/mdstatus.py --root <项目根目录>          # 人类可读表格
@@ -14,17 +14,24 @@ ITIM-2 MD 运行状态采集（命令行表格 / 界面 JSON 共用同一实现�
   paused       进程被冻结（暂停）
   done         该条轨迹 50 ns 已完成
 """
-import argparse, json, os, re, subprocess, sys, time
+import argparse, hashlib, json, os, re, subprocess, sys, tempfile, time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 import mdlayout                                     # noqa: E402
+import conditions as condmod                        # noqa: E402
 from mdplatform import procsig, procman             # noqa: E402
 from mdplatform import gmx as gmxmod                # noqa: E402
 from mdplatform import load_profile                 # noqa: E402
 
 STEP_RE = re.compile(r"^\s+(\d+)\s+([\d.]+)\s*$")
+PERF_RE = re.compile(r"^\s*Performance:\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)")
+CHECKPOINT_RE = re.compile(r"^\s*Writing checkpoint, step\s+(\d+)\s+at\s+(.+?)\s*$")
+STARTED_RE = re.compile(r"^\s*Started mdrun on rank 0\s+(.+?)\s*$")
+_CTIME_MONTHS = {m: i for i, m in enumerate(
+    ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
 LAUNCHD_LABEL = "com.itim2.md"
 
 # launch.sh 启动/收工时会各写一行带时间戳的横幅，作为"本次运行"的时间锚点。
@@ -54,7 +61,7 @@ def launch_anchor(root):
     started = done = None
     try:
         size = os.path.getsize(path)
-        with open(path, errors="replace") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             if size > 512 * 1024:
                 f.seek(size - 512 * 1024)
                 f.readline()          # 丢掉可能被截断的半行
@@ -95,6 +102,317 @@ def human_dur(sec):
     return f"{sec} 秒"
 
 
+def _equil_progress(w, meta, dt_ps):
+    """当前在 NVT 还是 NPT、跑到多少 ps。
+
+    不能只看 "npt.gro 在不在"：目录里可能残留上一次运行的旧产物，
+    会把正在跑的预平衡误判成"没开始"。这里用【日志比产物新】来判断
+    哪一段正在写，再配合正在运行的 mdrun 进程，基本不会误判。
+    """
+    nvt_log = os.path.join(w, "nvt.log")
+    npt_log = os.path.join(w, "npt.log")
+
+    def newer_than(log, out):
+        try:
+            return os.path.exists(log) and (
+                not os.path.exists(out) or os.path.getmtime(log) > os.path.getmtime(out))
+        except OSError:
+            return False
+
+    phase = None
+    if newer_than(npt_log, os.path.join(w, "npt.gro")):
+        phase = "NPT"
+    elif newer_than(nvt_log, os.path.join(w, "nvt.gro")):
+        phase = "NVT"
+    if phase is None:
+        return None
+    logp = npt_log if phase == "NPT" else nvt_log
+    step = last_step(logp) or 0
+    total = float(meta.get("npt_ps" if phase == "NPT" else "nvt_ps") or 0)
+    return {"phase": phase, "ps": round(step * dt_ps, 1), "total_ps": round(total, 1)}
+
+
+def _read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return (f.read() or "").strip()
+    except OSError:
+        return ""
+
+
+def _read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+def _done_steps(path):
+    """读取 .done 文件里的步数；不存在返回 None，旧式空标记按 0 处理。"""
+    if not os.path.exists(path):
+        return None
+    raw = _read_text(path)
+    return int(raw) if raw.isdigit() else 0
+
+
+def _new_in_session(path, started_at):
+    """文件是否在本次调度开始后写过（用于判断构建阶段走到哪一步）。"""
+    if not started_at:
+        return False
+    try:
+        return os.path.getmtime(path) >= float(started_at) - 1.0
+    except OSError:
+        return False
+
+
+def _median(values):
+    vals = sorted(float(v) for v in values if v and float(v) > 0)
+    if not vals:
+        return None
+    return vals[len(vals) // 2]
+
+
+def _system_estimate(root, meta, started_at):
+    """估算体系构建/能量最小化还剩多久。
+
+    能直接判断"已就绪"就不估；需要重建时，优先用上一次真实构建耗时
+    （03_system/.build_info.json 里的 build_s/em_s），没有历史数据才用保守默认值。
+    如果构建正在进行，再按 03_system 里已经出现的产物推进进度。
+    """
+    sysd = os.path.join(root, "03_system")
+    em_gro = os.path.join(sysd, "em.gro")
+    info_path = os.path.join(sysd, ".build_info.json")
+    info = _read_json(info_path)
+
+    sys_ok = (os.path.exists(em_gro)
+              and _read_text(os.path.join(sysd, ".system_sig")) == str(meta.get("system_sig", "")))
+    em_ok = (sys_ok
+             and _read_text(os.path.join(sysd, ".em_sig")) == str(meta.get("em_sig", "")))
+    if em_ok:
+        return {"needed": False, "phase": "ready", "remaining_s": 0.0,
+                "progress": 1.0, "total_s": 0.0, "detail": "体系与 EM 已就绪"}
+
+    # 只重跑 EM：体系指纹没变，em_sig 对不上。
+    if sys_ok and not em_ok:
+        total = float(info.get("em_s") or 0.0) or 90.0
+        progress = 0.0
+        em_tpr = os.path.join(sysd, "em.tpr")
+        em_log = os.path.join(sysd, "em.log")
+        if _new_in_session(em_log, started_at):
+            step = last_step(em_log) or 0
+            target = int((info.get("em") or {}).get("nsteps") or 50000)
+            progress = min(0.95, float(step) / max(target, 1))
+        elif _new_in_session(em_tpr, started_at):
+            progress = 0.10
+        remain = max(1.0, total * (1.0 - progress))
+        return {"needed": True, "phase": "em", "remaining_s": remain,
+                "progress": progress, "total_s": total,
+                "detail": "能量最小化（EM）"}
+
+    # 完整重建：建模 -> 拓扑 -> 加盒 -> 溶剂化 -> 加离子 -> EM
+    total = float(info.get("build_s") or 0.0)
+    if not total and _new_in_session(info_path, started_at):
+        # 旧版本 build_info 里没有 build_s，但 built_at 是构建完成的时刻；
+        # 用"调度开始 -> 构建完成"近似一次全流程耗时。
+        try:
+            dt = os.path.getmtime(info_path) - float(started_at)
+            if 5.0 <= dt <= 6 * 3600:
+                total = dt
+        except (OSError, TypeError, ValueError):
+            pass
+    if not total:
+        total = 180.0
+
+    steps = [
+        ("pep.gro", 0.18, "建模/拓扑"),
+        ("topol.top", 0.28, "生成拓扑"),
+        ("box.gro", 0.40, "加盒"),
+        ("solv.gro", 0.66, "溶剂化"),
+        ("ionized.gro", 0.82, "加离子"),
+        ("em.tpr", 0.86, "能量最小化"),
+        ("em.log", 0.90, "能量最小化"),
+        ("em.gro", 0.97, "能量最小化"),
+    ]
+    progress, stage = 0.0, "建模"
+    for name, pct, label in steps:
+        if _new_in_session(os.path.join(sysd, name), started_at):
+            progress, stage = max(progress, pct), label
+    remain = max(1.0, total * (1.0 - progress))
+    return {"needed": True, "phase": "system", "remaining_s": remain,
+            "progress": progress, "total_s": total,
+            "detail": stage}
+
+
+def _rep_equil_estimate(w, meta, dt_ps, nvt_default, npt_default, force=False):
+    """估算一个重复的 NVT+NPT 还剩多少秒。
+
+    .done 里的步数要和当前目标步数比较，避免用户把预平衡时长调长后，
+    旧的 .done 把"还要继续跑"误判成"已完成"。
+    """
+    out = {"remaining_s": 0.0, "phase": "done", "ps": 0.0, "total_ps": 0.0,
+           "nvt_speed": None, "npt_speed": None, "done": False}
+    remaining = 0.0
+    phase, cur_ps, cur_total = None, 0.0, 0.0
+    for name, key, default_speed in (("nvt", "nvt_ps", nvt_default),
+                                     ("npt", "npt_ps", npt_default)):
+        total_ps = float(meta.get(key) or 0.0)
+        if total_ps <= 0:
+            continue
+        target_steps = max(1, int(round(total_ps * 1000.0 / dt_ps)))
+        logp = os.path.join(w, name + ".log")
+        cpt = os.path.join(w, name + ".cpt")
+        gro = os.path.join(w, name + ".gro")
+        done_steps = _done_steps(os.path.join(w, name + ".done"))
+        step = last_step(logp) or 0
+        finished = bool(done_steps is not None
+                        and (done_steps == 0 or done_steps >= target_steps))
+        if not finished and os.path.exists(gro) and not os.path.exists(cpt) and step >= target_steps:
+            finished = True
+        if force:
+            # 体系指纹变了 -> build_system 会归档旧的 rep*，预平衡必须重做。
+            # 旧 .done 只用来测速，不能当成新任务已完成。
+            finished, step = False, 0
+        elif finished:
+            step = target_steps
+
+        speed = log_performance(logp) or log_checkpoint_speed(logp, dt_ps)
+        if not speed:
+            speed = default_speed
+        out[name + "_speed"] = speed
+
+        done_ps = min(total_ps, max(0.0, step * dt_ps))
+        remain_ps = max(0.0, total_ps - done_ps)
+        if remain_ps > 1e-9:
+            remaining += remain_ps / 1000.0 / max(speed, 1e-6) * 86400.0
+            if phase is None:
+                phase, cur_ps, cur_total = name.upper(), done_ps, total_ps
+
+    out["remaining_s"] = remaining
+    out["done"] = remaining <= 1e-9
+    out["phase"] = phase or "done"
+    out["ps"] = round(cur_ps, 1)
+    out["total_ps"] = round(cur_total, 1)
+    return out
+
+
+def _schedule_makespan(durations, slots):
+    """按实际 semaphore 的先后顺序，把任务放进 N 个并行槽位，返回总墙钟时间。"""
+    slots = max(1, int(slots))
+    free = [0.0] * slots
+    for dur in durations:
+        i = min(range(slots), key=lambda k: free[k])
+        free[i] += max(0.0, float(dur))
+    return max(free) if free else 0.0
+
+
+def _flow_estimate(root, meta, tasks, started_at, gpu_available, now):
+    """全流程估算：体系构建/EM + NVT/NPT + 生产轨迹。"""
+    reps = int(meta.get("replicas", 1) or 1)
+    dt_ps = float(meta.get("dt_ps", 0.002) or 0.002)
+    prod_ns = float(meta.get("prod_ns", 50.0) or 50.0)
+    system = _system_estimate(root, meta, started_at)
+    full_rebuild = bool(system.get("needed")) and system.get("phase") == "system"
+
+    nvt_default = 150.0 if gpu_available else 45.0
+    npt_default = 95.0 if gpu_available else 25.0
+    md = os.path.join(root, "04_md")
+    eq_by_rep = {}
+    eq_speeds = []
+    for rep in range(1, reps + 1):
+        w = mdlayout.rep_dir(md, rep)
+        eq = _rep_equil_estimate(w, meta, dt_ps, nvt_default, npt_default,
+                                  force=full_rebuild)
+        eq_by_rep[rep] = eq
+        for k in ("nvt_speed", "npt_speed"):
+            if eq.get(k):
+                eq_speeds.append(eq[k])
+
+    actual_speeds = [float(t["speed"]) for t in tasks if t.get("speed")]
+    fallback = _median(actual_speeds)
+    if not fallback:
+        npt_med = _median([eq.get("npt_speed") for eq in eq_by_rep.values()])
+        fallback = npt_med * 0.60 if npt_med else (120.0 if gpu_available else 15.0)
+    fallback = max(float(fallback), 0.1)
+
+    # 实际调度顺序是：条件在外、重复在内；按这个顺序把"谁的预平衡"
+    # 算到该重复的第一条任务上，才能和 mdruns.py 的 semaphore 行为对上。
+    slug_order = {c.get("slug", "?"): i for i, c in enumerate(meta.get("conditions") or [])}
+    ordered = sorted(tasks, key=lambda t: (slug_order.get(t.get("slug"), 0), t.get("rep", 0)))
+    eq_used = set()
+    prod_durations, flow_durations = [], []
+    for t in ordered:
+        task_total = float(t.get("total_ns") or prod_ns)
+        remain_ns = (task_total if full_rebuild
+                     else max(0.0, task_total - float(t.get("ns") or 0.0)))
+        speed = float(t.get("speed") or fallback)
+        dur = remain_ns / max(speed, 1e-6) * 86400.0
+        prod_durations.append(dur)
+
+        extra = 0.0
+        rep = int(t.get("rep") or 0)
+        if rep not in eq_used:
+            extra = float((eq_by_rep.get(rep) or {}).get("remaining_s") or 0.0)
+            eq_used.add(rep)
+        flow_durations.append(extra + dur)
+
+    parallel = int(meta.get("parallel") or 0)
+    if parallel <= 0:
+        parallel = int((meta.get("runtime") or {}).get("parallel") or 0)
+    if parallel <= 0:
+        parallel = 1 if gpu_available else min(2, os.cpu_count() or 1)
+    parallel = max(1, min(parallel, len(ordered) or 1))
+
+    prod_wall = _schedule_makespan(prod_durations, parallel)
+    flow_wall = _schedule_makespan(flow_durations, parallel)
+    equil_wall = max(0.0, flow_wall - prod_wall)
+    total_s = system["remaining_s"] + flow_wall
+
+    all_done = (bool(tasks) and not full_rebuild
+                and all(t.get("state") == "done" for t in tasks))
+    if all_done:
+        total_s = system["remaining_s"]
+        equil_wall = prod_wall = flow_wall = 0.0
+
+    if not tasks and not system["needed"]:
+        return None
+
+    eq_running = [eq for eq in eq_by_rep.values()
+                  if not eq.get("done") and (eq.get("ps") or 0) > 0]
+    prod_started = any((t.get("ns") or 0) > 0 or t.get("state") in ("running", "interrupted")
+                       for t in tasks)
+    if system["needed"]:
+        phase = system["phase"] if system["phase"] in ("system", "em") else "system"
+        note = "当前：%s %d%%" % (system["detail"], int(round(system["progress"] * 100)))
+    elif all_done:
+        phase, note = "done", "全部完成"
+    elif eq_running:
+        eq = eq_running[0]
+        phase = "equil"
+        note = "当前：预平衡 %s %.0f / %.0f ps" % (eq["phase"], eq["ps"], eq["total_ps"])
+    elif not prod_started:
+        first = next((eq for eq in eq_by_rep.values() if not eq.get("done")), None)
+        phase = "equil"
+        note = ("下一步：预平衡 %s" % first["phase"]) if first else "下一步：生产模拟"
+    else:
+        phase = "prod"
+        running_ns = sum(float(t.get("ns") or 0.0) for t in tasks)
+        note = "生产阶段：已跑 %.2f / %.2f ns，速度随实测更新" % (
+            running_ns, sum(float(t.get("total_ns") or prod_ns) for t in tasks))
+
+    breakdown = {
+        "system_s": round(system["remaining_s"], 1),
+        "equil_s": round(equil_wall, 1),
+        "prod_s": round(prod_wall, 1),
+        "total_s": round(total_s, 1),
+        "system_detail": system.get("detail", ""),
+        "parallel": parallel,
+        "prod_speed_used": round(fallback, 1),
+    }
+    return {"phase": phase, "note": note, "breakdown": breakdown,
+            "total_s": max(0.0, total_s)}
+
+
 def load_timer(md):
     try:
         with open(os.path.join(md, TIMER_NAME), encoding="utf-8") as f:
@@ -111,20 +429,123 @@ def save_timer(md, data):
         pass
 
 
+def _tail_lines(log_path, max_bytes=4 * 1024 * 1024):
+    """只读日志尾部。
+
+    正式跑 100 ns 时 prod.log 会越来越大，每次刷新都从头扫一遍既慢又没必要。
+    步数、Performance、checkpoint 都只在文件尾部附近。
+    """
+    try:
+        size = os.path.getsize(log_path)
+        with open(log_path, encoding="utf-8", errors="replace") as f:
+            if size > max_bytes:
+                f.seek(size - max_bytes)
+                f.readline()          # 丢掉可能被截断的半行
+            return f.readlines()
+    except OSError:
+        return []
+
+
 def last_step(log_path):
     """从 mdrun 日志里取最后一个已完成的步数；文件不存在返回 None。"""
     if not os.path.exists(log_path):
         return None
     step = 0
-    try:
-        with open(log_path, errors="replace") as f:
-            for line in f:
-                m = STEP_RE.match(line)
-                if m:
-                    step = int(m.group(1))
-    except OSError:
-        return None
+    for line in _tail_lines(log_path):
+        m = STEP_RE.match(line)
+        if m:
+            step = int(m.group(1))
     return step
+
+
+def log_performance(log_path):
+    """从 mdrun 日志里读 GROMACS 自己算出的 ns/day。
+
+    刚开跑时界面还没攒够两次采样（旧逻辑要 20 s），但 mdrun 已经把
+    `Performance: 247.590 ...` 写进日志了。直接读它，速度/剩余时间可以
+    在第一次轮询就显示，不用让用户干等。
+    """
+    if not os.path.exists(log_path):
+        return None
+    last = None
+    for line in _tail_lines(log_path):
+        m = PERF_RE.match(line)
+        if m:
+            try:
+                v = float(m.group(1))
+            except ValueError:
+                continue
+            if v > 0:
+                last = v
+    return last
+
+
+def _parse_ctime(text):
+    """GROMACS 日志里的 ctime：'Sun Oct 18 09:15:45 2026' -> epoch 秒。"""
+    p = str(text).split()
+    if len(p) < 5:
+        return None
+    try:
+        month = _CTIME_MONTHS[p[1][:3].title()]
+        day = int(p[2])
+        hh, mm, ss = (int(x) for x in p[3].split(":")[:3])
+        year = int(p[4])
+        return time.mktime((year, month, day, hh, mm, ss, 0, 0, -1))
+    except Exception:
+        return None
+
+
+def log_checkpoint_speed(log_path, dt_ps):
+    """从 mdrun 日志中相邻的 checkpoint 直接算 ns/day。
+
+    这是测速的主路径，不依赖界面轮询，也不依赖 .status_cache.json 是否可写。
+    GROMACS 默认每 5 分钟写一次：
+        Writing checkpoint, step 4384800 at Sun Oct 18 09:15:45 2026
+    用最近两个（或最近几段的中位数）即可得到稳定速度。
+    """
+    if not os.path.exists(log_path):
+        return None
+    pts = []
+    started = None
+    for line in _tail_lines(log_path):
+        m = CHECKPOINT_RE.match(line)
+        if m:
+            ts = _parse_ctime(m.group(2))
+            if ts is not None:
+                pts.append((int(m.group(1)), ts))
+            continue
+        m = STARTED_RE.match(line)
+        if m:
+            ts = _parse_ctime(m.group(1))
+            if ts is not None:
+                started, pts = ts, []        # 新一段 mdrun：旧 checkpoint 不参与配对
+
+    def pair_speed(a, b):
+        (step_a, ts_a), (step_b, ts_b) = a, b
+        dstep, dt = step_b - step_a, ts_b - ts_a
+        # 同一秒内连续写多个 checkpoint 会产生假速度，至少间隔 60 s 才算。
+        if dstep <= 0 or dt < 60:
+            return None
+        return dstep * float(dt_ps) / 1000.0 / (dt / 86400.0)
+
+    # 优先用最后几段 checkpoint 的中位数，抗单次 I/O 抖动。
+    vals = []
+    for i in range(len(pts) - 1, 0, -1):
+        v = pair_speed(pts[i - 1], pts[i])
+        if v and v > 0:
+            vals.append(v)
+            if len(vals) >= 3:
+                break
+    if vals:
+        vals.sort()
+        return vals[len(vals) // 2]
+
+    # 还没攒到两个 checkpoint 时，用本次 mdrun 启动时间兜底。
+    if started is not None and pts:
+        v = pair_speed((0, started), pts[-1])
+        if v and v > 0:
+            return v
+    return None
 
 
 ENGINE_OUT_EXT = (".log", ".cpt", ".xtc", ".trr", ".edr")
@@ -189,6 +610,43 @@ def load_cache(path):
         return {}
 
 
+def cache_file(md, root):
+    """速度缓存路径。
+
+    优先放在 04_md；如果那个文件被 root 创建过、当前用户写不进去，
+    就自动退回 ~/.cache/itim2。以前写失败被静默吞掉，界面就会永远
+    显示“测速中”，这正是本次问题的根因之一。
+    """
+    primary = os.path.join(md, ".status_cache.json")
+    try:
+        with open(primary, "a", encoding="utf-8"):
+            pass
+        return primary
+    except OSError:
+        pass
+    base = os.path.join(os.path.expanduser("~"), ".cache", "itim2")
+    try:
+        os.makedirs(base, exist_ok=True)
+    except OSError:
+        base = tempfile.gettempdir()
+    digest = hashlib.sha1(root.encode("utf-8")).hexdigest()[:12]
+    return os.path.join(base, "status_cache_%s.json" % digest)
+
+
+def save_cache(path, data):
+    """原子写，避免两个状态查询同时写时把 JSON 截断。"""
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 def collect(root, with_speed=True):
     root = os.path.realpath(root)
     md = os.path.join(root, "04_md")
@@ -204,19 +662,32 @@ def collect(root, with_speed=True):
     dt_ps = float(meta.get("dt_ps", 0.002) or 0.002)
     total_steps = max(int(round(prod_ns * 1000.0 / dt_ps)), 1)
 
-    cache_path = os.path.join(md, ".status_cache.json")
+    cache_path = cache_file(md, root) if with_speed else ""
     cache = load_cache(cache_path) if with_speed else {}
     now = time.time()
+    procs = mdrun_procs()
+
+    # GPU 探测放在任务扫描之前：全流程估算需要知道当前是 GPU 还是 CPU，
+    # 以便在还没测到真实速度时给出合理的预平衡/生产速度默认值。
+    gpu_info = {}
+    try:
+        gpu_info = gmxmod.gpu_status(root, load_profile(meta.get("runtime")))
+    except Exception as ex:
+        gpu_info = {"available": False, "device": "—", "gmx": None,
+                    "detail": "GPU 探测失败：%s" % ex}
 
     tasks = []
     prod_exts = (".tpr", ".cpt", ".xtc", ".log", ".done", ".gro")
     for rep in range(1, reps + 1):
         w = mdlayout.rep_dir(md, rep)
-        # 该重复是否还在做预平衡
-        eq_running = (os.path.exists(os.path.join(w, "nvt.log"))
-                      and not os.path.exists(os.path.join(w, "npt.gro")))
+        # 该重复是否还在做预平衡（NVT/NPT），以及做到多少 ps
+        eq = _equil_progress(w, meta, dt_ps)
+        eq_running = eq is not None
         for c in conds:
-            slug, label = c.get("slug", "?"), c.get("label", "")
+            slug, label = c.get("slug", "?"), (c.get("tag") or c.get("label", ""))
+            cc = condmod.normalize(c, prod_ns)
+            task_ns = float(cc.get("duration_ns") or prod_ns)
+            total_steps = max(int(round(task_ns * 1000.0 / dt_ps)), 1)
             # 新布局：rep<N>/<slug>/prod.*；旧布局：rep<N>/prod_<slug>.*。
             # 两者都在就优先新布局（那是当前调度器写出来的）。
             nested = mdlayout.run_dir(md, rep, slug)
@@ -242,7 +713,7 @@ def collect(root, with_speed=True):
             done_steps = None
             if os.path.exists(done_path):
                 try:
-                    with open(done_path) as f:
+                    with open(done_path, encoding="utf-8", errors="replace") as f:
                         raw = (f.read() or "").strip()
                     done_steps = int(raw) if raw.isdigit() else 0   # 空/非法 = 旧式标记
                 except (OSError, ValueError):
@@ -260,24 +731,38 @@ def collect(root, with_speed=True):
             elif os.path.exists(tpr):
                 state, step = "pending", 0
             else:
-                state = "equilibration" if eq_running else "not_started"
+                # 有 mdrun 在跑、但生产文件还没出现 -> 一定是在做预平衡。
+                # 这条兜底不依赖文件时间，最可靠。
+                state = "equilibration" if (eq_running or procs) else "not_started"
                 step = 0
 
             ns = step * dt_ps / 1000.0
             key = f"{rep}:{slug}"
             speed = None
+            speed_src = None
+            ckpt_speed = log_checkpoint_speed(log, dt_ps) if (state == "running" and with_speed) else None
+            log_speed = log_performance(log) if (state == "running" and with_speed) else None
             if with_speed:
                 if state == "running":
+                    # 1) 最可靠：日志里相邻 checkpoint 的步数/时间差。
+                    if ckpt_speed and ckpt_speed > 0:
+                        speed, speed_src = ckpt_speed, "checkpoint"
+                    # 2) mdrun 正常结束时会写 Performance。
+                    if not speed and log_speed:
+                        speed, speed_src = log_speed, "performance"
+                    # 3) 界面持续轮询时，用两次采样的步数差（启动瞬间也能很快出数）。
                     prev = cache.get(key)
-                    if prev:
+                    if not speed and prev:
                         dt = now - float(prev[0])
                         dstep = step - float(prev[1])
                         if dt >= 20 and dstep > 0:
                             speed = dstep * dt_ps / 1000.0 / (dt / 86400.0)   # ns/day
+                            speed_src = "sample"
                         elif len(prev) > 2 and float(prev[2]) > 0:
                             # 暂停 / 本次采样还没攒够新步数时，沿用上次测到的速度。
                             # 否则一按暂停，"预计剩余"立刻变成"—"，没法看。
                             speed = float(prev[2])
+                            speed_src = "cached"
                     # prev[2] 记住最近一次测到的速度，供上面兜底
                     cache[key] = [now, step, round(speed, 4) if speed else 0.0]
                 elif key in cache:
@@ -287,32 +772,22 @@ def collect(root, with_speed=True):
                 "rep": rep, "slug": slug, "label": label or slug,
                 "dir": workdir, "prefix": prefix,
                 "ref_p": c.get("ref_p"),
-                "cond": f"{label or slug} ({c.get('ref_p')} bar)",
-                "state": state, "ns": round(ns, 3), "total_ns": prod_ns,
-                "pct": round(100.0 * ns / prod_ns, 2) if prod_ns else 0.0,
+                "kind": cc.get("kind"),
+                "force_pN": cc.get("force_pN"),
+                "cond": cc.get("display") or f"{label or slug}",
+                "state": state, "ns": round(ns, 3), "total_ns": task_ns,
+                "pct": round(100.0 * ns / task_ns, 2) if task_ns else 0.0,
                 "speed": round(speed, 1) if speed else None,
-                "eta_h": round((prod_ns - ns) / speed * 24.0, 1) if speed else None,
-                "eta_text": (human_dur((prod_ns - ns) / speed * 86400.0)
+                "speed_src": speed_src,
+                "equil": eq if state == "equilibration" else None,
+                "eta_h": round((task_ns - ns) / speed * 24.0, 1) if speed else None,
+                "eta_text": (human_dur((task_ns - ns) / speed * 86400.0)
                              if (speed and state == "running") else "—"),
             })
 
     if with_speed:
-        try:
-            with open(cache_path, "w", encoding="utf-8") as f:
-                json.dump(cache, f)
-        except OSError:
-            pass
+        save_cache(cache_path, cache)
 
-    # GPU 探测：给界面/命令行显示"当前这台机器会不会用 GPU 跑"。
-    # 每次轮询都探测一次，探测本身只是跑一下 gmx -version + nvidia-smi，开销可接受。
-    gpu_info = {}
-    try:
-        gpu_info = gmxmod.gpu_status(root, load_profile(meta.get("runtime")))
-    except Exception as ex:
-        gpu_info = {"available": False, "device": "—", "gmx": None,
-                    "detail": "GPU 探测失败：%s" % ex}
-
-    procs = mdrun_procs()
     paused = bool(procs) and all(s.startswith("T") for _, s in procs)
     sched = scheduler_active()
     active = bool(procs) or sched
@@ -331,7 +806,7 @@ def collect(root, with_speed=True):
 
     done = sum(1 for t in tasks if t["state"] == "done")
     total_ns_done = sum(t["ns"] for t in tasks)
-    total_ns_all = prod_ns * len(tasks)
+    total_ns_all = sum(float(t.get("total_ns") or prod_ns) for t in tasks)
     speeds = [t["speed"] for t in tasks if t["speed"]]
 
     # ---------------- 时间轴：已运行 / 预计剩余 ----------------
@@ -374,15 +849,33 @@ def collect(root, with_speed=True):
     elapsed_s = max(0.0, end - started_at) if started_at else None
     active_s = max(0.0, elapsed_s - paused_s) if elapsed_s is not None else None
 
+    # 全流程估算：建模/EM + 预平衡 + 生产。生产阶段会自动用实测速度修正。
     remain_ns = max(0.0, total_ns_all - total_ns_done)
     speed_sum = sum(speeds)
-    if remain_ns <= 1e-9:
-        remain_s = 0.0
-    elif speed_sum > 0:
-        remain_s = remain_ns / speed_sum * 86400.0
+    flow = _flow_estimate(root, meta, tasks, started_at,
+                          bool(gpu_info.get("available")), now)
+    if flow:
+        remain_s = flow["total_s"]
+        bd = flow["breakdown"]
+        parts = []
+        if bd.get("system_s", 0) >= 0.5:
+            parts.append("建模/EM %s" % human_dur(bd["system_s"]))
+        if bd.get("equil_s", 0) >= 0.5:
+            parts.append("预平衡 %s" % human_dur(bd["equil_s"]))
+        if bd.get("prod_s", 0) >= 0.5:
+            parts.append("生产 %s" % human_dur(bd["prod_s"]))
+        breakdown_text = " + ".join(parts) if parts else "已完成"
+        early = [p for p in parts if not p.startswith("生产 ")]
+        breakdown_short = "含 " + " + ".join(early) if early else ""
+        estimate_phase = flow["phase"]
+        estimate_note = flow["note"]
+        estimate_breakdown = bd
     else:
         remain_s = None
-    eta_ts = int(now + remain_s) if remain_s else None
+        breakdown_text = breakdown_short = "—"
+        estimate_phase, estimate_note, estimate_breakdown = "", "", {}
+    eta_ts = (int(now + remain_s)
+              if (remain_s and engine in ("running", "paused")) else None)
 
     return {
         "root": root, "engine": engine, "launchd": sched,
@@ -411,6 +904,17 @@ def collect(root, with_speed=True):
             "remain_ns": round(remain_ns, 2),
             "remain_s": round(remain_s, 1) if remain_s is not None else None,
             "remain_text": human_dur(remain_s),
+            "remain_system_s": (estimate_breakdown.get("system_s")
+                                if estimate_breakdown else None),
+            "remain_equil_s": (estimate_breakdown.get("equil_s")
+                               if estimate_breakdown else None),
+            "remain_prod_s": (estimate_breakdown.get("prod_s")
+                              if estimate_breakdown else None),
+            "estimate_phase": estimate_phase,
+            "estimate_note": estimate_note,
+            "estimate_breakdown": estimate_breakdown,
+            "estimate_breakdown_text": breakdown_text,
+            "estimate_breakdown_short": breakdown_short,
             "eta_ts": eta_ts,
             "eta_text": (time.strftime("%m-%d %H:%M", time.localtime(eta_ts))
                          if eta_ts else "—"),
@@ -451,13 +955,18 @@ def print_table(st):
             seg += f"（含暂停 {human_dur(s['paused_s'])}）"
         line.append(seg)
     if s.get("remain_text", "—") != "—":
-        line.append(f"预计剩余: {s['remain_text']}")
+        seg = f"预计剩余: {s['remain_text']}"
+        if s.get("estimate_breakdown_text") not in (None, "", "—"):
+            seg += f"（{s['estimate_breakdown_text']}）"
+        line.append(seg)
         if st["engine"] == "running" and s.get("eta_text", "—") != "—":
             line.append(f"约 {s['eta_text']} 完成")
     elif st["engine"] == "running":
-        line.append("预计剩余: 正在测速…")
+        line.append("预计剩余: 正在估算…")
     if line:
         print("  " + "    ".join(line))
+    if s.get("estimate_note"):
+        print("  " + s["estimate_note"])
     print("=" * 84)
     print(f"{'轨迹':<22}{'已跑(ns)':>10}{'进度':>9}{'状态':>10}{'速度(ns/d)':>12}{'预计剩余':>12}")
     print("-" * 84)

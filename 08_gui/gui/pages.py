@@ -1,28 +1,25 @@
 # -*- coding: utf-8 -*-
-"""8 个页面：6 个参数页 + 运行监控页 + 结果页"""
+"""界面页面：6 个参数页 + 运行监控 + 结果与报告（v1.2 视觉重构）
+
+原则：
+  · 一页只放一件事，参数按「分组卡片」排布，高级参数在同一张卡里折叠；
+  · 页面之间靠左侧步骤导航切换，顶部只放全局动作；
+  · 监控页与结果页用标签页分区，避免一条长页面从头滚到尾。
+"""
 import os
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
 from . import schema, results
 from .config_io import estimate
-from .widgets import Card, ParamRow, AdvancedGroup, EditableTable
-
-
-def _page_header(title, hint):
-    w = QtWidgets.QWidget()
-    v = QtWidgets.QVBoxLayout(w)
-    v.setContentsMargins(0, 0, 0, 10)
-    v.setSpacing(2)
-    t = QtWidgets.QLabel(title); t.setObjectName("PageTitle")
-    h = QtWidgets.QLabel(hint);  h.setObjectName("PageHint"); h.setWordWrap(True)
-    v.addWidget(t); v.addWidget(h)
-    return w, v
+from .widgets import (Card, ParamRow, AdvancedGroup, EditableTable,
+                      PageHeader, StatTile, banner, ConditionKindsDialog)
 
 
 class ParamPage(QtWidgets.QWidget):
     """通用参数页：按 schema 自动渲染卡片 + 参数行（含 ⓘ 提示）"""
     changed = QtCore.pyqtSignal()
+    step_nav = QtCore.pyqtSignal(str)
 
     def __init__(self, page: schema.Page, values: dict, parent=None):
         super().__init__(parent)
@@ -31,34 +28,60 @@ class ParamPage(QtWidgets.QWidget):
 
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        hdr, _ = _page_header(page.title, page.hint)
-        outer.addWidget(hdr)
+        outer.setSpacing(14)
+        self.header = PageHeader(page.num, page.title, page.hint)
+        outer.addWidget(self.header)
 
         for g in page.groups:
             basic = [f for f in g.fields if not f.advanced]
             adv = [f for f in g.fields if f.advanced]
-            if basic:
-                c = Card(g.title, g.note)
-                first = True
-                for f in basic:
-                    if not first:
-                        c.add_sep()
-                    first = False
-                    r = ParamRow(f, values.get(f.key))
-                    r.editor.changed.connect(self.changed)
-                    self.rows.append(r)
-                    c.add(r)
-                outer.addWidget(c)
+            c = Card(g.title, g.note)
+            first = True
+            for f in basic:
+                if not first:
+                    c.add_sep()
+                first = False
+                r = ParamRow(f, values.get(f.key))
+                r.editor.changed.connect(self.changed)
+                self.rows.append(r)
+                c.add(r)
             if adv:
-                c = Card(g.title + " · 高级", g.note)
+                if not first:
+                    c.add_sep()
                 ag = AdvancedGroup(adv, values)
                 c.add(ag)
                 for r in ag.rows:
                     r.editor.changed.connect(self.changed)
                 self.rows.append(ag)
-                outer.addWidget(c)
+            outer.addWidget(c)
 
         outer.addStretch(1)
+
+        # 底部步骤导航：让「下一步做什么」一眼可见（只是切页，不改任何参数）
+        idx = [x.pid for x in schema.ALL_PAGES].index(page.pid)
+        foot = QtWidgets.QHBoxLayout()
+        foot.setSpacing(8)
+        cnt = QtWidgets.QLabel(f"第 {page.num} 步 · 共 {len(schema.ALL_PAGES) + 2} 步")
+        cnt.setObjectName("GroupNote")
+        foot.addWidget(cnt)
+        foot.addStretch(1)
+        if idx > 0:
+            prev = schema.ALL_PAGES[idx - 1]
+            b = QtWidgets.QPushButton(f"←  上一步：{prev.title}")
+            b.clicked.connect(lambda _c=False, pid=prev.pid: self.step_nav.emit(pid))
+            foot.addWidget(b)
+        if idx < len(schema.ALL_PAGES) - 1:
+            nxt = schema.ALL_PAGES[idx + 1]
+            b = QtWidgets.QPushButton(f"下一步：{nxt.title}  →")
+            b.setObjectName("Primary")
+            b.clicked.connect(lambda _c=False, pid=nxt.pid: self.step_nav.emit(pid))
+            foot.addWidget(b)
+        else:
+            b = QtWidgets.QPushButton("下一步：运行监控  →")
+            b.setObjectName("Primary")
+            b.clicked.connect(lambda _c=False: self.step_nav.emit("p7"))
+            foot.addWidget(b)
+        outer.addLayout(foot)
 
     def collect(self, into: dict):
         for r in self.rows:
@@ -71,65 +94,139 @@ class ParamPage(QtWidgets.QWidget):
 
 
 class ProductionPage(ParamPage):
-    """生产模拟页：额外挂上「压强条件表」与「任务量与工期预估」"""
+    """生产模拟页：额外的「压强条件表」与「任务量预估」"""
 
     def __init__(self, page, values, cfg, parent=None):
         self.cfg = cfg
         super().__init__(page, values, parent)
         lay = self.layout()
 
-        # 压强条件卡片
-        card = Card("压强条件", "本项目的核心设置 — 每一行会产生一条独立的轨迹")
-        warn = QtWidgets.QLabel(
-            "⚠️ 方案原文写「0.2–0.5 大气压」，<b>比常压还低</b>，物理上属于减压。"
-            "11 肽受到的实际作用力比热噪声还小 3 个数量级，几乎不可能产生构象差异。"
-            "建议同时保留一个 1000–5000 bar 的高压条件做对照。")
-        warn.setWordWrap(True)
-        warn.setStyleSheet("background:#fffbeb;color:#92400e;border-radius:8px;padding:9px 12px;font-size:12.4px;")
-        card.add(warn)
-        card.v.addSpacing(8)
-        self.pressure_table = EditableTable(schema.PRESSURE_COLUMNS,
-                                            cfg.get("pressure_conditions"))
+        # ---- 压强条件（本页核心，放在最前面） ----
+        card = Card("压强 / 力学条件", "每一行 = 一条独立轨迹；类型决定读哪几列")
+        card.add(banner(
+            "<b>三种条件不能混用。</b>静水压（各向同性）复刻原方案 1.0 / 1.16 bar；"
+            "单轴应力（semiisotropic）是固定实验室轴的方向性压缩；"
+            "恒力（pull）是机械拉伸，不是“垂直生理压力”。<br>"
+            "1.0 vs 1.16 bar 的合力只有约 0.008–0.03 pN，比热噪声小 100–500 倍，"
+            "100 ns 内大概率不可分辨——它是<b>阴性对照</b>，不要强行解释差异。"))
+        card.v.addSpacing(10)
+        self.pressure_table = EditableTable(
+            schema.PRESSURE_COLUMNS, cfg.get("pressure_conditions"),
+            enable_map={
+                "hydrostatic": ["tag", "ref_p", "duration_ns", "note"],
+                "semiisotropic": ["tag", "p_xy", "p_z", "duration_ns", "note"],
+                "constant_force": ["tag", "force_pN", "geometry", "axis",
+                                   "duration_ns", "note"],
+            })
+        self.pressure_table.add_header_info(
+            "kind", "点击查看静水压、单轴应力和恒力拉伸的区别")
+        self.pressure_table.header_clicked.connect(self._show_condition_kinds)
+        self.pressure_table.changed.connect(self.pressure_table.sync_enabled)
         self.pressure_table.changed.connect(self._refresh_estimate)
+        self.btn_force_preset = QtWidgets.QPushButton("力扫描试点（4 档）")
+        self.btn_force_preset.setToolTip(
+            "0 / 200 / 600 / 1200 pN，只用于确定合理力区间；会替换当前条件表")
+        self.btn_force_preset.clicked.connect(self._load_force_preset)
+        self.btn_force_formal = QtWidgets.QPushButton("力扫描正式（×10）")
+        self.btn_force_formal.setToolTip(
+            "同一组力档，改为 10 条独立重复；200–1200 pN 是机械加速实验，不是生理压力")
+        self.btn_force_formal.clicked.connect(self._load_force_formal)
+        self.pressure_table.hint.setText(
+            "点表头「类型 ⓘ」查看三种条件说明；灰色列是当前类型用不到的列，程序只读取对应列")
+        self.pressure_table.add_tool(self.btn_force_preset)
+        self.pressure_table.add_tool(self.btn_force_formal)
         card.add(self.pressure_table)
-        lay.insertWidget(lay.count() - 1, card)
+        lay.insertWidget(1, card)
 
-        # 工期预估卡片
-        self.est_card = Card("任务量与工期预估")
+        # ---- 任务量与工期 ----
+        est = Card("任务量与工期预估", "按当前条件表实时计算，改一行就重算")
+        tiles = QtWidgets.QHBoxLayout()
+        tiles.setSpacing(10)
+        self.tile_runs = StatTile("轨迹总数", "—", "条件 × 重复")
+        self.tile_ns = StatTile("总模拟时长", "—", "所有轨迹相加")
+        self.tile_days = StatTile("预计总机时", "—", "按本机实测速度")
+        self.tile_size = StatTile("预计占用空间", "—", "按 5 ps 保存间隔")
+        for t in (self.tile_runs, self.tile_ns, self.tile_days, self.tile_size):
+            tiles.addWidget(t, 1)
+        # 重复次数变化会直接改变“条件 × 重复”的轨迹总数和总时长。
+        for r in self.rows:
+            if not isinstance(r, AdvancedGroup) and r.key() == "run.replicas":
+                r.editor.changed.connect(self._refresh_estimate)
+                break
+        est.v.addLayout(tiles)
+        est.v.addSpacing(10)
         self.est_label = QtWidgets.QLabel()
+        self.est_label.setObjectName("GroupNote")
         self.est_label.setWordWrap(True)
-        self.est_label.setStyleSheet("font-size:13px;line-height:1.9;")
-        self.est_card.add(self.est_label)
-        lay.insertWidget(lay.count() - 1, self.est_card)
+        est.add(self.est_label)
+        lay.insertWidget(lay.count() - 1, est)
+        self._refresh_estimate()
 
     def collect(self, into: dict):
         super().collect(into)
         into["pressure_conditions"] = self.pressure_table.rows()
         return into
 
+    def _show_condition_kinds(self, key):
+        if key == "kind":
+            ConditionKindsDialog(self.window()).exec_()
+
+    def _load_force_preset(self):
+        from conditions import force_scan_conditions
+        rows = force_scan_conditions("pilot")
+        self._apply_force_rows(rows)
+
+    def _load_force_formal(self):
+        from conditions import force_scan_conditions
+        rows = force_scan_conditions("formal")
+        self._apply_force_rows(rows)
+        self._set_param("run.replicas", 10)
+        self._refresh_estimate()
+
+    def _apply_force_rows(self, rows):
+        self.pressure_table.table.setRowCount(0)
+        for r in rows:
+            self.pressure_table.add_row(r, emit=False)
+        self.pressure_table.changed.emit()
+        self._refresh_estimate()
+
+    def _set_param(self, key, value):
+        for r in self.rows:
+            if isinstance(r, AdvancedGroup):
+                for x in r.rows:
+                    if x.key() == key:
+                        x.editor.set_value(value)
+                        return True
+            elif r.key() == key:
+                r.editor.set_value(value)
+                return True
+        return False
+
     def _refresh_estimate(self):
         cfg = self.collect({})
         e = estimate(cfg)
+        self.tile_runs.set_value(f"{e['n_runs']} 条",
+                                 f"{e['n_conditions']} 条件 × {e['replicas']} 重复")
+        self.tile_ns.set_value(f"{e['total_ns']:.0f} ns", "全部轨迹合计")
+        self.tile_days.set_value(f"≈ {e['days']:.1f} 天",
+                                 f"单条约 {e['speed_per_run']:.1f} ns/天")
+        self.tile_size.set_value(f"≈ {e['est_gb']:.1f} GB", "轨迹文件")
         self.est_label.setText(
-            f"压强条件数：<b>{e['n_conditions']}</b> 组　|　"
-            f"重复次数：<b>{e['replicas']}</b> 条　|　"
-            f"总轨迹数：<b>{e['n_runs']}</b> 条<br>"
-            f"总模拟时长：<b style='color:#2563eb'>{e['total_ns']:.0f} ns</b>　|　"
-            f"单条速度：约 {e['speed_per_run']:.1f} ns/天　|　"
-            f"预计总机时：<b style='color:#2563eb'>≈ {e['days']:.1f} 天</b><br>"
-            f"预计轨迹体积：约 {e['est_gb']:.1f} GB")
+            f"说明：机时按单条 {e['speed_per_run']:.1f} ns/天估算（本机 CPU 实测口径），"
+            f"GPU 会明显更快；实际以运行监控页的实测速度为准。")
 
 
 class AnalysisPage(ParamPage):
-    """分析页：额外挂上「原子对距离表」"""
+    """分析页：额外的「原子对距离表」"""
 
     def __init__(self, page, values, cfg, parent=None):
         super().__init__(page, values, parent)
         lay = self.layout()
-        card = Card("关注的原子对距离", "对应交付物 ③⑤ — 测量这些原子对之间的距离随时间的分布")
-        self.dist_table = EditableTable(schema.DIST_COLUMNS, cfg.get("dist_pairs"))
+        card = Card("关注的原子对距离", "对应交付物 ③⑤ — 这些距离随时间的分布")
+        self.dist_table = EditableTable(schema.DIST_COLUMNS, cfg.get("dist_pairs"),
+                                        stretch_last=False)
         card.add(self.dist_table)
-        lay.insertWidget(lay.count() - 1, card)
+        lay.insertWidget(1, card)
 
     def collect(self, into: dict):
         super().collect(into)
@@ -151,71 +248,128 @@ class MonitorPage(QtWidgets.QWidget):
         super().__init__(parent)
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
-        hdr, _ = _page_header("运行监控", "实时查看每条轨迹跑到哪了、还剩多久，随时可以暂停或停止。")
-        v.addWidget(hdr)
+        v.setSpacing(14)
 
-        bar = QtWidgets.QHBoxLayout()
-        self.btn_run = QtWidgets.QPushButton("▶ 开始运行")
+        self.header = PageHeader(
+            7, "运行监控", "实时进度、预计剩余时间与日志；随时可以暂停、继续或停止。")
+        v.addWidget(self.header)
+
+        # ---- 操作条 ----
+        bar = QtWidgets.QFrame()
+        bl = QtWidgets.QHBoxLayout(bar)
+        bl.setContentsMargins(0, 0, 0, 2)
+        bl.setSpacing(8)
+        self.btn_run = QtWidgets.QPushButton("▶  开始运行")
         self.btn_run.setObjectName("Primary")
-        self.btn_pause = QtWidgets.QPushButton("⏸ 暂停")
-        self.btn_stop = QtWidgets.QPushButton("⏹ 停止")
-        self.btn_build = QtWidgets.QPushButton("重建体系")
-        self.btn_build.setToolTip("按当前参数重新建模→拓扑→加盒→溶剂化→加离子→能量最小化（幂等：参数没变会直接跳过）")
+        self.btn_pause = QtWidgets.QPushButton("‖  暂停")
+        self.btn_stop = QtWidgets.QPushButton("■  停止")
+        self.btn_stop.setObjectName("Danger")
+        self.btn_build = QtWidgets.QPushButton("重建任务")
+        self.btn_build.setToolTip(
+            "用当前参数重建体系：参数没变会自动跳过；体系参数变了会归档旧轨迹并从头计算。\n"
+            "参数没变但想从零重跑，可在弹窗里勾选“强制从零重建”。")
         self.btn_qc = QtWidgets.QPushButton("平衡质量检查")
         self.btn_qc.setToolTip("用 gmx energy 读取预平衡的能量文件，核对温度/密度/压强")
+        for b in (self.btn_run, self.btn_pause, self.btn_stop, self.btn_build, self.btn_qc):
+            bl.addWidget(b)
         self.btn_run.clicked.connect(self.start_clicked)
         self.btn_pause.clicked.connect(self.pause_clicked)
         self.btn_stop.clicked.connect(self.stop_clicked)
         self.btn_build.clicked.connect(self.build_clicked)
         self.btn_qc.clicked.connect(self.qc_clicked)
         self.btn_pause.setEnabled(False); self.btn_stop.setEnabled(False)
-        bar.addWidget(self.btn_run); bar.addWidget(self.btn_pause); bar.addWidget(self.btn_stop)
-        bar.addWidget(self.btn_build); bar.addWidget(self.btn_qc)
-        bar.addStretch(1)
-        # 当前计算设备（GPU 型号 / 利用率 / 显存），数据来自 tools/mdstatus.py 的 gpu 字段
-        self.lbl_dev = QtWidgets.QLabel("")
-        self.lbl_dev.setStyleSheet("color:#6b7280;font-size:12.5px;")
-        bar.addWidget(self.lbl_dev)
-        self.lbl_status = QtWidgets.QLabel("空闲")
-        self.lbl_status.setStyleSheet("color:#6b7280;")
-        bar.addWidget(self.lbl_status)
-        v.addLayout(bar)
+        bl.addStretch(1)
+        self.lbl_batch = QtWidgets.QLabel("批次：当前工作区")
+        self.lbl_batch.setObjectName("GroupNote")
+        bl.addWidget(self.lbl_batch)
+        v.addWidget(bar)
 
+        # ---- 关键数字 ----
+        tiles = QtWidgets.QHBoxLayout()
+        tiles.setSpacing(10)
+        self.tile_state = StatTile("运行状态", "空闲", "等待开始")
+        self.lbl_status = self.tile_state.val
+        self.tile_prog = StatTile("总进度", "0%", "0 / 0 ns")
+        self.tile_time = StatTile("已运行 / 预计剩余", "—", "开始后自动估算")
+        self.tile_dev = StatTile("计算设备", "未检测", "CPU / GPU")
+        self.lbl_dev = self.tile_dev.val
+        self.lbl_dev_sub = self.tile_dev.sub
+        for t in (self.tile_state, self.tile_prog, self.tile_time, self.tile_dev):
+            tiles.addWidget(t, 1)
+        v.addLayout(tiles)
+
+        # ---- 进度条 ----
         pw = QtWidgets.QHBoxLayout()
-        self.lbl_prog = QtWidgets.QLabel("总进度")
-        self.lbl_prog.setStyleSheet("color:#6b7280;font-size:12.5px;")
-        self.prog = QtWidgets.QProgressBar(); self.prog.setValue(0)
-        self.lbl_prog_val = QtWidgets.QLabel("0%")
-        pw.addWidget(self.lbl_prog); pw.addWidget(self.prog, 1); pw.addWidget(self.lbl_prog_val)
+        pw.setSpacing(10)
+        self.lbl_prog = QtWidgets.QLabel("总体进度")
+        self.lbl_prog.setObjectName("GroupNote")
+        self.prog = QtWidgets.QProgressBar()
+        self.prog.setValue(0)
+        self.lbl_prog_val = QtWidgets.QLabel("0 / 0 ns (0%)")
+        self.lbl_prog_val.setObjectName("GroupNote")
+        pw.addWidget(self.lbl_prog)
+        pw.addWidget(self.prog, 1)
+        pw.addWidget(self.lbl_prog_val)
         v.addLayout(pw)
 
-        # 已运行 / 预计剩余：数据由 tools/mdstatus.py 算好（界面与命令行同一份结果），
-        # 这里只负责显示，避免两处各算一套、数字还对不上。
         self.lbl_time = QtWidgets.QLabel("")
-        self.lbl_time.setObjectName("TimeLine")
-        self.lbl_time.setStyleSheet("color:#4b5563;font-size:12.6px;")
-        self.lbl_time.setToolTip(
-            "「已运行」= 本次调度开始到现在的真实耗时（从 logs/launch.out 的启动时间算起，\n"
-            "关掉界面也不会丢；中途停止/暂停的时间会单独标出）。\n"
-            "「预计剩余」= 还没跑的 ns ÷ 当前实测总速度，随速度实时刷新。")
+        self.lbl_time.setObjectName("BannerInfo")
+        self.lbl_time.setWordWrap(True)
         v.addWidget(self.lbl_time)
 
-        card = Card("任务列表")
-        self.table = QtWidgets.QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["条件", "重复", "状态", "进度", "速度", "预计剩余"])
-        self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.setMinimumHeight(190)
-        card.add(self.table)
-        v.addWidget(card)
+        self.lbl_force = QtWidgets.QLabel("力扫描：—")
+        self.lbl_force.setObjectName("GroupNote")
+        self.lbl_force.setWordWrap(True)
+        v.addWidget(self.lbl_force)
 
-        card2 = Card("运行日志")
+        # ---- 标签页：任务 / 日志 ----
+        tabs = QtWidgets.QTabWidget()
+        tabs.setDocumentMode(True)
+        t1 = QtWidgets.QWidget()
+        l1 = QtWidgets.QVBoxLayout(t1)
+        l1.setContentsMargins(0, 10, 0, 0)
+        self.table = QtWidgets.QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(
+            ["条件", "类型", "重复", "状态", "进度", "速度", "预计剩余"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.horizontalHeader().setHighlightSections(False)
+        _th = self.table.horizontalHeader()
+        _th.setStretchLastSection(False)
+        for _i, _w in enumerate([240, 92, 62, 152, 180, 105, 120]):
+            self.table.setColumnWidth(_i, _w)
+        _th.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
+        self.table.setMinimumHeight(240)
+        l1.addWidget(self.table)
+        tabs.addTab(t1, "任务队列")
+
+        t2 = QtWidgets.QWidget()
+        l2 = QtWidgets.QVBoxLayout(t2)
+        l2.setContentsMargins(0, 10, 0, 0)
+        l2.setSpacing(8)
         self.log = QtWidgets.QPlainTextEdit()
         self.log.setObjectName("Log")
         self.log.setReadOnly(True)
-        self.log.setMinimumHeight(200)
-        card2.add(self.log)
-        v.addWidget(card2, 1)
+        self.log.setMinimumHeight(240)
+        l2.addWidget(self.log, 1)
+        hb = QtWidgets.QHBoxLayout()
+        self.btn_log_clear = QtWidgets.QPushButton("清空显示")
+        self.btn_log_copy = QtWidgets.QPushButton("复制全部")
+        self.btn_log_clear.clicked.connect(self.log.clear)
+        self.btn_log_copy.clicked.connect(self._copy_log)
+        hb.addWidget(self.btn_log_clear); hb.addWidget(self.btn_log_copy)
+        hb.addStretch(1)
+        note = QtWidgets.QLabel("日志只影响显示，不会删除磁盘上的记录")
+        note.setObjectName("GroupNote")
+        hb.addWidget(note)
+        l2.addLayout(hb)
+        tabs.addTab(t2, "运行日志")
+        v.addWidget(tabs, 1)
+
+    def _copy_log(self):
+        QtWidgets.QApplication.clipboard().setText(self.log.toPlainText())
 
     def append_log(self, text):
         self.log.appendPlainText(text)
@@ -224,12 +378,19 @@ class MonitorPage(QtWidgets.QWidget):
     def set_tasks(self, tasks):
         self.table.setRowCount(len(tasks))
         for r, t in enumerate(tasks):
-            for c, key in enumerate(["cond", "rep", "status", "progress", "speed", "eta"]):
+            for c, key in enumerate(["cond", "kind", "rep", "status", "progress",
+                                     "speed", "eta"]):
                 it = QtWidgets.QTableWidgetItem(str(t.get(key, "")))
                 self.table.setItem(r, c, it)
+        self.table.horizontalHeader().setStretchLastSection(False)
+
+    _STATE_COLOR = {"运行中": "#1d4ed8", "已完成": "#067647", "已暂停": "#b45309",
+                    "已中断（可续跑）": "#b45309", "待运行": "#64748b",
+                    "预平衡": "#1d4ed8"}
 
     def update_task(self, row, **kw):
-        mapping = {"cond": 0, "rep": 1, "status": 2, "progress": 3, "speed": 4, "eta": 5}
+        mapping = {"cond": 0, "kind": 1, "rep": 2, "status": 3,
+                   "progress": 4, "speed": 5, "eta": 6}
         for k, val in kw.items():
             if k in mapping:
                 it = self.table.item(row, mapping[k])
@@ -237,6 +398,10 @@ class MonitorPage(QtWidgets.QWidget):
                     it = QtWidgets.QTableWidgetItem("")
                     self.table.setItem(row, mapping[k], it)
                 it.setText(str(val))
+                if k == "status":
+                    color = self._STATE_COLOR.get(str(val))
+                    if color:
+                        it.setForeground(QtGui.QColor(color))
 
 
 # =====================================================================
@@ -246,84 +411,189 @@ class ResultPage(QtWidgets.QWidget):
     export_csv = QtCore.pyqtSignal()
     export_fig = QtCore.pyqtSignal()
     export_report = QtCore.pyqtSignal()
+    export_excel = QtCore.pyqtSignal()
+    export_md = QtCore.pyqtSignal()
+    export_zip = QtCore.pyqtSignal()
+    batch_changed = QtCore.pyqtSignal(str)
+    archive_batch = QtCore.pyqtSignal()
+    new_batch = QtCore.pyqtSignal()
     run_analysis = QtCore.pyqtSignal()
     refresh_clicked = QtCore.pyqtSignal()
 
-    SS_ROWS = ["α-螺旋 (H)", "3₁₀-螺旋 (G)", "π-螺旋 (I)", "β-折叠 (E)",
+    SS_ROWS = ["α-螺旋 (H)", "3(10)-螺旋 (G)", "π-螺旋 (I)", "β-折叠 (E)",
                "β-桥 (B)", "转角 (T)", "弯曲 (S)", "卷曲 (C)"]
 
     def __init__(self, parent=None):
         super().__init__(parent)
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
-        hdr, _ = _page_header("结果与报告", "所有数值表、曲线图和最终报告，可直接导出。")
-        v.addWidget(hdr)
+        v.setSpacing(12)
 
-        card = Card("二级结构占比对比", "DSSP 八类原始分类 · 均值 ± 标准差")
-        note = QtWidgets.QLabel(
-            "⚠️ 注意：此处按 DSSP 八类<b>原始分类</b>呈现。原服务商报告把 DSSP 的"
-            "「Bend 弯曲」当作「β-折叠」汇总，导致「β-折叠增加 10.7%」的结论不成立。")
-        note.setWordWrap(True)
-        note.setStyleSheet("background:#fffbeb;color:#92400e;border-radius:8px;padding:9px 12px;font-size:12.4px;")
-        card.add(note); card.v.addSpacing(8)
-        self.ss_table = QtWidgets.QTableWidget(len(self.SS_ROWS), 1)
-        self.ss_table.setVerticalHeaderLabels(self.SS_ROWS)
-        self.ss_table.verticalHeader().setVisible(True)
-        self.ss_table.setMinimumHeight(250)
-        card.add(self.ss_table)
-        v.addWidget(card)
+        head = PageHeader(
+            8, "结果与报告", "所有数值表、曲线图和最终报告都在这里，可直接打开或导出。")
+        v.addWidget(head)
 
-        from .charts import ChartPanel
-        card_c = Card("结果曲线图", "轨迹算成数据后，这里按条件对比各条曲线")
-        self.charts = ChartPanel()
-        card_c.add(self.charts)
-        v.addWidget(card_c)
+        # ---- 第一行：实验批次 ----
+        bar = QtWidgets.QHBoxLayout()
+        bar.setSpacing(8)
+        lab = QtWidgets.QLabel("实验批次")
+        lab.setObjectName("GroupNote")
+        bar.addWidget(lab)
+        self.batch_combo = QtWidgets.QComboBox()
+        self.batch_combo.addItem("当前工作区", "")
+        self.batch_combo.setMinimumWidth(220)
+        self.batch_combo.currentIndexChanged.connect(
+            lambda *_: self.batch_changed.emit(self.batch_combo.currentData() or ""))
+        bar.addWidget(self.batch_combo)
+        self.btn_archive = QtWidgets.QPushButton("归档当前批次")
+        self.btn_archive.setToolTip("把当前结果整体存到 runs/ 下，不删除任何文件")
+        self.btn_new_batch = QtWidgets.QPushButton("新建批次")
+        self.btn_new_batch.setToolTip("归档当前结果并清空工作区，用于换参数重跑")
+        self.btn_archive.clicked.connect(self.archive_batch)
+        self.btn_new_batch.clicked.connect(self.new_batch)
+        bar.addWidget(self.btn_archive)
+        bar.addWidget(self.btn_new_batch)
+        bar.addStretch(1)
+        self.lbl_batch = QtWidgets.QLabel("当前工作区（实时结果）")
+        self.lbl_batch.setObjectName("GroupNote")
+        bar.addWidget(self.lbl_batch)
+        v.addLayout(bar)
 
-        # ---- 结果总览：关键数字 ----
-        card_ov = Card("结果总览（关键数字）",
-                       "直接从 05_analysis/data 里读出来；Y702 SASA 是方案点名的核心指标")
+        # ---- 第二行：运行分析与导出（按钮靠右，永远不会超出窗口）----
+        bar2 = QtWidgets.QHBoxLayout()
+        bar2.setSpacing(8)
+        self.lbl_data = QtWidgets.QLabel("尚未运行分析")
+        self.lbl_data.setObjectName("GroupNote")
+        self.lbl_data.setWordWrap(True)
+        self.lbl_data.setMinimumWidth(0)
+        self.lbl_data.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                                    QtWidgets.QSizePolicy.Preferred)
+        bar2.addWidget(self.lbl_data, 1)
+        self.btn_analyze = QtWidgets.QPushButton("▶  一键收尾（分析 + 报告）")
+        self.btn_analyze.setObjectName("Primary")
+        self.btn_analyze.clicked.connect(self.run_analysis)
+        bar2.addWidget(self.btn_analyze)
+        self.btn_report = QtWidgets.QPushButton("生成报告")
+        self.btn_report.clicked.connect(self.export_report)
+        bar2.addWidget(self.btn_report)
+        self._export_menu()
+        bar2.addWidget(self.btn_export)
+        v.addLayout(bar2)
+
+        # ---- 标签页 ----
+        self.tabs = QtWidgets.QTabWidget()
+        self.tabs.setDocumentMode(True)
+        v.addWidget(self.tabs, 1)
+
+        # --- 总览 ---
+        t_ov = QtWidgets.QWidget()
+        lo = QtWidgets.QVBoxLayout(t_ov)
+        lo.setContentsMargins(0, 10, 0, 0)
+        lo.setSpacing(12)
+
+        card_prov = Card("批次与数据溯源",
+                         "只显示实际 run_meta / manifest；当前界面参数不会被冒充成已跑结果")
+        self.prov_table = QtWidgets.QTableWidget(0, 2)
+        self.prov_table.setHorizontalHeaderLabels(["项目", "实际内容"])
+        self.prov_table.verticalHeader().setVisible(False)
+        self.prov_table.setShowGrid(False)
+        self.prov_table.setAlternatingRowColors(True)
+        self.prov_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.prov_table.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
+        self.prov_table.horizontalHeader().setStretchLastSection(True)
+        self.prov_table.horizontalHeader().setHighlightSections(False)
+        self.prov_table.setColumnWidth(0, 180)
+        self.prov_table.verticalHeader().setDefaultSectionSize(32)
+        self.prov_table.setMinimumHeight(150)
+        self.prov_table.setMaximumHeight(260)
+        card_prov.add(self.prov_table)
+        lo.addWidget(card_prov)
+
+        card_ov = Card("关键数字", "直接读 05_analysis/data；Y702 SASA 是方案点名的核心指标")
         self.lbl_overview = QtWidgets.QLabel("尚无分析数据。")
         self.lbl_overview.setObjectName("GroupNote")
         self.lbl_overview.setWordWrap(True)
         card_ov.add(self.lbl_overview)
-        card_ov.v.addSpacing(6)
         self.ov_table = QtWidgets.QTableWidget(0, 7)
         self.ov_table.setHorizontalHeaderLabels(
             ["轨迹", "帧数", "Y702 SASA (Å²)", "RMSD (Å)", "Rg (Å)",
              "总 SASA (Å²)", "最大柔性残基"])
         self.ov_table.verticalHeader().setVisible(False)
         self.ov_table.horizontalHeader().setStretchLastSection(True)
-        self.ov_table.setMinimumHeight(140)
+        self.ov_table.horizontalHeader().setHighlightSections(False)
+        self.ov_table.setShowGrid(False)
+        self.ov_table.verticalHeader().setDefaultSectionSize(34)
+        self.ov_table.setMinimumHeight(150)
+        self.ov_table.setMaximumHeight(240)
         self.ov_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         card_ov.add(self.ov_table)
-        v.addWidget(card_ov)
+        lo.addWidget(card_ov)
 
-        # ---- 交付物清单 ----
-        card_f = Card("交付物清单", "05_analysis / 06_figures / 07_report 里的成品，可直接打开")
+        card_x = Card("结构解读", "氢键 / 盐桥 / 聚类 / 表面静电；缺数据显示“未计算”")
+        self.lbl_extras = QtWidgets.QLabel("尚无结构解读数据。")
+        self.lbl_extras.setWordWrap(True)
+        card_x.add(self.lbl_extras)
+        lo.addWidget(card_x)
+
+        card_ss = Card("二级结构占比", "DSSP 八类原始分类 · 均值 ± 标准差")
+        card_ss.add(banner(
+            "按 DSSP 八类<b>原始分类</b>呈现。原服务商报告把「Bend 弯曲」当作"
+            "「β-折叠」汇总，导致「β-折叠增加 10.7%」的结论不成立。"))
+        card_ss.v.addSpacing(10)
+        self.ss_table = QtWidgets.QTableWidget(len(self.SS_ROWS), 1)
+        self.ss_table.setVerticalHeaderLabels(self.SS_ROWS)
+        self.ss_table.verticalHeader().setVisible(True)
+        self.ss_table.horizontalHeader().setHighlightSections(False)
+        self.ss_table.setShowGrid(False)
+        self.ss_table.setMinimumHeight(250)
+        card_ss.add(self.ss_table)
+        lo.addWidget(card_ss)
+        self.tabs.addTab(t_ov, "结果总览")
+
+        # --- 曲线 ---
+        t_plot = QtWidgets.QWidget()
+        lp = QtWidgets.QVBoxLayout(t_plot)
+        lp.setContentsMargins(0, 10, 0, 0)
+        card_c = Card("结果曲线", "轨迹算成数据后，按条件对比各条曲线")
+        from .charts import ChartPanel
+        self.charts = ChartPanel()
+        card_c.add(self.charts)
+        lp.addWidget(card_c)
+        lp.addStretch(1)
+        self.tabs.addTab(t_plot, "曲线图")
+
+        # --- 文件 ---
+        t_files = QtWidgets.QWidget()
+        lf = QtWidgets.QVBoxLayout(t_files)
+        lf.setContentsMargins(0, 10, 0, 0)
+        card_f = Card("交付物清单", "05_analysis / 06_figures / 07_report 里的成品")
         self.lbl_files = QtWidgets.QLabel("尚无产物。")
         self.lbl_files.setObjectName("GroupNote")
         self.lbl_files.setWordWrap(True)
         card_f.add(self.lbl_files)
-        card_f.v.addSpacing(6)
         self.file_table = QtWidgets.QTableWidget(0, 4)
         self.file_table.setHorizontalHeaderLabels(["类别", "文件", "大小", "生成时间"])
         self.file_table.verticalHeader().setVisible(False)
+        self.file_table.setShowGrid(False)
+        self.file_table.setAlternatingRowColors(True)
+        self.file_table.verticalHeader().setDefaultSectionSize(34)
         _fh = self.file_table.horizontalHeader()
+        _fh.setHighlightSections(False)
         _fh.setSectionResizeMode(0, QtWidgets.QHeaderView.Fixed)
-        _fh.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)   # 文件名占满，别被截断
+        _fh.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
         _fh.setSectionResizeMode(2, QtWidgets.QHeaderView.Fixed)
         _fh.setSectionResizeMode(3, QtWidgets.QHeaderView.Fixed)
-        self.file_table.setColumnWidth(0, 92)
+        self.file_table.setColumnWidth(0, 96)
         self.file_table.setColumnWidth(2, 96)
-        self.file_table.setColumnWidth(3, 118)
-        self.file_table.setMinimumHeight(190)
+        self.file_table.setColumnWidth(3, 128)
+        self.file_table.setMinimumHeight(320)
         self.file_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.file_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.file_table.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
         self.file_table.doubleClicked.connect(lambda *_: self.open_selected())
         card_f.add(self.file_table)
-        card_f.v.addSpacing(8)
         hf = QtWidgets.QHBoxLayout()
+        hf.setSpacing(8)
         self.btn_open = QtWidgets.QPushButton("打开选中文件")
         self.btn_open.setObjectName("Primary")
         self.btn_reveal = QtWidgets.QPushButton("在访达中显示")
@@ -340,46 +610,49 @@ class ResultPage(QtWidgets.QWidget):
         self.lbl_hint.setObjectName("GroupNote")
         hf.addWidget(self.lbl_hint)
         card_f.v.addLayout(hf)
-        v.addWidget(card_f)
+        lf.addWidget(card_f)
+        lf.addStretch(1)
+        self.tabs.addTab(t_files, "文件")
 
-        # ---- 报告预览 ----
+        # --- 报告 ---
+        t_rep = QtWidgets.QWidget()
+        lr = QtWidgets.QVBoxLayout(t_rep)
+        lr.setContentsMargins(0, 10, 0, 0)
         card_r = Card("报告预览", "不用离开界面就能读最终报告")
         hr = QtWidgets.QHBoxLayout()
+        hr.setSpacing(8)
         self.report_combo = QtWidgets.QComboBox()
         self.report_combo.currentIndexChanged.connect(self._load_report)
         self.btn_rep_open = QtWidgets.QPushButton("打开报告文件")
         self.btn_rep_open.clicked.connect(self.open_current_report)
-        hr.addWidget(QtWidgets.QLabel("报告："))
+        hr.addWidget(QtWidgets.QLabel("报告文件"))
         hr.addWidget(self.report_combo, 1)
         hr.addWidget(self.btn_rep_open)
         card_r.v.addLayout(hr)
-        card_r.v.addSpacing(6)
         self.report_view = QtWidgets.QTextBrowser()
         self.report_view.setOpenExternalLinks(True)
-        self.report_view.setMinimumHeight(260)
+        self.report_view.setMinimumHeight(360)
+        self.report_view.setStyleSheet("QTextBrowser{background:#ffffff;border:none;}")
         card_r.add(self.report_view)
-        v.addWidget(card_r)
+        lr.addWidget(card_r, 1)
+        self.tabs.addTab(t_rep, "报告")
 
-        card2 = Card("分析与导出", "「运行分析」把轨迹算成数据；下面三个导出都基于这些数据")
-        self.lbl_data = QtWidgets.QLabel("尚未运行分析")
-        self.lbl_data.setObjectName("GroupNote")
-        self.lbl_data.setWordWrap(True)
-        card2.add(self.lbl_data)
-        card2.v.addSpacing(8)
-        h = QtWidgets.QHBoxLayout()
-        for text, sig, obj in [("▶ 运行分析（轨迹 → 数据）", self.run_analysis, "Primary"),
-                               ("导出结构标注图 (PNG)", self.export_fig, ""),
-                               ("导出距离时间序列 (CSV)", self.export_csv, ""),
-                               ("生成分析报告", self.export_report, "")]:
-            b = QtWidgets.QPushButton(text)
-            if obj:
-                b.setObjectName(obj)
-            b.clicked.connect(sig)
-            h.addWidget(b)
-        h.addStretch(1)
-        card2.v.addLayout(h)
-        v.addWidget(card2)
-        v.addStretch(1)
+    def _export_menu(self):
+        self.btn_export = QtWidgets.QToolButton()
+        self.btn_export.setObjectName("Preset")
+        self.btn_export.setText("导出 ▾")
+        self.btn_export.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.btn_export.setCursor(QtCore.Qt.PointingHandCursor)
+        menu = QtWidgets.QMenu(self.btn_export)
+        for text, sig in [("Excel 工作簿 (.xlsx)", self.export_excel),
+                          ("Markdown 表格 (.md)", self.export_md),
+                          ("完整结果包 (.zip)", self.export_zip),
+                          ("结构标注图 (.png)", self.export_fig),
+                          ("距离时间序列 (.csv)", self.export_csv)]:
+            act = QtWidgets.QAction(text, menu)
+            act.triggered.connect(lambda _c=False, s=sig: s.emit())
+            menu.addAction(act)
+        self.btn_export.setMenu(menu)
 
     # ---- 结果查看 ----
     def set_overview(self, rows, brief=""):
@@ -388,7 +661,7 @@ class ResultPage(QtWidgets.QWidget):
         for r, row in enumerate(rows):
             for c, k in enumerate(keys):
                 it = QtWidgets.QTableWidgetItem(str(row.get(k, "—")))
-                if k == "y702_sasa":          # 核心指标，加粗
+                if k == "y702_sasa":
                     f = it.font(); f.setBold(True); it.setFont(f)
                 self.ov_table.setItem(r, c, it)
         _h = self.ov_table.horizontalHeader()
@@ -402,6 +675,29 @@ class ResultPage(QtWidgets.QWidget):
                 brief = (brief + "　二级结构：" +
                          "；".join(f"{r['tag']} {r['ss']}" for r in extra)).strip()
         self.lbl_overview.setText(brief or "尚无分析数据。")
+        h = 44 + max(1, len(rows)) * 36
+        self.ov_table.setMinimumHeight(h)
+        self.ov_table.setMaximumHeight(max(h, 120))
+
+    def set_provenance(self, summary):
+        summary = dict(summary or {})
+        if not summary:
+            summary = {"状态": "缺少 run_meta 与 manifest；无法确认实际批次"}
+        self.prov_table.setRowCount(len(summary))
+        for r, (key, value) in enumerate(summary.items()):
+            k = QtWidgets.QTableWidgetItem(str(key))
+            v = QtWidgets.QTableWidgetItem(str(value))
+            k.setToolTip(str(key))
+            v.setToolTip(str(value))
+            if str(key).startswith("⚠") or "未通过" in str(value):
+                v.setForeground(QtGui.QBrush(QtGui.QColor("#b45309")))
+                f = v.font()
+                f.setBold(True)
+                v.setFont(f)
+            self.prov_table.setItem(r, 0, k)
+            self.prov_table.setItem(r, 1, v)
+        self.prov_table.resizeRowsToContents()
+        self.prov_table.setMaximumHeight(min(360, max(150, 40 + len(summary) * 34)))
 
     def set_deliverables(self, files):
         self._files = list(files)
@@ -458,7 +754,7 @@ class ResultPage(QtWidgets.QWidget):
         paths = getattr(self, "_report_paths", [])
         if not (0 <= i < len(paths)):
             self.report_view.setHtml(
-                "<p style='color:#9ca3af'>还没有报告。上面点「生成分析报告」后，"
+                "<p style='color:#9ca3af'>还没有报告。点右上角「生成报告」后，"
                 "这里会直接显示报告内容。</p>")
             return
         try:
@@ -468,17 +764,46 @@ class ResultPage(QtWidgets.QWidget):
             self.report_view.setHtml(f"<p style='color:#b91c1c'>读取失败：{e}</p>")
             return
         self.report_view.setHtml(
-            "<style>body{font-size:13px;color:#374151;line-height:1.75}"
-            "h1{font-size:19px}h2{font-size:16px}h3{font-size:14px}"
-            "td,th{font-size:12.5px}</style>" + results.md_to_html(txt))
+            "<style>body{font-size:13px;color:#334155;line-height:1.75}"
+            "h1{font-size:20px}h2{font-size:16px}h3{font-size:14px}"
+            "td,th{font-size:12.5px} th{background:#f8fafc}</style>"
+            + results.md_to_html(txt))
 
     def open_current_report(self):
         i = self.report_combo.currentIndex()
         paths = getattr(self, "_report_paths", [])
         if not (0 <= i < len(paths)):
-            QtWidgets.QMessageBox.information(self, "还没有报告", "请先点「生成分析报告」。")
+            QtWidgets.QMessageBox.information(self, "还没有报告", "请先点「生成报告」。")
             return
         results.open_path(paths[i])
+
+    def set_batches(self, rows, active=""):
+        self.batch_combo.blockSignals(True)
+        cur = active or self.batch_combo.currentData() or ""
+        self.batch_combo.clear()
+        self.batch_combo.addItem("当前工作区（实时）", "")
+        for r in rows:
+            label = r.get("label") or r.get("run_id")
+            self.batch_combo.addItem("%s · %s" % (label, r.get("run_id")),
+                                     r.get("run_id"))
+        j = self.batch_combo.findData(cur)
+        self.batch_combo.setCurrentIndex(j if j >= 0 else 0)
+        self.batch_combo.blockSignals(False)
+        self.lbl_batch.setText(
+            "当前工作区：实时结果" if not cur else
+            "历史批次：%s（只读查看；重新分析请切回当前工作区）" % cur)
+
+    def set_extras(self, rows):
+        if not rows:
+            self.lbl_extras.setText("尚无结构解读数据 —— 运行分析后显示氢键 / 盐桥 / 聚类 / 静电。")
+            return
+        L = []
+        for r in rows:
+            L.append("%s：氢键 <b>%s</b>／帧，盐桥 <b>%s</b>／帧，聚类 <b>%s</b>，"
+                     "静电范围 <b>%s</b>" % (
+                         r.get("tag"), r.get("hbond", "—"), r.get("salt", "—"),
+                         r.get("cluster", "—"), r.get("estat", "—")))
+        self.lbl_extras.setText("<br>".join(L))
 
     def set_conditions(self, names):
         self.ss_table.setColumnCount(len(names))

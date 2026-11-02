@@ -9,11 +9,11 @@
 #     analysis.json   -> 分析出图（tools/mdanalysis.py / gui.engine）
 #   本文件里只有下面标了【生效】的变量会被脚本读取；
 #   其余变量仅供人工查看，**改了不会改变模拟结果**。要改参数请在界面里改。
-# 生成时间: 2026-10-10 20:43:21
+# 生成时间: 2026-11-02 09:22:44
 # ============================================================
 
 # ---- 体系/EM 指纹（快照；判断重建用的是 run_meta.json 里的同名键）----
-SYSTEM_SIG=68c8d07af6235f0c
+SYSTEM_SIG=b1f5a0c223674ecf
 EM_SIG=2272a5f47bc42710
 
 # ---- 【生效】源配置（build_system.sh / make_figures.sh 读它）----
@@ -49,8 +49,8 @@ EM_TOL=1000.0
 # ---- 预平衡 / 生产（快照；真正生效的是 mdp/*.mdp）----
 EQ_TEMPERATURE=298.15   # 【生效】tools/qc_balance.py 读它
 EQ_REF_P=1.0          # 【生效】tools/qc_balance.py 读它
-NVT_PS=500.0
-NPT_PS=500.0
+NVT_PS=50.0
+NPT_PS=50.0
 DT_PS=0.002
 
 # ---- 随机种子（快照；调度读 run_meta.json）----
@@ -59,20 +59,19 @@ MANUAL_SEED=0
 
 # ---- 压强条件: "标签:ref_p(bar)"（快照；调度读 run_meta.json）----
 CONDITIONS=(
-  "p1:1.0"
-  "p1p16:1.16"
+  "p1:1.0#hydrostatic"
 )
 
-N_REPLICAS=2                 # 每个压强条件跑几条（不同随机种子）
-PARALLEL=2                   # 同时跑几条
-NTOMP=4                      # 每条占用几个线程
+N_REPLICAS=1                 # 每个压强条件跑几条（不同随机种子）
+PARALLEL=1                   # 同时跑几条
+NTOMP=8                      # 每条占用几个线程
 
 # ---- 生产模拟（快照；真正生效的是 mdp/prod_template.mdp）----
-PROD_NS=100.0
+PROD_NS=1.4000000000000004
 
 # ---- 分析与出图（ANA_* 是快照；FIG_*【生效】）----
-ANA_DISCARD_NS=5.0
-ANA_STRIDE=10
+ANA_DISCARD_NS=0.1
+ANA_STRIDE=5
 FIG_TOOL='PyMOL'          # 【生效】make_figures.sh 读它
 FIG_DPI=300                # 【生效】make_figures.sh 读它
 

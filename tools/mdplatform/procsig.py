@@ -28,7 +28,9 @@ def mdrun_procs():
         return _windows_procs()
     try:
         out = subprocess.run(["ps", "-Ao", "pid=,stat=,comm="],
-                             capture_output=True, text=True, timeout=10).stdout
+                             capture_output=True, text=True,
+                             encoding="utf-8", errors="replace",
+                             timeout=10).stdout
     except Exception:
         return []
     res = []
@@ -46,7 +48,9 @@ def _windows_procs():
     """Windows 原生（我们不用，但别让状态页直接崩）。"""
     try:
         out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq gmx.exe", "/NH"],
-                             capture_output=True, text=True, timeout=15).stdout
+                             capture_output=True, text=True,
+                             encoding="utf-8", errors="replace",
+                             timeout=15).stdout
     except Exception:
         return []
     res = []

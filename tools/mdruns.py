@@ -37,6 +37,8 @@ from mdplatform import load_profile, physical_cores        # noqa: E402
 from mdplatform import gmx as gmxmod                        # noqa: E402
 from mdplatform import procman, procsig                     # noqa: E402
 import mdlayout                                             # noqa: E402
+import conditions as condmod                                # noqa: E402
+import pullindex                                             # noqa: E402
 
 STEP_RE = re.compile(r"^\s+(\d+)\s+([\d.]+)\s*$")
 START_BANNER = "=== ITIM2 MD 调度启动  %s ==="
@@ -98,7 +100,7 @@ class Log(object):
 def read_nsteps(mdp_path):
     """从 mdp 里取 nsteps；取不到或非法返回 0。"""
     try:
-        with open(mdp_path, errors="replace") as f:
+        with open(mdp_path, encoding="utf-8", errors="replace") as f:
             for line in f:
                 s = line.split(";")[0].split("#")[0].strip()
                 if s.startswith("nsteps"):
@@ -116,7 +118,7 @@ def last_step(log_path):
         return 0
     step = 0
     try:
-        with open(log_path, errors="replace") as f:
+        with open(log_path, encoding="utf-8", errors="replace") as f:
             for line in f:
                 m = STEP_RE.match(line)
                 if m:
@@ -131,7 +133,7 @@ def read_done(path):
     if not os.path.exists(path):
         return False, None
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             raw = (f.read() or "").strip()
     except OSError:
         return True, 0
@@ -149,9 +151,13 @@ class Ctx(object):
             self.meta = json.load(f)
         self.profile = load_profile(self.meta.get("runtime"))
         self.conds = [c["slug"] for c in (self.meta.get("conditions") or [])]
+        # 条件字典：旧 run_meta 只有 ref_p，normalize() 会自动补成 hydrostatic。
+        self.cond = {c["slug"]: condmod.normalize(
+                         c, self.meta.get("prod_ns", 100.0))
+                     for c in (self.meta.get("conditions") or [])}
         self.refp = {c["slug"]: c.get("ref_p")
                      for c in (self.meta.get("conditions") or [])}
-        self.labels = {c["slug"]: c.get("label", c["slug"])
+        self.labels = {c["slug"]: c.get("tag") or c.get("label", c["slug"])
                        for c in (self.meta.get("conditions") or [])}
         self.reps = max(int(self.meta.get("replicas") or 1), 1)
         self.dt = float(self.meta.get("dt_ps") or 0.002)
@@ -201,7 +207,7 @@ class RepLock(object):
             except FileExistsError:
                 # 陈旧锁：持有者已经不在了 -> 抢过来
                 try:
-                    with open(self.path) as f:
+                    with open(self.path, encoding="utf-8", errors="replace") as f:
                         holder = int((f.read() or "0").strip() or 0)
                 except (OSError, ValueError):
                     holder = 0
@@ -249,7 +255,8 @@ def _run_proc(argv, cwd, env, log, echo=True):
     try:
         p = subprocess.Popen(argv, cwd=cwd, env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, bufsize=1)
+                             text=True, encoding="utf-8", errors="replace",
+                             bufsize=1)
     except OSError as ex:
         raise RuntimeError("启动失败：%s（%s）" % (" ".join(argv), ex))
     for line in p.stdout:
@@ -260,12 +267,14 @@ def _run_proc(argv, cwd, env, log, echo=True):
     return p.returncode
 
 
-def grompp(ctx, workdir, mdp, out, struct, ref=None, traj=None, log=None):
+def grompp(ctx, workdir, mdp, out, struct, ref=None, traj=None, log=None, index=None):
     argv = [ctx.gmx, "grompp", "-f", mdp, "-c", struct]
     if ref:
         argv += ["-r", ref]
     if traj:
         argv += ["-t", traj]
+    if index:
+        argv += ["-n", index]
     argv += ["-p", os.path.join(ctx.sys, "topol.top"), "-o", out, "-maxwarn", "2"]
     rc = _run_proc(argv, workdir, ctx.env, log)
     if rc != 0 or not os.path.exists(os.path.join(workdir, out)):
@@ -322,7 +331,8 @@ def md_run(ctx, workdir, name, mdp_path, log, ntomp, flags):
 
     step = last_step(os.path.join(workdir, name + ".log"))
     if total and step >= total:
-        with open(os.path.join(workdir, name + ".done"), "w") as f:
+        with open(os.path.join(workdir, name + ".done"), "w",
+                  encoding="utf-8") as f:
             f.write("%d\n" % total)
         log("[done  ] %s  %s   已跑满 %d/%d 步" % (name, _now(), step, total))
         return True
@@ -344,12 +354,12 @@ def ensure_equilibration(ctx, rep, log, ntomp, flags):
         # ---- NVT ----
         src = os.path.join(ctx.mdp, "nvt.mdp")
         dst = os.path.join(w, "nvt.mdp")
-        with open(src, errors="replace") as f:
+        with open(src, encoding="utf-8", errors="replace") as f:
             text = f.read()
         # gen_seed 决定初始速度；逐条递增才能保证重复之间彼此独立
         text = re.sub(r"^gen_seed.*$", "gen_seed            = %d" % seed,
                       text, count=1, flags=re.M)
-        with open(dst, "w") as f:
+        with open(dst, "w", encoding="utf-8") as f:
             f.write(text)
         log("--- rep%d NVT 预平衡（seed=%d）" % (rep, seed))
         grompp(ctx, w, "nvt.mdp", "nvt.tpr",
@@ -361,9 +371,9 @@ def ensure_equilibration(ctx, rep, log, ntomp, flags):
         # ---- NPT ----
         npt_src = os.path.join(ctx.mdp, "npt.mdp")
         npt_dst = os.path.join(w, "npt.mdp")
-        with open(npt_src, errors="replace") as f:
+        with open(npt_src, encoding="utf-8", errors="replace") as f:
             npt_text = f.read()
-        with open(npt_dst, "w") as f:
+        with open(npt_dst, "w", encoding="utf-8") as f:
             f.write(npt_text)
         log("--- rep%d NPT 预平衡" % rep)
         grompp(ctx, w, "npt.mdp", "npt.tpr", "nvt.gro",
@@ -380,16 +390,35 @@ def run_one(ctx, rep, slug, log, ntomp, flags):
 
     d = mdlayout.run_dir(ctx.md, rep, slug)
     os.makedirs(d, exist_ok=True)
-    log("--- rep%d / %s (%s bar) 生产模拟" % (rep, slug, ctx.refp.get(slug)))
+    c = ctx.cond.get(slug) or condmod.normalize({"ref_p": ctx.refp.get(slug)},
+                                                ctx.meta.get("prod_ns", 100.0))
+    log("--- rep%d / %s（%s） 生产模拟" % (rep, slug, c.get("display", slug)))
     tmpl = os.path.join(ctx.mdp, "prod_template.mdp")
-    with open(tmpl, errors="replace") as f:
+    with open(tmpl, encoding="utf-8", errors="replace") as f:
         text = f.read()
-    text = text.replace("__REFP__", str(ctx.refp.get(slug)))
+    text = condmod.apply_to_mdp(text, c, ctx.meta.get("prod_ns", 100.0))
+
+    index = None
+    if c.get("kind") == "constant_force":
+        # 先按命名组生成/校验索引，再把 mdp 里的组名替换成实际名称。
+        info = pullindex.ensure_pull_index(
+            ctx.root, ctx.gmx, os.path.join(ctx.sys, "em.gro"), c,
+            env=ctx.env, log=log)
+        text = text.replace("pull-group1-name    = PullA",
+                            "pull-group1-name    = %s" % info["group1"])
+        text = text.replace("pull-group2-name    = PullB",
+                            "pull-group2-name    = %s" % info["group2"])
+        index = info["path"]
+        log("        [pull] %s，force=%.4g pN，geometry=%s"
+            % (info["selection"], c.get("force_pN", 0.0), c.get("geometry", "axial")))
+
     mdp_dst = os.path.join(d, "prod.mdp")
-    with open(mdp_dst, "w") as f:
+    with open(mdp_dst, "w", encoding="utf-8") as f:
         f.write(text)
-    grompp(ctx, d, "prod.mdp", "prod.tpr", os.path.join(ctx.md, "rep%d" % rep, "npt.gro"),
-           traj=os.path.join(ctx.md, "rep%d" % rep, "npt.cpt"), log=log)
+    grompp(ctx, d, "prod.mdp", "prod.tpr",
+           os.path.join(ctx.md, "rep%d" % rep, "npt.gro"),
+           traj=os.path.join(ctx.md, "rep%d" % rep, "npt.cpt"), log=log,
+           index=index)
     return md_run(ctx, d, "prod", mdp_dst, log, ntomp, flags)
 
 
@@ -398,7 +427,7 @@ def system_ready(ctx):
     def sig(name):
         p = os.path.join(ctx.sys, name)
         try:
-            with open(p) as f:
+            with open(p, encoding="utf-8", errors="replace") as f:
                 return (f.read() or "").strip()
         except OSError:
             return ""
@@ -421,6 +450,66 @@ def ensure_system(ctx, log):
     return True
 
 
+def _run_stream(argv, cwd, env, log, indent="        "):
+    """跑一个收尾子命令，并把输出逐行写进调度日志。"""
+    e = dict(env or {})
+    e["PYTHONUNBUFFERED"] = "1"
+    try:
+        p = subprocess.Popen(argv, cwd=cwd, env=e, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True,
+                             encoding="utf-8", errors="replace", bufsize=1)
+    except Exception as ex:
+        log("[auto  ] 启动失败：%s" % ex)
+        return 1
+    try:
+        if p.stdout:
+            for line in p.stdout:
+                line = line.rstrip()
+                if line:
+                    log(indent + line)
+    finally:
+        rc = p.wait()
+    return rc
+
+
+def finalize(ctx, log):
+    """全部生产轨迹完成后的自动收尾：出图 -> 分析 -> 报告。
+
+    这一段放在调度器里做，不依赖图形界面是否还开着。任何一步失败都只记录
+    日志，不回滚已经完成的模拟数据；下次运行 finalize 会继续补做。
+    """
+    log("[auto  ] 全部轨迹完成，开始自动收尾（出图 → 分析 → 报告）…")
+    steps = [
+        ("自动出图", ["bash", os.path.join(ctx.root, "04_md", "make_figures.sh")]),
+        ("自动分析", [sys.executable, os.path.join(_HERE, "mdanalysis.py"),
+                      "--root", ctx.root]),
+        ("CD 实验口径", [sys.executable, os.path.join(_HERE, "cd_experiment.py"),
+                          "--root", ctx.root, "--from-run-meta"]),
+        ("生产段 QC", [sys.executable, os.path.join(_HERE, "qc_production.py"),
+                        "--root", ctx.root]),
+        ("力扫描判定", [sys.executable, os.path.join(_HERE, "forcescan.py"),
+                        "--root", ctx.root]),
+        ("批次清单", [sys.executable, os.path.join(_HERE, "runstore.py"),
+                      "--root", ctx.root, "manifest"]),
+        ("自动报告", [sys.executable, os.path.join(_HERE, "mdreport.py"),
+                      "--root", ctx.root]),
+    ]
+    ok_all = True
+    for title, argv in steps:
+        log("[auto  ] %s 开始…" % title)
+        rc = _run_stream(argv, ctx.root, env=ctx.env, log=log)
+        if rc == 0:
+            log("[auto  ] %s 完成" % title)
+        else:
+            ok_all = False
+            log("[auto  ] %s 失败（退出码 %d），继续后面的步骤" % (title, rc))
+    if ok_all:
+        log("[auto  ] 收尾完成：05_analysis/data、06_figures、07_report 已更新")
+    else:
+        log("[auto  ] 收尾有失败项，请查看上面的 [auto] 日志；模拟数据未受影响")
+    return ok_all
+
+
 # ------------------------------------------------------------------ 调度
 def _scheduler_procs(root):
     """找到正在跑的 mdruns.py 进程（排除自己）。"""
@@ -428,7 +517,9 @@ def _scheduler_procs(root):
     out = []
     try:
         text = subprocess.run(["ps", "-Ao", "pid=,command="],
-                              capture_output=True, text=True, timeout=10).stdout
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace",
+                              timeout=10).stdout
     except Exception:
         return out
     needle = os.path.join("tools", "mdruns.py")
@@ -525,12 +616,7 @@ def dispatch(root, echo=True):
 
     if state["failed"] == 0:
         log.banner(DONE_BANNER)
-        log("[出图] 全部完成，自动出图…")
-        try:
-            subprocess.run(["bash", os.path.join(ctx.root, "04_md", "make_figures.sh")],
-                           cwd=ctx.root, env=ctx.env)
-        except Exception as ex:
-            log("[出图] 跳过：%s" % ex)
+        finalize(ctx, log)
         return 0
     log("=== 本轮结束（有未完成轨迹）  %s ===" % _now())
     return 1
@@ -555,7 +641,11 @@ def cmd_start(root, foreground=False):
     keep = procman.keepawake_prefix()
     if keep:
         argv = keep + argv
-    msg = mgr.start(argv, cwd=root)
+    try:
+        msg = mgr.start(argv, cwd=root)
+    except Exception as ex:
+        print("【启动失败】%s" % ex)
+        return 2
     print(msg)
     print("  查看进度: python tools/mdruns.py status")
     return 0
@@ -654,8 +744,14 @@ def cmd_one(root, rep, slug):
     return 0 if ok else 1
 
 
+def cmd_finalize(root):
+    """手动补跑自动收尾（出图 -> 分析 -> 报告）。"""
+    log = Log(root, echo=True)
+    return 0 if finalize(Ctx(root), log) else 1
+
+
 def main():
-    ap = argparse.ArgumentParser(description="ITIM-2 跨平台 MD 调度器")
+    ap = argparse.ArgumentParser(description="肽省心 跨平台 MD 调度器")
     ap.add_argument("--root", default=None)
     sub = ap.add_subparsers(dest="cmd")
 
@@ -670,6 +766,7 @@ def main():
     p = sub.add_parser("one")
     p.add_argument("--rep", required=True)
     p.add_argument("--slug", required=True)
+    sub.add_parser("finalize", help="全部跑完后补做：出图 -> 分析 -> 报告")
 
     a = ap.parse_args()
     root = a.root or os.path.realpath(os.path.join(_HERE, ".."))
@@ -688,6 +785,8 @@ def main():
         return cmd_resume(root)
     if a.cmd == "one":
         return cmd_one(root, a.rep, a.slug)
+    if a.cmd == "finalize":
+        return cmd_finalize(root)
     ap.print_help()
     return 1
 

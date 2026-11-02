@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  ITIM-2 分子模拟 —— Windows(WSL2) 一键部署 · WSL 内执行部分
+#  肽省心（PepEase）· 多肽分子模拟全流程工作台
+#  Windows(WSL2) 一键部署 · WSL 内执行部分
 #
 #  由 一键部署.cmd / deploy.ps1 自动调用；也可以在 WSL 终端里手动跑。
 #
@@ -16,6 +17,10 @@
 #     bash wsl_setup.sh /mnt/c/Users/me/Desktop/kit/ITIM2_MD_portable_20261010.tar.gz
 # =============================================================================
 set -uo pipefail
+
+# WSL/Windows 混用时统一 UTF-8，避免中文文件名与中文日志乱码。
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
 
 TARBALL="${1:-}"
 TARGET=""
@@ -51,7 +56,7 @@ inf()  { printf '   · %s\n' "$1"; }
 die()  { printf '\n\033[31m✗ %s\033[0m\n' "$1" >&2; exit 1; }
 
 printf '\033[1m\n==============================================\n'
-printf ' ITIM-2 分子模拟 · Windows/WSL2 一键部署\n'
+printf ' 肽省心 PepEase · Windows/WSL2 一键部署\n'
 printf '==============================================\033[0m\n'
 
 # =============================================================== 1 环境体检
@@ -76,6 +81,10 @@ if [ "$FREE_GB" -lt 8 ]; then
   warn "可用磁盘只有 ${FREE_GB} GB。装环境约 4 GB + 项目约 1 GB，建议至少留 10 GB。"
 else
   ok "可用磁盘：${FREE_GB} GB（够用）"
+fi
+
+if ! command -v bzip2 >/dev/null 2>&1; then
+  warn "本机没有 bzip2（.tar.bz2 解压会失败）—— 会自动改用部署包里的裸二进制"
 fi
 
 GPU_OK=0
@@ -105,8 +114,39 @@ fi
 sec "2/6 解包项目到 $TARGET"
 
 if [ -e "$TARGET" ] && [ -f "$TARGET/09_deploy/bootstrap.sh" ] && [ "$FORCE_EXTRACT" = "0" ]; then
-  ok "安装目录已存在且看起来是完整项目，跳过解包"
-  inf "（想强制用压缩包覆盖代码，请加 --force-extract）"
+  ok "安装目录已存在，保留数据与结果，只刷新程序代码"
+  # 关键：以前这里直接跳过，导致压缩包里的新 bootstrap.sh 永远不生效。
+  # 现在只从压缩包里提取 09_deploy/ 覆盖过去，其余目录（04_md 等结果）一律不动。
+  REFD="$(mktemp -d "$HOME/.itim2_refresh.XXXXXX")" || die "无法创建临时目录"
+  REL_TOP="$(tar -tzf "$TARBALL" 2>/dev/null | head -1 | cut -d/ -f1)"
+  [ -z "$REL_TOP" ] && REL_TOP="ITIM2_MD"
+  # 只同步【代码】：09_deploy / tools / 08_gui 的代码与素材。
+  # 04_md、05_analysis 等结果目录，以及 08_gui/config.yaml（用户参数）一律不动。
+  # 先整包解到临时目录（最稳，不依赖成员名是否匹配），再挑代码覆盖过去。
+  if tar -xzf "$TARBALL" -C "$REFD" 2>/dev/null; then
+    NREF="$(ls -1A "$REFD" | wc -l | tr -d ' ')"
+    if [ "$NREF" = "1" ]; then SRCROOT="$REFD/$(ls -1A "$REFD" | head -1)"; else SRCROOT="$REFD"; fi
+    if [ -d "$SRCROOT/09_deploy" ]; then
+      for rel in 09_deploy tools 08_gui/gui 08_gui/assets; do
+        if [ -d "$SRCROOT/$rel" ]; then
+          mkdir -p "$TARGET/$rel"
+          cp -R "$SRCROOT/$rel/." "$TARGET/$rel/" 2>/dev/null || true
+        fi
+      done
+      for rel in 08_gui/app.py 08_gui/run_gui.sh 08_gui/run_engine.sh \
+                 08_gui/BUILD_INFO.json 08_gui/mockup.html 04_md/finalize.sh; do
+        [ -f "$SRCROOT/$rel" ] && cp -f "$SRCROOT/$rel" "$TARGET/$rel" 2>/dev/null
+      done
+      chmod +x "$TARGET/09_deploy/"*.sh "$TARGET/09_deploy/windows/"*.sh \
+               "$TARGET/08_gui/run_gui.sh" "$TARGET/08_gui/run_engine.sh" 2>/dev/null || true
+      ok "已同步代码（09_deploy / tools / 08_gui），结果数据未动"
+    else
+      warn "压缩包结构异常，跳过代码同步"
+    fi
+  else
+    warn "压缩包解不开，继续用现有版本"
+  fi
+  find "$REFD" -mindepth 1 -delete 2>/dev/null; rmdir "$REFD" 2>/dev/null
 else
   PARENT="$(dirname "$TARGET")"
   mkdir -p "$PARENT" || die "无法创建目录：$PARENT"
@@ -144,17 +184,50 @@ fi
 sec "3/6 准备 micromamba"
 
 MM="$TARGET/01_setup/bin/micromamba"
+KIT_BIN="$SELF_DIR/micromamba-linux-64"
+KIT_MM="$SELF_DIR/micromamba-linux-64.tar.bz2"
+
+install_kit_bin() {
+  # 优先用部署包里的【裸二进制】：不依赖目标机的 bzip2/tar，最省事。
+  [ -f "$KIT_BIN" ] || return 1
+  local want got
+  want="$(awk 'NR==1{print $1}' "$SELF_DIR/micromamba-linux-64.sha256" 2>/dev/null)"
+  got="$(sha256sum "$KIT_BIN" 2>/dev/null | awk '{print $1}')"
+  if [ -n "$want" ] && [ -n "$got" ] && [ "$want" != "$got" ]; then
+    warn "自带的 micromamba 校验不通过（文件可能在拷贝时损坏），改用其它方式"
+    return 1
+  fi
+  mkdir -p "$TARGET/01_setup/bin"
+  cp -f "$KIT_BIN" "$MM" || return 1
+  chmod +x "$MM" 2>/dev/null || true
+  "$MM" --version >/dev/null 2>&1 || return 1
+  return 0
+}
+
 if [ -x "$MM" ] && "$MM" --version >/dev/null 2>&1; then
   ok "已就位：$MM ($("$MM" --version 2>&1 | head -1))"
+elif install_kit_bin; then
+  ok "micromamba 就位（部署包自带）：$("$MM" --version 2>&1 | head -1)"
 else
-  KIT_MM="$SELF_DIR/micromamba-linux-64.tar.bz2"
   if [ -f "$KIT_MM" ]; then
-    inf "使用部署包里自带的 micromamba（离线，不需要联网下载）"
+    inf "裸二进制不可用，改从部署包里的压缩包解出…"
     mkdir -p "$TARGET/01_setup/bin"
     cp -f "$KIT_MM" "$TARGET/01_setup/micromamba.tar.bz2"
-    ok "已放置 01_setup/micromamba.tar.bz2，安装脚本会自动解出"
+    MMTMP="$(mktemp -d "$HOME/.itim2_mm.XXXXXX")"
+    if tar -xjf "$KIT_MM" -C "$MMTMP" bin/micromamba 2>/dev/null && [ -f "$MMTMP/bin/micromamba" ]; then
+      cp -f "$MMTMP/bin/micromamba" "$MM"
+      chmod +x "$MM"
+      if "$MM" --version >/dev/null 2>&1; then
+        ok "micromamba 就位（从压缩包解出）：$("$MM" --version 2>&1 | head -1)"
+      else
+        warn "解出的 micromamba 在本机跑不起来，安装脚本会改用国内镜像下载"
+      fi
+    else
+      warn "压缩包解不开（多半是本机缺 bzip2）；已改用裸二进制失败，安装脚本会联网下载"
+    fi
+    find "$MMTMP" -mindepth 1 -delete 2>/dev/null; rmdir "$MMTMP" 2>/dev/null
   else
-    inf "部署包没带 micromamba，安装脚本会联网下载（需要能访问 micro.mamba.pm）"
+    inf "部署包没带 micromamba，安装脚本会从国内镜像直接下载（清华 / 中科大）"
   fi
 fi
 
@@ -214,21 +287,24 @@ if [ "$DO_BENCH" = "1" ] && [ "$GPU_SUPPORT" = "1" ] && [ "$GPU_OK" = "1" ]; the
   [ "$NTHREAD" -gt 4 ] && NTHREAD=4
 
   inf "用项目自带的体系生成一个 20 ps 的测试任务…"
+  # nvt.mdp 是模板，里面的 __SEED__ 由正式流程在运行时替换；
+  # 基准测试直接用它必须先填一个真实整数，否则 grompp 会报错。
+  sed 's/__SEED__/12345/' "$TARGET/04_md/mdp/nvt.mdp" > "$BENCH/nvt_bench.mdp"
   if ( cd "$TARGET/03_system" && "$GMX" grompp \
-        -f "$TARGET/04_md/mdp/nvt.mdp" -c em.gro -p topol.top \
+        -f "$BENCH/nvt_bench.mdp" -c em.gro -p topol.top \
         -o "$BENCH/bench.tpr" -maxwarn 2 > "$BENCH/grompp.log" 2>&1 ); then
 
-    inf "开始跑（-nsteps 10000 = 20 ps，GPU）…"
+    inf "开始跑（-nsteps 25000 = 50 ps，GPU）…"
     START=$(date +%s)
     if "$GMX" mdrun -s "$BENCH/bench.tpr" -deffnm "$BENCH/bench" \
          -nb gpu -pme gpu -pmefft gpu -bonded gpu -update gpu \
-         -ntmpi 1 -ntomp "$NTHREAD" -nsteps 10000 -noconfout \
+         -ntmpi 1 -ntomp "$NTHREAD" -nsteps 25000 -noconfout \
          > "$BENCH/mdrun.log" 2>&1; then
       ELAPSED=$(( $(date +%s) - START ))
       [ "$ELAPSED" -lt 1 ] && ELAPSED=1
       # 20 ps / 秒数 -> ns/day
-      NSPD="$(awk -v e="$ELAPSED" 'BEGIN{printf "%.1f", 0.020*86400/e}')"
-      ok "GPU 基准：20 ps 用了 ${ELAPSED} 秒  →  约 ${NSPD} ns/day"
+      NSPD="$(awk -v e="$ELAPSED" 'BEGIN{printf "%.1f", 0.050*86400/e}')"
+      ok "GPU 基准：50 ps 用了 ${ELAPSED} 秒  →  约 ${NSPD} ns/day"
       inf "按这个速度，4 × 100 ns（共 400 ns）大约需要 $(awk -v s="$NSPD" 'BEGIN{printf "%.1f", 400/s*24}') 小时"
       inf "参考：Mac(CPU) 单条约 21 ns/day"
     else
@@ -250,7 +326,7 @@ fi
 cat <<EOF
 
 $(printf '\033[1m')==============================================$(printf '\033[0m')
-$(printf '\033[32m 部署完成$(printf '\033[0m'))
+$(printf '\033[32m 部署完成')$(printf '\033[0m')
 $(printf '\033[1m')==============================================$(printf '\033[0m')
  项目位置 : $TARGET
  界面程序 : $TARGET/08_gui/run_gui.sh
@@ -265,8 +341,8 @@ $(printf '\033[1m')==============================================$(printf '\033[
    $TARGET/08_gui/run_gui.sh       # 打开图形界面
 
  Windows 桌面上的快捷方式已经建好，双击即可打开界面：
-   · ITIM-2 分子模拟配置台
-   · ITIM-2 后台开跑
+   · 肽省心
+   · 肽省心 后台开跑
 
  建议先做一次「快速测试」验证全链路，再正式开跑 400 ns。
 EOF

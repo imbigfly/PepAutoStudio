@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-ITIM-2 多肽 MD 轨迹分析（基于 MDTraj + MDAnalysis）
+肽省心 多肽 MD 轨迹分析（基于 MDTraj + MDAnalysis）
 
 产出（写到 --out 前缀的一组 CSV）：
   *_rmsd.csv        骨架 RMSD 时间序列 (Å)
@@ -107,6 +107,15 @@ def main():
                     help="只算这些项目，逗号分隔：RMSD,RMSF,SASA,回转半径,原子距离,二级结构")
     ap.add_argument("--ss-method", default="dssp8",
                     help="dssp8 = DSSP 八类原始分类；dssp3 = 简化三类")
+    ap.add_argument("--hbond", action="store_true", help="计算肽内氢键")
+    ap.add_argument("--saltbridge", action="store_true", help="计算盐桥")
+    ap.add_argument("--cluster", action="store_true", help="结构叠合与 GROMOS 聚类")
+    ap.add_argument("--electrostatics", action="store_true", help="轻量表面静电")
+    ap.add_argument("--force-pn", type=float, default=None,
+                    help="该轨迹对应的机械恒力（pN）；给出时计算转变事件")
+    ap.add_argument("--apbs-frames", type=int, default=0,
+                    help="APBS 代表帧数（0=不做）")
+    ap.add_argument("--tag", default="", help="聚类代表结构文件名前缀")
     args = ap.parse_args()
     pairs = load_pairs(args.pairs_json)
     items = parse_items(args.items)
@@ -129,7 +138,17 @@ def main():
           f" -> 实际统计 {sub.n_frames} 帧")
 
     ca = sub.topology.select("name CA")
-    made = []
+    made, skipped = [], []
+    ss_pf = None
+    extras = {}
+    u = None
+    if any((args.hbond, args.saltbridge, args.cluster, args.electrostatics)):
+        try:
+            import MDAnalysis as mda
+            u = mda.Universe(args.top, args.trj)
+        except Exception as ex:
+            skipped.append("MDAnalysis 载入失败：%s" % ex)
+    tag = args.tag or os.path.basename(args.out)
 
     # 1) RMSD (相对平衡后的第一帧)
     if "RMSD" in items:
@@ -203,6 +222,7 @@ def main():
             rows.append({c: 100.0 * fr.count(c) / n for c in cats})
         pf = pd.DataFrame(rows)
         pf.to_csv(args.out + "_dssp_perframe.csv", index=False)
+        ss_pf = pf
         summ = pf.mean().to_frame("percent").T.round(3)
         summ.to_csv(args.out + "_dssp_summary.csv", index=False)
         made.append("dssp_summary")
@@ -213,6 +233,34 @@ def main():
         print("\n=== 关键距离 均值±标准差 (Å) ===")
         print(df[names].agg(["mean", "std"]).round(2).to_string())
 
+    # ---- v1.1 结构解读（任何一项失败都只跳过，不影响主分析）----
+    try:
+        import extras as _ex
+        if args.hbond and u is not None:
+            extras["hbond"] = _ex.run_hbond(u, drop, args.stride, dt_ps, args.out)
+        if args.saltbridge and u is not None:
+            _ex.run_saltbridge(u, drop, args.stride, args.out)
+            extras["saltbridge"] = True
+        if args.cluster:
+            extras["cluster"] = _ex.run_cluster(sub, ca, args.out, tag)
+        if ss_pf is not None:
+            _ex.run_ss_heatmap(ss_str, sub, args.out)
+        if args.electrostatics:
+            extras["electrostatics"] = _ex.run_electrostatics(
+                sub, ca, args.out, tag,
+                sasa_csv=args.out + "_sasa_perres.csv")
+        if args.apbs_frames and args.apbs_frames > 0:
+            extras["apbs"] = _ex.run_apbs(
+                sub, ca, args.out, tag, n_frames=args.apbs_frames,
+                cluster_csv=args.out + "_cluster_summary.csv")
+        if args.force_pn is not None:
+            extras["force"] = _ex.run_force(sub, ca, ss_pf, drop, args.stride,
+                                            dt_ps, args.force_pn, args.out)
+    except Exception as ex:
+        import traceback
+        traceback.print_exc()
+        skipped.append("结构解读计算失败：%s" % ex)
+
     # 记录这次到底算了什么（mdanalysis.py 靠它判断要不要重算）
     import json as _json
     with open(args.out + "_meta.json", "w", encoding="utf-8") as f:
@@ -220,6 +268,8 @@ def main():
                     "discard_ns": args.discard_ns, "items": sorted(items),
                     "ss_method": "dssp3" if simple else "dssp8",
                     "pairs": [p[0] for p in (pairs if "DIST" in items else [])],
+                    "extras": extras, "skipped": skipped,
+                    "force_pN": args.force_pn,
                     "outputs": made, "ts": __import__("time").strftime("%Y-%m-%d %H:%M:%S")},
                    f, ensure_ascii=False, indent=2)
 

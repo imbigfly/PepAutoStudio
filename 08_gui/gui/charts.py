@@ -21,7 +21,7 @@ matplotlib.rcParams["font.sans-serif"] = ["PingFang SC", "Heiti SC", "Arial Unic
                                           "Hiragino Sans GB", "STHeiti", "DejaVu Sans"]
 matplotlib.rcParams["axes.unicode_minus"] = False
 
-SS_ORDER = [("H", "α-螺旋"), ("G", "3₁₀-螺旋"), ("I", "π-螺旋"), ("E", "β-折叠"),
+SS_ORDER = [("H", "α-螺旋"), ("G", "3(10)-螺旋"), ("I", "π-螺旋"), ("E", "β-折叠"),
             ("B", "β-桥"), ("T", "转角"), ("S", "弯曲"), ("C", "卷曲")]
 
 CHARTS = ["Y702 溶剂暴露 (SASA)", "RMSD 时间序列", "回转半径 Rg", "总 SASA",
@@ -39,16 +39,26 @@ class ChartPanel(QtWidgets.QWidget):
         v.setSpacing(8)
 
         bar = QtWidgets.QHBoxLayout()
+        bar.setSpacing(8)
         self.combo = QtWidgets.QComboBox()
         self.combo.addItems(CHARTS)
+        self.combo.setMinimumContentsLength(14)
+        self.combo.setSizeAdjustPolicy(
+            QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.combo.setMinimumWidth(176)
+        self.combo.setMaximumWidth(300)
         self.combo.currentIndexChanged.connect(lambda *_: self.redraw())
-        self.btn_png = QtWidgets.QPushButton("保存当前图 (PNG)")
+        self.btn_png = QtWidgets.QPushButton("保存 PNG")
+        self.btn_png.setToolTip("把当前显示的曲线图保存为 PNG")
         self.btn_png.clicked.connect(lambda: self.save_png())
-        self.btn_all = QtWidgets.QPushButton(f"导出全部 {len(CHARTS)} 张")
+        self.btn_all = QtWidgets.QPushButton("导出全部")
+        self.btn_all.setToolTip(f"一次导出全部 {len(CHARTS)} 张曲线图")
         self.btn_all.clicked.connect(lambda: self.export_all_clicked())
         self.lbl = QtWidgets.QLabel("")
         self.lbl.setObjectName("GroupNote")
-        bar.addWidget(QtWidgets.QLabel("图形："))
+        self.lbl.setMinimumWidth(0)
+        self.lbl.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                               QtWidgets.QSizePolicy.Preferred)
         bar.addWidget(self.combo)
         bar.addWidget(self.btn_png)
         bar.addWidget(self.btn_all)

@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  ITIM-2 分子模拟 —— 环境与项目自检
+#  肽省心（PepEase）—— 环境与项目自检
 #  用法： bash 09_deploy/verify.sh
 #  全部通过则说明这台机器可以直接跑模拟。
 # =============================================================================
 set -uo pipefail
+
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -32,7 +35,7 @@ bad()  { printf "  \033[31m✗\033[0m %s\n" "$1"; fail=$((fail+1)); }
 info() { printf "  \033[36m·\033[0m %s\n" "$1"; }
 
 echo "=============================================="
-echo " ITIM-2 环境自检"
+echo " 肽省心 环境自检"
 echo " 项目根目录：$ROOT"
 echo "=============================================="
 echo
@@ -107,6 +110,22 @@ if [ -x "$MK" ]; then
 else
   bad "找不到 mkdssp（二级结构分析要用）"
 fi
+if "$PY" -c 'import openpyxl' >/dev/null 2>&1; then
+  ok "openpyxl 可用（Excel 导出）"
+else
+  bad "缺少 openpyxl（Excel 导出不可用；运行 bash 01_setup/install_extras.sh）"
+fi
+if "$PY" -c 'import pdb2pqr' >/dev/null 2>&1; then
+  ok "pdb2pqr 可用（APBS 前处理）"
+else
+  info "pdb2pqr 未安装：APBS 严格静电会降级为 Debye-Hückel（报告会标注）"
+fi
+APBS_BIN="$(ls "$SETUP"/envs/*/bin/apbs 2>/dev/null | head -1 || true)"
+if [ -n "$APBS_BIN" ]; then
+  ok "APBS 可用：$APBS_BIN"
+else
+  info "APBS 未安装：表面静电使用轻量近似（报告会写“APBS 未运行”）"
+fi
 
 # ---------------------------------------------------------------- 5. 力场数据
 echo
@@ -129,11 +148,11 @@ echo "[6/6] 项目完整性 / 端到端"
 NEED=("00_docs" "02_structure" "03_system" "04_md" "05_analysis" "06_figures" \
       "07_report" "08_gui" "08_gui/gui/schema.py" "08_gui/app.py" \
       "08_gui/run_gui.sh" "08_gui/config.yaml" \
-      "tools/mdconfig.py" "tools/mdstatus.py" "tools/mdanalysis.py" \
+      "tools/mdconfig.py" "tools/mdstatus.py" "tools/mdanalysis.py" "tools/mdreport.py" \
       "tools/build_system.py" "tools/audit_params.py" "tools/gmxpick.py" \
       "tools/mdlayout.py" "tools/mdruns.py" "tools/mdplatform/__init__.py" \
       "tools/mdplatform/gmx.py" "tools/mdplatform/procman.py" "tools/mdplatform/procsig.py" \
-      "04_md/_pyenv.sh" "04_md/launch.sh" "04_md/run_replica.sh" "04_md/daemon.sh" \
+      "04_md/_pyenv.sh" "04_md/launch.sh" "04_md/run_replica.sh" "04_md/daemon.sh" "04_md/finalize.sh" \
       "04_md/status.sh" "04_md/pause.sh" "04_md/resume.sh" "04_md/stop.sh" \
       "09_deploy/fetch_micromamba.sh" "09_deploy/make_windows_kit.sh" \
       "09_deploy/windows/deploy.ps1" "09_deploy/windows/wsl_setup.sh" \

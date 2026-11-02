@@ -81,7 +81,7 @@ def _alt(f, cfg):
 
 def _read(path):
     try:
-        with open(path, errors="replace") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             return f.read()
     except OSError:
         return None
@@ -204,7 +204,8 @@ def render(cfg, work):
         shutil.rmtree(md)
     r = subprocess.run([sys.executable, os.path.join(_HERE, "mdconfig.py"),
                         "--config", cfgp, "--root", work, "--quiet"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
     if r.returncode != 0:
         return None, (r.stdout + r.stderr).strip()
     return snapshot(work), None

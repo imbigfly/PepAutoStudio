@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-ITIM-2 分子模拟执行引擎
+肽省心 分子模拟执行引擎
 
 设计要点：界面只负责生成 config.yaml，真正干活的是本模块。
 好处：图形界面崩溃不影响已开跑的任务；也能纯命令行复现。
@@ -114,7 +114,7 @@ class Pipeline:
         out_lines = []
         proc = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE if stdin else None,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, bufsize=1)
+                                text=True, encoding="utf-8", errors="replace", bufsize=1)
         if stdin:
             proc.stdin.write(stdin); proc.stdin.close()
         for raw in proc.stdout:
@@ -136,26 +136,23 @@ class Pipeline:
 
     # ---- 1. 结构准备 ----
     def prepare_structure(self):
-        seq = self.c["seq"]["sequence"]
-        first = self.c["seq"]["first_resid"]
-        out = os.path.join(self.dirs["struct"], "peptide.pdb")
-        if os.path.exists(out) and self.c["project"]["resume"]:
-            self.log(f"结构已存在，跳过：{out}")
-            return out
-        self.log(f"按序列建模：{seq}（编号从 {first} 起）")
-        code = (
-            "from pymol import cmd;"
-            f"cmd.fab('{seq}', 'pep');"
-            f"cmd.alter('pep', 'resi=str(int(resi)+{first-1})');"
-            f"cmd.save('{out}', 'pep')"
-        )
-        r = subprocess.run([sys.executable, "-c", code],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if r.returncode != 0:
-            raise PipelineError("建模失败：\n" + (r.stdout or "")[-800:])
-        if not os.path.exists(out):
-            raise PipelineError("建模未产出 PDB 文件")
-        self.log(f"结构已生成：{out}")
+        tools = os.path.join(self.root, "tools")
+        if tools not in sys.path:
+            sys.path.insert(0, tools)
+        try:
+            from structure_source import prepare_structure as prepare_source
+            from structure_source import StructureSourceError
+        except Exception as ex:
+            raise PipelineError("无法加载初始结构管理模块：%s" % ex)
+        try:
+            out, rec = prepare_source(
+                self.root, self.c, force=False,
+                log=lambda msg: self.log(msg))
+        except StructureSourceError as ex:
+            raise PipelineError("初始结构准备失败：\n%s" % ex)
+        self.log("结构来源：%s；pLDDT=%s；初始 DSSP=%s" % (
+            rec.get("source_type"), rec.get("plddt_mean"),
+            rec.get("initial_dssp") or "未计算"))
         return out
 
     # ---- 2. 体系构建 ----
@@ -261,8 +258,8 @@ class Pipeline:
             nst_e = max(1, int(c["prod"]["nstenergy_ps"] / common["dt"]))
             lines += [f"nstxout-compressed = {nst_x}", f"nstenergy = {nst_e}",
                       f"nstlog = {c['prod']['nstlog']}"]
-        with open(path, "w") as f:
-            f.write("; 由 ITIM-2 配置台自动生成\n" + "\n".join(lines) + "\n")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("; 由 肽省心 自动生成\n" + "\n".join(lines) + "\n")
         return path
 
     def dir_abs(self, *parts):
@@ -433,7 +430,7 @@ class Pipeline:
 
 # ------------------------------------------------------------------ CLI
 def main():
-    ap = argparse.ArgumentParser(description="ITIM-2 分子模拟执行引擎")
+    ap = argparse.ArgumentParser(description="肽省心 分子模拟执行引擎")
     ap.add_argument("--config", required=True, help="config.yaml 路径")
     ap.add_argument("--only", default="", help="只跑指定阶段，逗号分隔：struct,system,em,md,analysis")
     ap.add_argument("--root", default="",

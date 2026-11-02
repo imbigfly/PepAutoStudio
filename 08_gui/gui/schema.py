@@ -35,6 +35,7 @@ class Field:
     advanced: bool = False
     locked: bool = False
     recommended: str = ""
+    path_mode: str = "dir"            # path 控件：dir 选目录；file 选文件
 
 
 @dataclass
@@ -106,6 +107,38 @@ P1 = Page("p1", "项目与结构", "1",
                       "因此按客户方案“电荷为 0 则不加中和离子”处理。此项自动计算，不可编辑。",
                       0, "readonly", unit="e"),
             ]),
+            Group("初始结构来源", "不能静默回退成直链；构建前会校验序列与来源指纹", [
+                Field("structure.source", "结构来源",
+                      "决定 700–710 这段肽段从哪种三维结构出发。",
+                      "初始构象决定了模拟能采样到什么。把一条完全伸展的直链摇 100 ns，"
+                      "不能期待它自动折成稳定的 β-折叠；因此不能把直链当成 AlphaFold 或实验结构的替身。",
+                      "推荐选择「AlphaFold 预测模型」，并指向本项目 02_structure/ITIM2_from_AF.pdb。\n"
+                      "选择「上传 PDB/CIF」时，文件必须包含与序列一致的目标肽段。\n"
+                      "「伸展链」只用于诊断对照；选择它时日志和报告会明确标注。",
+                      "AlphaFold 预测模型", "select",
+                      options=["AlphaFold 预测模型", "上传 PDB/CIF", "伸展链（仅诊断对照）"],
+                      recommended="AlphaFold 预测模型"),
+                Field("structure.path", "结构文件",
+                      "AlphaFold CIF/PDB 或上传的 PDB/CIF；伸展链模式下忽略。",
+                      "用于截取目标肽段的原始结构文件。构建时会记录 SHA256，并把目标区域统一重编号到 "
+                      "700–710，保证 Y702 等位点编号一致。",
+                      "AlphaFold 全长模型：02_structure/AF-Q08481-F1-model_v6.pdb\n"
+                      "已截取的对照结构：02_structure/ITIM2_from_AF.pdb\n"
+                      "如果文件缺失或序列不匹配，构建会停止并报出原因，不会改用直链。",
+                      "02_structure/ITIM2_from_AF.pdb", "path", path_mode="file"),
+                Field("structure.chain", "结构链",
+                      "文件有多条链时指定使用哪一条；留空则自动搜索序列。",
+                      "AlphaFold 单链模型通常为 A。多链复合物请明确填写链 ID，避免截到错误的同源肽段。",
+                      "不区分大小写。找不到指定链或序列对不上时会直接报错。",
+                      "A", "text"),
+                Field("structure.role", "结构角色",
+                      "区分正式生产结构与诊断/方法学对照结构。",
+                      "production 表示用于正式结论；diagnostic 表示用于检验初始结构影响，"
+                      "不能把诊断对照与正式批次混在一起解释。",
+                      "同一序列的 α-螺旋、β-发夹等人工构象只能作为诊断对照；"
+                      "不能为了匹配 CD 的某个百分比反向构造初始结构。",
+                      "production", "select", options=["production", "diagnostic"]),
+            ]),
             Group("力场与水模型", "与客户方案一致", [
                 Field("ff.forcefield", "蛋白力场",
                       "描述原子间相互作用力的“规则书”。方案指定 amber14sb。",
@@ -130,11 +163,11 @@ P1 = Page("p1", "项目与结构", "1",
                 Field("ff.termini", "端基处理",
                       "当前环境只有「带电端基」可行，其余两项会被拦截。",
                       "真实蛋白里这一段肽链两端连接着其它氨基酸；单独拿出来模拟时，\n"
-                      "两端是自由的，理论上可以带电（NH3⁺ / COO⁻）、不带电（NH2 / COOH）\n"
+                      "两端是自由的，理论上可以带电（NH3+ / COO-）、不带电（NH2 / COOH）\n"
                       "或用 ACE / NME 封端。",
-                      "⚠️ 实测结论：本机 GROMACS（2026.3）的 17 个力场目录里，\n"
+                      "⚠ 实测结论：本机 GROMACS（2026.3）的 17 个力场目录里，\n"
                       "**没有任何一个定义了 `[ termini ]` 段**，也就是说 `pdb2gmx -ter`\n"
-                      "根本不会询问端基，力场一律按“带电端基 NH3⁺ / COO⁻”生成。\n"
+                      "根本不会询问端基，力场一律按“带电端基 NH3+ / COO-”生成。\n"
                       "因此：选「中性端基」或「封端」都会被参数校验直接拦下并说明原因，\n"
                       "不会等跑到一半才失败。\n"
                       "pH 7 下带电端基本来就是物理上正确的选择，保持默认即可。",
@@ -186,19 +219,19 @@ P2 = Page("p2", "体系构建", "2",
                       "客户 2026-10-09 确认：**盐浓度 = 0.15 mol/L**。\n"
                       "0.15 mol/L 是标准生理盐浓度，作用是屏蔽静电、更贴近体内环境，\n"
                       "也是客户方案里“电荷不为 0 时才加中和离子”之外额外指定的条件。\n"
-                      "本肽净电荷为 0，所以不会有额外的中和离子，只有等量的 Na⁺ / Cl⁻。\n"
-                      "⚠️ 改动此值会改变体系成分 → 触发体系重建（已有轨迹会被归档）。",
+                      "本肽净电荷为 0，所以不会有额外的中和离子，只有等量的 Na+ / Cl-。\n"
+                      "⚠ 改动此值会改变体系成分 → 触发体系重建（已有轨迹会被归档）。",
                       0.15, "float", unit="mol/L", vmin=0.0, vmax=1.0, step=0.05,
                       recommended="0.15（本项目已确认）"),
                 Field("ion.cation", "阳离子类型",
-                      "用什么阳离子补足浓度，Na⁺ 是最常规的选择。",
+                      "用什么阳离子补足浓度，Na+ 是最常规的选择。",
                       "带正电的离子种类，用于中和负电荷或补足盐浓度。",
-                      "Na⁺（钠）是最通用的选择。K⁺（钾）更接近细胞内环境。",
+                      "Na+（钠）是最通用的选择。K+（钾）更接近细胞内环境。",
                       "Na+", "select", options=["Na+", "K+", "MG2+", "CA2+"]),
                 Field("ion.anion", "阴离子类型",
-                      "用什么阴离子补足浓度，Cl⁻ 是最常规的选择。",
+                      "用什么阴离子补足浓度，Cl- 是最常规的选择。",
                       "带负电的离子种类。",
-                      "Cl⁻（氯）与 Na⁺ 搭配即为生理盐水。",
+                      "Cl-（氯）与 Na+ 搭配即为生理盐水。",
                       "Cl-", "select", options=["Cl-", "BR-", "IOD-"]),
                 Field("ion.neutralize", "中和体系电荷",
                       "净电荷不为 0 时自动补反离子使体系电中性。",
@@ -291,7 +324,7 @@ P4 = Page("p4", "预平衡", "4",
                       "Parrinello-Rahman(P-R)：严谨、能重现正确的系综涨落，但小体系里容易剧烈震荡；\n"
                       "C-rescale：稳定、收敛快，适合平衡阶段；\n"
                       "Berendsen：最快但系综不正确，仅用于粗略平衡。",
-                      "⚠️ 客户方案写的是 Parrinello-Rahman。但对约 2 万原子的小体系，\n"
+                      "⚠ 客户方案写的是 Parrinello-Rahman。但对约 2 万原子的小体系，\n"
                       "P-R 在平衡初期容易把盒子“甩飞”，导致模拟崩溃。\n"
                       "推荐平衡阶段用 C-rescale 稳住，进入生产模拟再切回 P-R（既稳又符合方案）。",
                       "C-rescale", "select", options=["C-rescale", "Parrinello-Rahman", "Berendsen"],
@@ -324,7 +357,7 @@ P4 = Page("p4", "预平衡", "4",
                 Field("common.dt", "积分步长 dt",
                       "每步模拟多长时间，2 fs 是配合“约束氢键”的标准值。",
                       "分子动力学把时间切成一小步一小步推进，每步的时长就是 dt。",
-                      "⚠️ 这是最“危险”的参数：调大能让模拟变快，但会算错（能量不守恒、体系爆炸）。\n"
+                      "⚠ 这是最“危险”的参数：调大能让模拟变快，但会算错（能量不守恒、体系爆炸）。\n"
                       "2 fs 是配合“约束含氢键”和普通氢原子的安全上限。\n"
                       "除非启用氢质量重分配(HMR)，否则不要改。已锁定以防误改。",
                       0.002, "float", unit="ps", locked=True,
@@ -381,7 +414,7 @@ P5 = Page("p5", "生产模拟", "5",
                 Field("prod.time", "生产时长",
                       "已确认：100 ns。这是每组条件各自的时长，不是总和。",
                       "正式采集数据的模拟时长。分子模拟的“采样量”就是靠时长累积的。",
-                      "⚠️ 100 ns 是“每组条件各跑 100 ns”。本项目 2 条件 × 2 重复 = 4 条，\n"
+                      "⚠ 100 ns 是“每组条件各跑 100 ns”。本项目 2 条件 × 2 重复 = 4 条，\n"
                       "总模拟量 = 400 ns，按本机实测算力（约 58.8 ns/天）≈ 6.8 天。\n"
                       "时长越短结论越不稳；对无序肽段，100 ns 仍属偏短，\n"
                       "后续可用同一配置延长（本脚本支持续跑，不会从头重算）。",
@@ -421,14 +454,20 @@ P5 = Page("p5", "生产模拟", "5",
                       25000, "int", unit="步", vmin=100, vmax=1000000, advanced=True),
             ]),
             Group("重复与并行", "影响结论可信度与总工期", [
+                Field("run.label", "实验批次标签",
+                      "给这一批实验起个名字，便于在结果页切换历史批次。",
+                      "批次 = 一次完整的参数+轨迹+分析+报告。每批独立存到 runs/<编号>/，不覆盖旧数据。",
+                      "留空则自动用“日期_时间”。例如：20261026_压力扫描。\n"
+                      "同一批次内重复运行会续跑；要换参数重跑，请先点结果页「新建批次」。",
+                      "", "text"),
                 Field("run.replicas", "重复次数",
                       "同一条件用不同随机种子重复跑几条，建议 3。",
                       "分子模拟是随机的：原子初始速度随机分配，所以同样的体系跑两次结果也不会完全相同。\n"
                       "只跑 1 条时，“两组有差别”可能只是随机涨落，无法证明是压强导致的。",
-                      "⚠️ 本项目尤其重要：ITIM-2 是无序区（AlphaFold 置信度仅 36），\n"
+                      "⚠ 本项目尤其重要：ITIM-2 是无序区（AlphaFold 置信度仅 36），\n"
                       "涨落本来就大。建议至少 3 条重复，报告“均值 ± 标准差”。\n"
                       "若时间紧张，可先跑 1 条拿交付物，再补重复。",
-                      1, "int", unit="条", vmin=1, vmax=20, recommended="3（可发表标准）"),
+                      3, "int", unit="条", vmin=1, vmax=20, recommended="3（可发表标准）"),
                 Field("run.seed_mode", "种子分配方式",
                       "决定各条重复的初始速度种子怎么取。",
                       "随机数种子决定“初始速度”这一随机过程的结果。",
@@ -506,6 +545,31 @@ P5 = Page("p5", "生产模拟", "5",
 P6 = Page("p6", "分析与出图", "6",
           "从轨迹里算出交付物要求的所有数值：结构稳定性、位点暴露度、原子间距离、二级结构占比。",
           [
+            Group("CD 实验数据（可选）", "只登记实验口径，不把 CD% 与 DSSP% 相减", [
+                Field("cd.enabled", "导入 CD 数据",
+                      "有原始 CD 谱与拟合口径时开启；没有就保持关闭。",
+                      "CD 是整个样品的光学信号，DSSP 是逐帧逐残基的氢键结构分类；两者不是同一把尺子。"
+                      "系统会把 CD 的拟合方法、参考集、浓度、缓冲液、温度、光程和聚集状态写入报告，"
+                      "但不会做“CD 百分比 − DSSP 百分比”的减法。",
+                      "开启后请同时提供 CD 谱 CSV（两列：波长、信号）和元数据 JSON/CSV。"
+                      "缺少的元数据会明确标成“未提供”，不会填猜测值。",
+                      False, "check"),
+                Field("cd.spectrum_path", "CD 原始谱",
+                      "两列 CSV：波长(nm) / 信号(mdeg 或 Δε)。",
+                      "原始谱用于核验峰位、波长范围和数据点数量，也用于报告做形状/区间对照。",
+                      "支持带表头或无表头的两列 CSV；数据点少于 3 个会报错。",
+                      "", "path", path_mode="file", advanced=True),
+                Field("cd.metadata_path", "CD 元数据",
+                      "JSON 或 key,value CSV；记录拟合方法、参考集、浓度、缓冲液、温度、光程、聚集状态。",
+                      "这些信息决定 CD 的 β 百分比能否被合理解释。只保存用户给出的结果，系统不自行反卷积。",
+                      "推荐用 `python tools/cd_experiment.py --root <项目> --write-template <文件>` 生成模板。",
+                      "", "path", path_mode="file", advanced=True),
+                Field("cd.notes", "CD 备注",
+                      "记录样品批次、是否离心/过滤、是否观察到聚集等。",
+                      "自由文本，会原样进入 CD 口径表。",
+                      "例如：同一批样品在 215 nm 出现明显散射；或“未做浓度复核”。",
+                      "", "text", advanced=True),
+            ]),
             Group("分析设置", "", [
                 Field("ana.discard_ns", "丢弃平衡段",
                       "轨迹开头一般还没稳定，把这部分排除在统计之外。",
@@ -521,7 +585,7 @@ P6 = Page("p6", "分析与出图", "6",
                       "判断每个残基属于哪种二级结构，务必用 DSSP 八类原始分类。",
                       "把每一帧里每个残基归类为 α-螺旋、β-折叠、转角、卷曲等。\n"
                       "DSSP 是基于主链氢键几何的经典算法，是文献公认标准。",
-                      "⚠️ 必须用八类原始分类（H G I E B T S C）。\n"
+                      "⚠ 必须用八类原始分类（H G I E B T S C）。\n"
                       "原服务商报告把 DSSP 的 “Bend(弯曲)“ 当成了 ”β-折叠(E)”，\n"
                       "导致“β-折叠增加 10.7%”这个核心结论其实是错的。本工具不会犯这个错。",
                       "DSSP 八类（H G I E B T S C）", "select",
@@ -538,6 +602,28 @@ P6 = Page("p6", "分析与出图", "6",
                       ["RMSD", "RMSF", "SASA", "回转半径", "原子距离", "二级结构"],
                       "multi",
                       options=["RMSD", "RMSF", "SASA", "回转半径", "原子距离", "二级结构"]),
+            ]),
+            Group("结构解读（v1.1 新增）", "缺数据时报告显示“未计算”，不会崩溃", [
+                Field("ana.hbond", "氢键分析",
+                      "主链-主链、侧链-侧链、肽-水氢键。",
+                      "按距离 ≤3.5 Å、角度 ≥120° 判定氢键；输出每帧数量、每残基占有率与关键氢键寿命。",
+                      "肽-水氢键需要含水的原始轨迹，速度较慢；可在高级里关掉。", True, "check"),
+                Field("ana.saltbridge", "盐桥分析",
+                      "Arg/Lys 正电基团与 Asp/Glu 负电基团距离 ≤4.0 Å。",
+                      "输出每帧数量、残基对占有率与 Top 盐桥表。",
+                      "对 ITIM-2 这种带电多的肽段很有信息量。", True, "check"),
+                Field("ana.cluster", "结构叠合与聚类",
+                      "Cα RMSD 矩阵、每残基平均位移、GROMOS 聚类（cutoff 0.15 nm）。",
+                      "聚类代表结构会导出 PDB，可直接用 PyMOL 打开。",
+                      "聚类是贪心 GROMOS 近似实现，结果稳定可复算。", True, "check"),
+                Field("ana.electrostatics", "表面静电（轻量近似）",
+                      "形式电荷 + Debye-Hückel 屏蔽电势（0.15 M，κ≈1.26 nm⁻¹），映射到 SASA。",
+                      "全体帧快速计算，输出每残基平均电势与 PyMOL 着色脚本。",
+                      "这是近似值，用于看趋势；严格值请用 APBS 代表帧。", True, "check"),
+                Field("ana.apbs_frames", "APBS 代表帧数",
+                      "每个条件取首帧、末帧、最大簇 medoid 做严格静电计算。",
+                      "需要 pdb2pqr + apbs；Mac 上不可用时自动降级并明确标注“APBS 未运行”。",
+                      "默认 3 帧。设为 0 表示不做 APBS。", 3, "int", unit="帧", vmin=0, vmax=10),
             ]),
             Group("出图设置", "", [
                 Field("fig.tool", "出图工具",
@@ -562,15 +648,58 @@ ALL_PAGES = [P1, P2, P3, P4, P5, P6]
 # 可增删表格：压强条件
 # ---------------------------------------------------------------------
 PRESSURE_PRESETS = [
-    {"tag": "常压", "ref_p": 1.0, "note": "对照组，所有比较的基准"},
-    {"tag": "低压_复刻", "ref_p": 0.20265, "note": "严格按确认单字面值（0.2 atm）。预期与常压无差异，用于验证原报告"},
-    {"tag": "低压_复刻2", "ref_p": 0.506625, "note": "严格按确认单字面值（0.5 atm）"},
-    {"tag": "高压_有效", "ref_p": 1500.0, "note": "物理上真正能观察到构象响应的加压（≈1480 atm）"},
+    {"kind": "hydrostatic", "tag": "常压", "ref_p": 1.0, "duration_ns": 100.0,
+     "note": "对照组，所有比较的基准"},
+    {"kind": "hydrostatic", "tag": "低压_复刻", "ref_p": 0.20265, "duration_ns": 100.0,
+     "note": "严格按确认单字面值（0.2 atm）。预期与常压无差异，用于验证原报告"},
+    {"kind": "hydrostatic", "tag": "低压_复刻2", "ref_p": 0.506625, "duration_ns": 100.0,
+     "note": "严格按确认单字面值（0.5 atm）"},
+    {"kind": "hydrostatic", "tag": "高压_有效", "ref_p": 1500.0, "duration_ns": 100.0,
+     "note": "物理上真正能观察到构象响应的加压（≈1480 atm）"},
 ]
 PRESSURE_COLUMNS = [
-    ("tag", "标签", "text", 150),
-    ("ref_p", "压强", "float", 110),
-    ("note", "说明", "text", 300),
+    ("kind", "类型", "choice", 138),
+    ("tag", "标签", "text", 92),
+    ("ref_p", "静水压(bar)", "float", 92),
+    ("p_xy", "xy压强(bar)", "float", 88),
+    ("p_z", "z压强(bar)", "float", 86),
+    ("force_pN", "力(pN)", "float", 72),
+    ("geometry", "几何", "choice", 96),
+    ("axis", "轴向", "choice", 64),
+    ("duration_ns", "时长(ns)", "float", 78),
+    ("note", "说明", "text", 170),
+]
+CONDITION_CHOICES = {
+    "kind": ["hydrostatic", "semiisotropic", "constant_force"],
+    "geometry": ["axial", "lab-axis"],
+    "axis": ["z", "x", "y"],
+}
+CONDITION_KIND_HELP = [
+    {
+        "kind": "hydrostatic",
+        "name": "静水压",
+        "analogy": "像把样品放进高压水舱：x / y / z 三个方向同时、均匀受压。",
+        "fields": "静水压(bar)、时长(ns)",
+        "use": "复刻常压基准，或检查明显加压后是否出现构象变化。",
+        "caution": "1.0 与 1.16 bar 的差别远小于热噪声，通常只能当阴性对照，"
+                   "不要强行解释 100 ns 内的微小差异。",
+    },
+    {
+        "kind": "semiisotropic",
+        "name": "单轴应力",
+        "analogy": "像从上下压一块海绵，同时单独控制侧面压力；方向固定在实验室坐标轴。",
+        "fields": "xy压强(bar)、z压强(bar)、时长(ns)",
+        "use": "研究固定实验室方向上的压缩或方向性应力。",
+        "caution": "结果可能受肽段相对实验室轴的取向影响，不能当成各向同性的“普通加压”。",
+    },
+    {
+        "kind": "constant_force",
+        "name": "恒力拉伸",
+        "analogy": "像拉住肽段两端向外拽，是机械拉伸 / 解折叠实验，不是静水压。",
+        "fields": "力(pN)、几何、轴向、时长(ns)",
+        "use": "做力扫描，观察多大拉力会使肽段伸长或解折叠，并可进一步做 Bell / DHS 外推。",
+        "caution": "200–1200 pN 是加速实验，不等于生理压力；同一力档应做多次独立重复。",
+    },
 ]
 DEFAULT_PRESSURE_ROWS = [dict(r) for r in PRESSURE_PRESETS]
 
@@ -617,8 +746,10 @@ PRESETS = {
             "fig.tool": "PyMOL", "fig.dpi": 300,
         },
         "pressure_rows": [
-            {"tag": "常压", "ref_p": 1.0, "note": "对照组"},
-            {"tag": "加压", "ref_p": 1.16, "note": "确认单的加压条件"},
+            {"kind": "hydrostatic", "tag": "常压", "ref_p": 1.0, "duration_ns": 100.0,
+             "note": "对照组"},
+            {"kind": "hydrostatic", "tag": "加压", "ref_p": 1.16, "duration_ns": 100.0,
+             "note": "确认单的加压条件（阴性对照：合力仅 0.01–0.03 pN）"},
         ],
         "dist_rows": list(DEFAULT_DIST_ROWS),
     },
@@ -632,7 +763,8 @@ PRESETS = {
             "run.replicas": 1, "run.parallel": 1, "run.nthreads": 8,
             "ana.discard_ns": 0.1, "ana.stride": 5,
         },
-        "pressure_rows": [{"tag": "测试", "ref_p": 1.0, "note": "仅验证流程"}],
+        "pressure_rows": [{"kind": "hydrostatic", "tag": "测试", "ref_p": 1.0,
+                            "duration_ns": 1.0, "note": "仅验证流程"}],
     },
     "高压加固对照": {
         "desc": "在已确认参数上再加一条 3000 bar 真加压条件，用于观察构象是否响应",
@@ -641,10 +773,57 @@ PRESETS = {
             "run.nthreads": 4, "ana.discard_ns": 5.0,
         },
         "pressure_rows": [
-            {"tag": "常压", "ref_p": 1.0, "note": "对照组"},
-            {"tag": "加压", "ref_p": 1.16, "note": "确认单的加压条件"},
-            {"tag": "高压_真加压", "ref_p": 3000.0, "note": "物理上真正能压缩构象的量级"},
+            {"kind": "hydrostatic", "tag": "常压", "ref_p": 1.0, "duration_ns": 100.0,
+             "note": "对照组"},
+            {"kind": "hydrostatic", "tag": "加压", "ref_p": 1.16, "duration_ns": 100.0,
+             "note": "确认单的加压条件"},
+            {"kind": "hydrostatic", "tag": "高压_真加压", "ref_p": 3000.0,
+             "duration_ns": 100.0, "note": "物理上真正能压缩构象的量级"},
         ],
+    },
+    "力扫描试点（3 档）": {
+        "desc": "0 pN 对照 + 200/600/1200 pN × 2 重复 × 50 ns（共 400 ns）。"
+                "机械拉伸实验，不是垂直生理压力；先看 go/no-go 再决定是否扩到 6 档",
+        "overrides": {
+            "prod.time": 50.0, "prod.nstxout": 5.0,
+            "run.replicas": 2, "run.parallel": 1, "run.nthreads": 6,
+            "ana.discard_ns": 5.0, "ana.stride": 10,
+        },
+        "pressure_rows": [
+            {"kind": "constant_force", "tag": "0pN对照", "force_pN": 0.0,
+             "geometry": "axial", "duration_ns": 50.0, "note": "0 pN 对照"},
+            {"kind": "constant_force", "tag": "200pN", "force_pN": 200.0,
+             "geometry": "axial", "duration_ns": 50.0, "note": "机械拉伸试点"},
+            {"kind": "constant_force", "tag": "600pN", "force_pN": 600.0,
+             "geometry": "axial", "duration_ns": 50.0, "note": "机械拉伸试点"},
+            {"kind": "constant_force", "tag": "1200pN", "force_pN": 1200.0,
+             "geometry": "axial", "duration_ns": 50.0, "note": "机械拉伸试点"},
+        ],
+        "dist_rows": list(DEFAULT_DIST_ROWS),
+    },
+    "力扫描正式（3 档 × 10 重复）": {
+        "desc": "0 pN 对照 + 200/600/1200 pN × 10 条独立重复 × 50 ns（共 2 µs）。"
+                "只用于有足够事件后估计速率与不确定度；200–1200 pN 是机械加速实验，"
+                "不是生理压力，也不能直接解释 CD 的真实 β 含量",
+        "overrides": {
+            "prod.time": 50.0, "prod.nstxout": 5.0,
+            "run.replicas": 10, "run.parallel": 2, "run.nthreads": 6,
+            "ana.discard_ns": 5.0, "ana.stride": 10,
+        },
+        "pressure_rows": [
+            {"kind": "constant_force", "tag": "0pN对照", "force_pN": 0.0,
+             "geometry": "axial", "duration_ns": 50.0, "note": "0 pN 对照"},
+            {"kind": "constant_force", "tag": "200pN", "force_pN": 200.0,
+             "geometry": "axial", "duration_ns": 50.0,
+             "note": "机械拉伸正式重复；事件不足仍只报速率上限"},
+            {"kind": "constant_force", "tag": "600pN", "force_pN": 600.0,
+             "geometry": "axial", "duration_ns": 50.0,
+             "note": "机械拉伸正式重复；事件不足仍只报速率上限"},
+            {"kind": "constant_force", "tag": "1200pN", "force_pN": 1200.0,
+             "geometry": "axial", "duration_ns": 50.0,
+             "note": "机械拉伸正式重复；事件不足仍只报速率上限"},
+        ],
+        "dist_rows": list(DEFAULT_DIST_ROWS),
     },
 }
 

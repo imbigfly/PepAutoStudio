@@ -13,9 +13,9 @@ import time
 
 import pandas as pd
 
-from . import md_bridge
+from . import md_bridge, paths
 
-SS_ORDER = [("H", "α-螺旋"), ("G", "3₁₀-螺旋"), ("I", "π-螺旋"), ("E", "β-折叠"),
+SS_ORDER = [("H", "α-螺旋"), ("G", "3(10)-螺旋"), ("I", "π-螺旋"), ("E", "β-折叠"),
             ("B", "β-桥"), ("T", "转角"), ("S", "弯曲"), ("C", "卷曲")]
 
 # 交付物清单里认得的后缀 -> 类别名
@@ -29,21 +29,15 @@ def root():
 
 
 def data_dir():
-    d = os.path.join(root(), "05_analysis", "data")
-    os.makedirs(d, exist_ok=True)
-    return d
+    return paths.data_dir()
 
 
 def figures_dir():
-    d = os.path.join(root(), "06_figures")
-    os.makedirs(d, exist_ok=True)
-    return d
+    return paths.figures_dir()
 
 
 def report_dir():
-    d = os.path.join(root(), "07_report")
-    os.makedirs(d, exist_ok=True)
-    return d
+    return paths.report_dir()
 
 
 # ------------------------------------------------------------------ 关键数字

@@ -1,0 +1,164 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-11-01 17:55:02",
+  "project": "ITIM2_MD",
+  "sequence": "TVYSEIRKVDP",
+  "first_resid": 700,
+  "duration_ns": 100.0,
+  "replicas": 3,
+  "total_planned_ns": 1200.0,
+  "conditions": "仅 1 bar 静水压；不使用 1.16 bar 作为 β 来源解释",
+  "arms": [
+    {
+      "id": "extended",
+      "label": "伸展链",
+      "source_type": "extended",
+      "path": "",
+      "chain": "A",
+      "role": "diagnostic",
+      "status": "ready",
+      "purpose": "方法学基线：没有初始 β，检验当前力场与 100 ns 采样能否自行形成稳定 β。",
+      "config": {
+        "prod.time": 100.0,
+        "run.replicas": 3,
+        "run.parallel": 2,
+        "ana.discard_ns": 10.0,
+        "ana.stride": 10,
+        "structure.source": "伸展链（仅诊断对照）",
+        "structure.path": "",
+        "structure.chain": "A",
+        "structure.role": "diagnostic"
+      },
+      "pressure_conditions": [
+        {
+          "kind": "hydrostatic",
+          "tag": "常压诊断对照",
+          "ref_p": 1.0,
+          "duration_ns": 100.0,
+          "note": "四种结构必须同力场、水模型、温度、离子强度；不用 1.16 bar 解释 β"
+        }
+      ]
+    },
+    {
+      "id": "alphafold",
+      "label": "AlphaFold 预测结构",
+      "source_type": "alphafold",
+      "path": "/Users/dafei/ITIM2_MD/02_structure/ITIM2_from_AF.pdb",
+      "chain": "A",
+      "role": "diagnostic",
+      "status": "ready",
+      "purpose": "检验真实预测构象是否保持无序，以及是否与 pLDDT 约 36 的判断一致。",
+      "plddt": {
+        "mean": 36.655,
+        "min": 32.72,
+        "max": 40.44,
+        "n_ca": 11,
+        "source": "PDB B-factor（AlphaFold pLDDT 候选）"
+      },
+      "sha256": "b803a633ff68ca84ae8273baa9f1cfd8408b5642217e6c14520c4423434a4b38",
+      "config": {
+        "prod.time": 100.0,
+        "run.replicas": 3,
+        "run.parallel": 2,
+        "ana.discard_ns": 10.0,
+        "ana.stride": 10,
+        "structure.source": "AlphaFold 预测模型",
+        "structure.path": "/Users/dafei/ITIM2_MD/02_structure/ITIM2_from_AF.pdb",
+        "structure.chain": "A",
+        "structure.role": "diagnostic"
+      },
+      "pressure_conditions": [
+        {
+          "kind": "hydrostatic",
+          "tag": "常压诊断对照",
+          "ref_p": 1.0,
+          "duration_ns": 100.0,
+          "note": "四种结构必须同力场、水模型、温度、离子强度；不用 1.16 bar 解释 β"
+        }
+      ]
+    },
+    {
+      "id": "alpha_helix",
+      "label": "同序列 α-螺旋对照",
+      "source_type": "upload",
+      "path": "/Users/dafei/ITIM2_MD/02_structure/ITIM2_alpha_helix.pdb",
+      "chain": "A",
+      "role": "diagnostic",
+      "status": "needs_input",
+      "purpose": "检验一种非天然但有序的起始构象能否维持；用于区分“采样不足”与“β 本身不稳定”。",
+      "needs": "需要用户/建模人员提供与 TVYSEIRKVDP 完全一致、几何合理、未针对 CD 百分比反推的同序列结构。",
+      "sha256": "",
+      "config": {
+        "prod.time": 100.0,
+        "run.replicas": 3,
+        "run.parallel": 2,
+        "ana.discard_ns": 10.0,
+        "ana.stride": 10,
+        "structure.source": "上传 PDB/CIF",
+        "structure.path": "",
+        "structure.chain": "A",
+        "structure.role": "diagnostic"
+      },
+      "pressure_conditions": [
+        {
+          "kind": "hydrostatic",
+          "tag": "常压诊断对照",
+          "ref_p": 1.0,
+          "duration_ns": 100.0,
+          "note": "四种结构必须同力场、水模型、温度、离子强度；不用 1.16 bar 解释 β"
+        }
+      ]
+    },
+    {
+      "id": "beta_hairpin",
+      "label": "同序列 β-发夹对照",
+      "source_type": "upload",
+      "path": "/Users/dafei/ITIM2_MD/02_structure/ITIM2_beta_hairpin.pdb",
+      "chain": "A",
+      "role": "diagnostic",
+      "status": "needs_input",
+      "purpose": "只检验 β 起始构象是否更容易保持；不能把结果解释成实验样品含 16.7%/28% β。",
+      "needs": "需要用户/建模人员提供与 TVYSEIRKVDP 完全一致、几何合理、未针对 CD 百分比反推的同序列结构。",
+      "sha256": "",
+      "config": {
+        "prod.time": 100.0,
+        "run.replicas": 3,
+        "run.parallel": 2,
+        "ana.discard_ns": 10.0,
+        "ana.stride": 10,
+        "structure.source": "上传 PDB/CIF",
+        "structure.path": "",
+        "structure.chain": "A",
+        "structure.role": "diagnostic"
+      },
+      "pressure_conditions": [
+        {
+          "kind": "hydrostatic",
+          "tag": "常压诊断对照",
+          "ref_p": 1.0,
+          "duration_ns": 100.0,
+          "note": "四种结构必须同力场、水模型、温度、离子强度；不用 1.16 bar 解释 β"
+        }
+      ]
+    }
+  ],
+  "ready_arms": 2,
+  "needs_input_arms": 2,
+  "decision_rules": [
+    "所有起始结构都保持卷曲/无序：优先考虑力场、采样时间或内在无序，而不是 CD 与 DSSP 的数值差。",
+    "β-发夹能维持 β，直链/AlphaFold 不能：初始构象是关键因素。",
+    "只有多肽或高浓度体系出现 β：CD 的 β 可能来自分子间聚集，单肽模拟不是同一物理对象。",
+    "AlphaFold 也保持无序：支持 pLDDT 约 36 的内在无序区判断。"
+  ],
+  "prohibited": [
+    "不得构造一个恰好 16.7% 或 28% β 的初始结构来反推实验值。",
+    "不得把 β-发夹诊断对照并入正式生产结论。",
+    "不得用 1.0 vs 1.16 bar 的微小差异解释 CD 中的 β 信号。"
+  ],
+  "not_implemented": [
+    "replica exchange / metadynamics / umbrella sampling 增强采样",
+    "多肽聚集体体系",
+    "HPC / GPU 队列与远程执行",
+    "从 CD 原始谱自动反卷积或把 CD 作为模拟约束"
+  ]
+}

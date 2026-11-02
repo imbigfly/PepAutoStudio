@@ -33,7 +33,12 @@ logs/
 *.gro.bak
 
 # ---------- 5. 归档 / 测试运行 / 打包产物 ----------
+runs/
+09_deploy/wheelhouse/
+05_analysis/data/.*.lock
+05_analysis/data/.*.npz
 **/_archive_*/
+_upgrade_backup_*/
 03_system/_legacy_from_manual_build/
 05_analysis/data/_archive_*/
 08_gui/_test_run_done/
