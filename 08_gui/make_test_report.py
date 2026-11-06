@@ -256,7 +256,7 @@ figcaption{{padding:10px 14px;font-size:12.5px;color:#475569;border-top:1px soli
   <div class="callout">
     <span class="status {status_class}">{status_text}</span>
     <strong>验收结论：</strong>界面操作、参数回环、条件表、监控、结果、图表、导出、报告、批次与布局均已通过；
-    67 个参数从 config.yaml 进入界面再收集出去保持完全一致，计算口径没有被界面改版改动。
+    93 个参数从 config.yaml 进入界面再收集出去保持完全一致，计算口径没有被界面改版改动。
   </div>
 
   <section>
@@ -269,9 +269,9 @@ figcaption{{padding:10px 14px;font-size:12.5px;color:#475569;border-top:1px soli
         <li>监控页与结果页改为标签页分区，信息密度更合理。</li>
       </ul></div>
       <div class="info-card"><h3>功能没有缩水</h3><ul>
-        <li><b>67 个参数</b>全部保留，配置导入/导出与收集值逐项一致。</li>
-        <li><b>4 套内置预设 + 我的预设管理</b>、3 类压力/力学条件、6 对距离全部可操作。</li>
-        <li>Excel、Markdown、ZIP、7 张曲线、12 章报告均可真实生成。</li>
+        <li><b>93 个参数</b>全部保留，配置导入/导出与收集值逐项一致。</li>
+        <li><b>8 套内置预设 + 我的预设管理</b>、3 类压力/力学条件、6 对距离全部可操作。</li>
+        <li>Excel、Markdown、ZIP、8 张曲线、14 章报告均可真实生成。</li>
         <li>批次归档、结果预览、打开文件与报告均保持可用。</li>
       </ul></div>
       <div class="info-card"><h3>缺陷已修复并回归</h3><ul>
@@ -311,7 +311,7 @@ figcaption{{padding:10px 14px;font-size:12.5px;color:#475569;border-top:1px soli
     <h2>六、验收结论</h2>
     <div class="table-wrap"><table>
       <tbody>
-        <tr><td>功能完整性</td><td>67 个参数、4 套内置预设 + 用户预设管理、3 类条件、6 对距离、监控与结果/导出/报告链路全部通过。</td><td>{badge(True)}</td></tr>
+        <tr><td>功能完整性</td><td>93 个参数、8 套内置预设 + 用户预设管理、3 类条件、6 对距离、监控与结果/导出/报告链路全部通过。</td><td>{badge(True)}</td></tr>
         <tr><td>参数安全性</td><td>config.yaml → 界面 → collect 的值逐项一致；非法输入不会被静默改写。</td><td>{badge(True)}</td></tr>
         <tr><td>窄屏适配</td><td>1024×720 与 1600×1000 下 8 个页面均无横向溢出。</td><td>{badge(True)}</td></tr>
         <tr><td>异常兜底</td><td>无数据、缺 APBS、不可写目录、未选中文件等场景均有明确提示。</td><td>{badge(True)}</td></tr>

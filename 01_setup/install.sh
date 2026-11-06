@@ -80,6 +80,12 @@ else
     matplotlib numpy scipy pandas seaborn pyqt=5 pyyaml
 fi
 
+# 2.5) 安装项目自带的 IDP 力场（amber99sb-ildn + TIP4P-D）
+if [ -f "$HERE/install_forcefields.sh" ]; then
+  echo "== 安装 IDP 力场（amber99sb-ildn + TIP4P-D）=="
+  bash "$HERE/install_forcefields.sh" || echo "⚠ IDP 力场安装失败；不影响默认 amber14sb 流程。"
+fi
+
 # 3) 版本快照
 "$MAMBA" run -p "$HERE/envs/md" bash -lc '
   echo "== environment snapshot =="; date

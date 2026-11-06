@@ -549,12 +549,20 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         cfg = self._refresh_validation()
         try:
-            total_ns = config_io.estimate(cfg).get("total_ns", 0)
+            est = config_io.estimate(cfg)
+            total_ns = est.get("total_ns", 0)
+            copies = int(est.get("copies") or 1)
+            nremd = int(est.get("remd_replicas") or 1)
+            scope = (f"{len(cfg.get('pressure_conditions', []))} 个条件 × "
+                     f"{cfg.get('run.replicas')} 重复")
+            if copies > 1:
+                scope += f" × {copies} 链"
+            if nremd > 1:
+                scope += f" × {nremd} 温度副本"
         except Exception:
-            total_ns = 0
+            total_ns, scope = 0, "条件/重复数未知"
         self.monitor.append_log(
-            f"[预设] 已套用「{name}」：{len(cfg.get('pressure_conditions', []))} 个条件 × "
-            f"{cfg.get('run.replicas')} 重复 = 共 {total_ns:.6g} ns。"
+            f"[预设] 已套用「{name}」：{scope} = 每条 {total_ns:.6g} ns。"
             f"\n[预设] 点「开始运行」才会真正写进执行层。")
 
     def _apply_preset_data(self, name):
@@ -810,10 +818,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if hasattr(self, "lbl_status_proj"):
             try:
                 e = config_io.estimate(cfg)
+                copies = int(e.get("copies") or 1)
+                nremd = int(e.get("remd_replicas") or 1)
+                extra = (f" × {copies} 链" if copies > 1 else "") + \
+                        (f" × {nremd} 温度副本" if nremd > 1 else "")
                 self.lbl_status_proj.setText(
                     f"项目 {cfg.get('project.name', '')}　·　"
-                    f"{e['n_conditions']} 条件 × {e['replicas']} 重复 = {e['n_runs']} 条轨迹　·　"
-                    f"共 {e['total_ns']:.0f} ns")
+                    f"{e['n_conditions']} 条件 × {e['replicas']} 重复{extra} = "
+                    f"{e['n_runs']} 组任务　·　共 {e['total_ns']:.0f} ns")
             except Exception:
                 self.lbl_status_proj.setText("")
         self.monitor.append_log(f"[校验] 错误 {n_err} 项，提醒 {n_warn} 项")

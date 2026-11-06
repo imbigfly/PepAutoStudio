@@ -192,7 +192,7 @@ def run_saltbridge(u, drop, stride, out, log=print):
     return df
 
 
-def run_cluster(sub, ca, out, tag, cutoff_A=1.5, log=print):
+def run_cluster(sub, ca, out, tag, cutoff_A=1.5, log=print, residues_per_copy=0):
     """贪心 GROMOS：与已有簇代表结构 RMSD < cutoff 就归入该簇。"""
     n = sub.n_frames
     if n == 0:
@@ -243,7 +243,10 @@ def run_cluster(sub, ca, out, tag, cutoff_A=1.5, log=print):
         xyz = sub.xyz * 10.0
     disp = np.linalg.norm(xyz - xyz[0:1], axis=2)
     res = [sub.topology.atom(i).residue for i in ca]
-    pd.DataFrame({"resid": [r.resSeq for r in res],
+    chains = [i // residues_per_copy + 1 if residues_per_copy and len(res) > residues_per_copy
+              else 1 for i in range(len(res))]
+    pd.DataFrame({"chain": chains,
+                  "resid": [r.resSeq for r in res],
                   "resname": [AA3.get(r.name, "X") for r in res],
                   "mean_displacement_A": disp[:, range(len(ca))].mean(axis=0)}) \
         .to_csv(out + "_displacement_perres.csv", index=False)
@@ -254,13 +257,18 @@ def run_cluster(sub, ca, out, tag, cutoff_A=1.5, log=print):
     return {"n_clusters": len(reps), "rows": rows}
 
 
-def run_ss_heatmap(ss_str, sub, out):
-    """逐帧逐残基二级结构矩阵（CSV）。"""
+def run_ss_heatmap(ss_str, sub, out, residues_per_copy=0):
+    """逐帧逐残基二级结构矩阵（CSV）。多拷贝时列名带链前缀。"""
     if ss_str is None:
         return
     norm = {" ": "C", "-": "C", "NA": "C"}
     res = [r for r in sub.topology.residues if r.is_protein]
-    cols = ["%s%d" % (AA3.get(r.name, "X"), r.resSeq) for r in res]
+    cols = []
+    for i, r in enumerate(res):
+        label = "%s%d" % (AA3.get(r.name, "X"), r.resSeq)
+        if residues_per_copy and len(res) > residues_per_copy:
+            label = "c%d:%s" % (i // residues_per_copy + 1, label)
+        cols.append(label)
     rows = []
     for fr in ss_str:
         fr = [norm.get(c, c) for c in fr]
@@ -268,15 +276,22 @@ def run_ss_heatmap(ss_str, sub, out):
     pd.DataFrame(rows, columns=cols).to_csv(out + "_ss_heatmap.csv", index=False)
 
 
-def run_electrostatics(sub, ca, out, tag, sasa_csv=None, log=print):
+def run_electrostatics(sub, ca, out, tag, sasa_csv=None, log=print,
+                       residues_per_copy=0):
     """形式电荷 + Debye-Hückel 屏蔽电势，映射到 SASA。全体帧平均。"""
     residues = [sub.topology.atom(i).residue for i in ca]
     resids = np.array([r.resSeq for r in residues])
     names = [r.name for r in residues]
     q = np.array([CHARGE.get(n, 0.0) for n in names], dtype=float)
-    if len(q):
-        q[0] += 1.0        # 带电 N 端
-        q[-1] -= 1.0       # 带电 C 端
+    n_res = len(q)
+    if n_res:
+        if residues_per_copy and n_res > residues_per_copy:
+            for k in range(n_res // residues_per_copy):
+                q[k * residues_per_copy] += 1.0
+                q[(k + 1) * residues_per_copy - 1] -= 1.0
+        else:
+            q[0] += 1.0        # 带电 N 端
+            q[-1] -= 1.0       # 带电 C 端
     kappa = 0.126          # Å^-1 (1.26 nm^-1)
     eps = 78.54
     k_e = 332.0637         # kcal Å / mol / e^2
@@ -299,8 +314,12 @@ def run_electrostatics(sub, ca, out, tag, sasa_csv=None, log=print):
             sasa = None
     rows = []
     for i, (r, nm) in enumerate(zip(resids, names)):
-        col = "%s%d" % (AA3.get(nm, "X"), r)
-        rows.append({"resid": int(r), "resname": AA3.get(nm, "X"),
+        base = "%s%d" % (AA3.get(nm, "X"), r)
+        chain = (i // residues_per_copy + 1
+                 if residues_per_copy and n_res > residues_per_copy else 1)
+        col = ("c%d:%s" % (chain, base)
+               if residues_per_copy and n_res > residues_per_copy else base)
+        rows.append({"chain": chain, "resid": int(r), "resname": AA3.get(nm, "X"),
                      "formal_charge": float(q[i]),
                      "potential_kcal_mol_e": float(mean_pot[i]),
                      "sasa_A2": float(sasa[col]) if sasa is not None and col in sasa else np.nan})
@@ -343,7 +362,8 @@ def run_electrostatics(sub, ca, out, tag, sasa_csv=None, log=print):
     return {"pml": pml, "pdb": pdb}
 
 
-def run_force(sub, ca, dssp_pf, drop, stride, dt_ps, force_pn, out, log=print):
+def run_force(sub, ca, dssp_pf, drop, stride, dt_ps, force_pn, out, log=print,
+              residues_per_copy=0):
     """统计可解释的力诱导事件，并保留删失观察时间。
 
     事件必须持续 ≥1 ns 才计为发生。没有事件的轨迹不是“没有数据”，而是在
@@ -361,8 +381,18 @@ def run_force(sub, ca, dssp_pf, drop, stride, dt_ps, force_pn, out, log=print):
     win = max(1, int(round(1000.0 / (dt_ps * stride))))   # 1 ns 的帧数
 
     # 端到端距离（只用于几何事件，不代表“压力”）
-    i0, i1 = int(ca[0]), int(ca[-1])
-    d = np.linalg.norm(sub.xyz[:, i0, :] - sub.xyz[:, i1, :], axis=1) * 10.0
+    # 多拷贝时取每条链内部 N 端–C 端的平均，不能跨链首尾相连。
+    if residues_per_copy and len(ca) > residues_per_copy:
+        ds = []
+        for k in range(len(ca) // residues_per_copy):
+            i0 = int(ca[k * residues_per_copy])
+            i1 = int(ca[(k + 1) * residues_per_copy - 1])
+            ds.append(np.linalg.norm(sub.xyz[:, i0, :] - sub.xyz[:, i1, :],
+                                     axis=1) * 10.0)
+        d = np.mean(ds, axis=0)
+    else:
+        i0, i1 = int(ca[0]), int(ca[-1])
+        d = np.linalg.norm(sub.xyz[:, i0, :] - sub.xyz[:, i1, :], axis=1) * 10.0
     init = float(np.median(d[:max(3, n // 10)]))
     dist_thr = 1.5 * init
 
@@ -393,7 +423,10 @@ def run_force(sub, ca, dssp_pf, drop, stride, dt_ps, force_pn, out, log=print):
     # 这里明确是 Cα 接触代理，不冒充重原子接触或结合自由能。
     init_n = max(3, n // 10)
     dmat = np.linalg.norm(sub.xyz[:, ca, None, :] - sub.xyz[:, None, ca, :], axis=-1) * 10.0
-    pairs = [(i, j) for i in range(len(ca)) for j in range(i + 3, len(ca))]
+    pairs = [(i, j) for i in range(len(ca)) for j in range(i + 3, len(ca))
+             if not (residues_per_copy
+                     and len(ca) > residues_per_copy
+                     and i // residues_per_copy != j // residues_per_copy)]
     if pairs:
         occ = np.asarray([[dmat[k, i, j] < 8.0 for i, j in pairs]
                           for k in range(init_n)], dtype=float).mean(axis=0)

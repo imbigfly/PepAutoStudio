@@ -1,6 +1,6 @@
 # ITIM2 结构诊断计划
 
-> 生成时间：2026-11-01 17:55:02；序列：`TVYSEIRKVDP`；残基：700–710。
+> 生成时间：2026-11-06 12:19:06；序列：`TVYSEIRKVDP`；残基：700–710。
 
 ## 1. 目的
 
@@ -16,16 +16,14 @@
 
 ## 3. 四种起始结构
 
-| 结构 | 状态 | 来源/目标路径 | 目的 |
-|---|---|---|---|
-| 伸展链 | **ready** | `程序生成伸展链` | 方法学基线：没有初始 β，检验当前力场与 100 ns 采样能否自行形成稳定 β。 |
-| AlphaFold 预测结构 | **ready** | `/Users/dafei/ITIM2_MD/02_structure/ITIM2_from_AF.pdb` | 检验真实预测构象是否保持无序，以及是否与 pLDDT 约 36 的判断一致。 |
-| 同序列 α-螺旋对照 | **needs_input** | `/Users/dafei/ITIM2_MD/02_structure/ITIM2_alpha_helix.pdb` | 检验一种非天然但有序的起始构象能否维持；用于区分“采样不足”与“β 本身不稳定”。 |
-| 同序列 β-发夹对照 | **needs_input** | `/Users/dafei/ITIM2_MD/02_structure/ITIM2_beta_hairpin.pdb` | 只检验 β 起始构象是否更容易保持；不能把结果解释成实验样品含 16.7%/28% β。 |
+| 结构 | 状态 | 初始 DSSP | 来源/目标路径 | 目的 |
+|---|---|---|---|---|
+| 伸展链 | **ready** | — | `程序生成伸展链` | 方法学基线：没有初始 β，检验当前力场与 100 ns 采样能否自行形成稳定 β。 |
+| AlphaFold 预测结构 | **ready** | — | `/Users/dafei/ITIM2_MD/02_structure/ITIM2_from_AF.pdb` | 检验真实预测构象是否保持无序，以及是否与 pLDDT 约 36 的判断一致。 |
+| 同序列 α-螺旋对照 | **ready** | H 72.7%；G 0.0%；I 0.0%；E 0.0%；B 0.0%；T 0.0%；S 0.0%；C 27.3% | `/Users/dafei/ITIM2_MD/02_structure/TVYSEIRKVDP_alpha_helix.pdb` | 检验一种非天然但有序的起始构象能否维持；用于区分“采样不足”与“β 本身不稳定”。 |
+| 同序列 β-发夹对照 | **ready** | H 0.0%；G 0.0%；I 0.0%；E 36.4%；B 0.0%；T 18.2%；S 0.0%；C 45.5% | `/Users/dafei/ITIM2_MD/02_structure/TVYSEIRKVDP_beta_hairpin.pdb` | 只检验 β 起始构象是否更容易保持；不能把结果解释成实验样品含 16.7%/28% β。 |
 
-AlphaFold 目标区 CA pLDDT：**36.66**（32.72–40.44，11 个 CA）。
-
-> **需要补充输入**：同序列 α-螺旋对照（需要用户/建模人员提供与 TVYSEIRKVDP 完全一致、几何合理、未针对 CD 百分比反推的同序列结构。）；同序列 β-发夹对照（需要用户/建模人员提供与 TVYSEIRKVDP 完全一致、几何合理、未针对 CD 百分比反推的同序列结构。）
+AlphaFold 目标区 CA pLDDT：**36.65**（32.72–40.44，11 个 CA）。
 
 ## 4. 可直接导入的配置骨架
 
@@ -71,7 +69,7 @@ pressure_conditions:
   note: 四种结构必须同力场、水模型、温度、离子强度；不用 1.16 bar 解释 β
 ```
 
-### 同序列 α-螺旋对照（needs_input）
+### 同序列 α-螺旋对照（ready）
 
 ```yaml
 prod.time: 100.0
@@ -80,7 +78,7 @@ run.parallel: 2
 ana.discard_ns: 10.0
 ana.stride: 10
 structure.source: 上传 PDB/CIF
-structure.path: ''
+structure.path: /Users/dafei/ITIM2_MD/02_structure/TVYSEIRKVDP_alpha_helix.pdb
 structure.chain: A
 structure.role: diagnostic
 pressure_conditions:
@@ -91,7 +89,7 @@ pressure_conditions:
   note: 四种结构必须同力场、水模型、温度、离子强度；不用 1.16 bar 解释 β
 ```
 
-### 同序列 β-发夹对照（needs_input）
+### 同序列 β-发夹对照（ready）
 
 ```yaml
 prod.time: 100.0
@@ -100,7 +98,7 @@ run.parallel: 2
 ana.discard_ns: 10.0
 ana.stride: 10
 structure.source: 上传 PDB/CIF
-structure.path: ''
+structure.path: /Users/dafei/ITIM2_MD/02_structure/TVYSEIRKVDP_beta_hairpin.pdb
 structure.chain: A
 structure.role: diagnostic
 pressure_conditions:

@@ -10,6 +10,7 @@
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -69,10 +70,16 @@ def _env_gmx():
 
 # ----------------------------------------------------------------- 分析数据
 def analysis_tags():
-    """已产出分析数据的轨迹标签（按 *_dssp_summary.csv 识别）。"""
+    """已产出分析数据的轨迹标签（按 *_dssp_summary.csv 识别）。
+
+    排除逐链文件（<tag>_chain1_dssp_summary.csv），否则会被误认成一条新轨迹。
+    """
     tags = []
     for f in sorted(glob.glob(os.path.join(data_dir(), "*_dssp_summary.csv"))):
-        tags.append(os.path.basename(f)[:-len("_dssp_summary.csv")])
+        tag = os.path.basename(f)[:-len("_dssp_summary.csv")]
+        if re.search(r"_chain\d+$", tag):
+            continue
+        tags.append(tag)
     return tags
 
 
@@ -304,6 +311,10 @@ EXPORT_SHEETS = [
     ("每残基位移", "displacement_perres", "相对首帧平均位移"),
     ("表面静电", "electrostatics_perres", "Debye-Hückel 近似"),
     ("力扫描_逐帧", "force_events", "端到端距离 / 螺旋含量 / 事件"),
+    ("多拷贝_逐链汇总", "chains_summary", "逐链 RMSD/Rg/SASA 均值±SD"),
+    ("β_口径", "beta_summary", "E / B / B+E 三种 β 口径"),
+    ("链间接触_逐帧", "interchain_contacts", "链间 Cα 接触对数与簇大小"),
+    ("链间接触_汇总", "interchain_summary", "链间接触统计"),
 ]
 
 

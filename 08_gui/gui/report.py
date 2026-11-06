@@ -3,6 +3,7 @@
 import glob
 import json
 import os
+import re
 import time
 
 import pandas as pd
@@ -30,8 +31,14 @@ def _read_json(p, default=None):
 
 
 def _tags(analysis_dir):
-    return sorted(os.path.basename(f)[:-len("_dssp_summary.csv")]
-                  for f in glob.glob(os.path.join(analysis_dir, "*_dssp_summary.csv")))
+    """轨迹标签：按 *_dssp_summary.csv 识别，排除逐链/逐温度派生文件。"""
+    tags = []
+    for f in glob.glob(os.path.join(analysis_dir, "*_dssp_summary.csv")):
+        name = os.path.basename(f)[:-len("_dssp_summary.csv")]
+        if re.search(r"_chain\d+$", name) or name.endswith("_beta"):
+            continue
+        tags.append(name)
+    return sorted(tags)
 
 
 def _base(analysis_dir):
@@ -43,7 +50,10 @@ def collect(analysis_dir: str):
            "rmsd": {}, "rmsf": {}, "rg": {}, "sasa": {}, "sasa_res": {},
            "hbond": {}, "hbond_pairs": {}, "salt": {}, "salt_pairs": {},
            "cluster": {}, "disp": {}, "estat": {}, "force": {}, "apbs": {},
+           "beta": {}, "interchain": {}, "interchain_summary": {},
+           "chains": {},
            "qc": {}, "rep_stats": {}, "manifest": {}, "structure": {}, "cd": {},
+           "system_meta": {}, "remd": {},
            "survival": None, "fits": {}}
     tags = out["tags"]
     for t in tags:
@@ -62,6 +72,12 @@ def collect(analysis_dir: str):
         out["disp"][t] = _read_csv(os.path.join(d, t + "_displacement_perres.csv"))
         out["estat"][t] = _read_csv(os.path.join(d, t + "_electrostatics_perres.csv"))
         out["force"][t] = _read_csv(os.path.join(d, t + "_force_events.csv"))
+        out["beta"][t] = _read_csv(os.path.join(d, t + "_beta_summary.csv"))
+        out["chains"][t] = _read_csv(os.path.join(d, t + "_chains_summary.csv"))
+        out["interchain"][t] = _read_csv(
+            os.path.join(d, t + "_interchain_contacts.csv"))
+        out["interchain_summary"][t] = _read_csv(
+            os.path.join(d, t + "_interchain_summary.csv"))
         out["apbs"][t] = _read_json(os.path.join(d, t + "_apbs_status.json"), {})
         df = _read_csv(os.path.join(d, t + "_distances.csv"))
         if df is not None:
@@ -77,6 +93,43 @@ def collect(analysis_dir: str):
     base = _base(analysis_dir)
     out["manifest"] = _read_json(os.path.join(base, "04_md", "run_manifest.json"), {})
     out["structure"] = _read_json(os.path.join(base, "02_structure", "structure_source.json"), {})
+    out["system_meta"] = _read_json(
+        os.path.join(base, "03_system", "system_meta.json"), {})
+    run_meta = _read_json(os.path.join(base, "04_md", "run_meta.json"), {})
+    out["remd"] = (run_meta.get("remd") or {})
+    # REMD 批次只认温度副本；旧的非 REMD 分析 CSV 可能是切换前留下的，不能混进报告。
+    if out["remd"].get("enabled"):
+        ttags = [t for t in out["tags"] if re.search(r"_T\d+p?\d*$", t)]
+        if ttags:
+            out["tags"] = ttags
+    # REMD：主报告只认最低温副本；其余温度留给第 13 章。
+    out["all_tags"] = list(out["tags"])
+    out["primary_tags"] = list(out["tags"])
+    if out["remd"].get("enabled"):
+        tmin = out["remd"].get("tmin")
+        low = None
+        try:
+            low = "T" + ("%g" % float(tmin)).replace(".", "p")
+        except (TypeError, ValueError):
+            low = None
+        if low:
+            prim = [t for t in out["tags"] if t.endswith("_" + low)]
+            if prim:
+                out["primary_tags"] = prim
+    try:
+        import remd as remdmod
+        logs = sorted(glob.glob(os.path.join(base, "04_md", "rep*", "*", "T*", "prod.log")))
+        temps = []
+        for p in logs:
+            t = os.path.basename(os.path.dirname(p))
+            try:
+                temps.append(float(t[1:].replace("p", ".")))
+            except ValueError:
+                temps.append(None)
+        out["remd_exchange"] = remdmod.summarize_exchange(
+            logs, [t for t in temps if t is not None]) if logs else {}
+    except Exception:
+        out["remd_exchange"] = {}
     out["cd"] = _read_json(os.path.join(analysis_dir, "cd_experiment.json"), {})
     out["decision_md"] = ""
     p = os.path.join(analysis_dir, "force_scan_decision.md")
@@ -197,9 +250,28 @@ def actual_summary(analysis_dir: str, current_engine: dict = None):
                            else "run_meta 未记录")
         if meta.get("nvt_ps") is not None and meta.get("npt_ps") is not None:
             summary["预平衡"] = f"NVT {meta.get('nvt_ps')} ps + NPT {meta.get('npt_ps')} ps"
+        sysmeta = meta.get("system") or {}
+        copies = int(sysmeta.get("copies") or 1)
+        remdmeta = meta.get("remd") or {}
+        nremd = int(remdmeta.get("replicas") or 1) if remdmeta.get("enabled") else 1
+        if copies > 1:
+            summary["多拷贝"] = "%d 条同序列链 / %s" % (
+                copies, sysmeta.get("arrangement") or "—")
+            try:
+                sm = _read_json(os.path.join(base, "03_system", "system_meta.json"), {})
+                if sm.get("effective_conc_mM"):
+                    summary["等效浓度"] = "%.3f mM（构建后实际盒子）" % float(
+                        sm["effective_conc_mM"])
+            except Exception:
+                pass
+        if nremd > 1:
+            summary["REMD"] = "%d 个温度副本 / %s / 每 %s ps 交换" % (
+                nremd, remdmeta.get("ensemble") or "NVT",
+                remdmeta.get("exchange_ps") or "—")
         summary["生产时长（实际 run_meta）"] = (
-            f"{prod_ns} ns × {len(conds)} 条件 × {reps} 重复" if prod_ns is not None
-            else "run_meta 未记录 prod_ns")
+            f"{prod_ns} ns × {len(conds)} 条件 × {reps} 重复"
+            + (f" × {nremd} 温度副本" if nremd > 1 else "")
+            if prod_ns is not None else "run_meta 未记录 prod_ns")
         summary["实验条件（实际 run_meta）"] = "；".join(
             "%s=%s" % (c.get("tag") or c.get("slug") or "条件", _cond_text(c))
             for c in conds) or "run_meta 没有条件表"
@@ -291,7 +363,8 @@ def build_report(analysis_dir: str, config_summary: dict, out_path: str,
     # 实际批次字段优先，任何当前配置摘要都不能覆盖 run_meta/结构清单。
     config_summary = dict(config_summary or {})
     config_summary.update(auto_summary)
-    tags = data["tags"]
+    tags = data.get("primary_tags") or data["tags"]
+    all_tags = data.get("all_tags") or tags
     L = []
     L.append("# %s\n" % title)
     L.append("*生成时间：%s*\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
@@ -434,8 +507,12 @@ def build_report(analysis_dir: str, config_summary: dict, out_path: str,
             L.append("- %s：未计算\n" % t)
             continue
         top = df.sort_values("rmsf_A", ascending=False).head(5)
+        def _res_label(r):
+            base = "%s%d" % (r.resname, int(r.resid))
+            return ("c%d:%s" % (int(r.chain), base)
+                    if "chain" in df.columns else base)
         L.append("- **%s** 最柔性残基：%s\n" % (
-            t, "；".join("%s%d %.2f Å" % (r.resname, int(r.resid), r.rmsf_A)
+            t, "；".join("%s %.2f Å" % (_res_label(r), r.rmsf_A)
                          for _, r in top.iterrows())))
     L.append("")
 
@@ -444,12 +521,14 @@ def build_report(analysis_dir: str, config_summary: dict, out_path: str,
     L.append("| 轨迹 | Y702 平均 SASA (Å²) | 末帧 (Å²) | 全肽平均 (Å²) |\n|---|---|---|---|\n")
     for t in tags:
         df = data["sasa_res"].get(t)
-        if df is None or "Y702" not in df:
+        ycol = ("Y702_mean" if df is not None and "Y702_mean" in df.columns
+                else "Y702")
+        if df is None or ycol not in df:
             L.append("| %s | 未计算 | — | — |\n" % t)
             continue
         pep = df.drop(columns=["time_ps"], errors="ignore").mean().mean()
         L.append("| %s | %.1f | %.1f | %.1f |\n" % (
-            t, df["Y702"].mean(), df["Y702"].iloc[-1], pep))
+            t, df[ycol].mean(), df[ycol].iloc[-1], pep))
     L.append("")
 
     # 6
@@ -623,9 +702,155 @@ def build_report(analysis_dir: str, config_summary: dict, out_path: str,
 > 不对 SASA 等连续量做线性外推；外推跨 4–5 个数量级时只能写趋势/数量级/上限。
 """)
 
-    # 12
+    # 12 多拷贝与寡聚体（v1.6）
+    sm = data.get("system_meta") or {}
+    copies = int(sm.get("copies") or 1)
+    L.append("## 12. 多拷贝与寡聚体\n")
+    if copies > 1:
+        L.append("| 项 | 值 |\n|---|---|\n")
+        L.append("| 肽链拷贝数 N | **%d** |\n" % copies)
+        L.append("| 装配方式 | %s |\n" % (sm.get("arrangement") or "—"))
+        L.append("| 装配种子 | %s |\n" % (sm.get("assembly_seed") or "—"))
+        L.append("| 每链原子 / 残基 | %s / %s |\n" % (
+            sm.get("atoms_per_copy") or "—", sm.get("residues_per_copy") or "—"))
+        box = sm.get("box_nm") or []
+        L.append("| 盒子 (nm) | %s |\n" % (
+            " × ".join("%.2f" % float(v) for v in box) if len(box) == 3 else "—"))
+        L.append("| 等效浓度 | **%.3f mM** |\n" % float(sm.get("effective_conc_mM") or 0))
+        L.append("| 链间最小重原子间距 | %s nm |\n" % (
+            sm.get("min_observed_sep_nm") if sm.get("min_observed_sep_nm") is not None else "—"))
+        if sm.get("actual_sheet_spacing_nm"):
+            L.append("| 实际片层间距 | %.3f nm（近似预装配，需 EM 弛豫） |\n"
+                     % float(sm["actual_sheet_spacing_nm"]))
+        cd_conc = (data.get("cd") or {}).get("concentration_mM")
+        if cd_conc:
+            ratio = float(sm.get("effective_conc_mM") or 0) / float(cd_conc)
+            L.append("\n> **浓度口径**：本体系等效浓度约 %.3f mM；CD 登记浓度约 %.4g mM；"
+                     "两者相差约 **%.0f 倍**。本报告的结论只适用于“高浓度寡聚体模型”，"
+                     "不能声称复现了 CD 的 µM 级实验浓度。\n"
+                     % (float(sm.get("effective_conc_mM") or 0), float(cd_conc), ratio))
+        else:
+            L.append("\n> **浓度口径**：本体系等效浓度约 %.3f mM。CD 的样品浓度未在报告中登记；"
+                     "若 CD 是 µM 级，多拷贝体系属于高浓度模型，不能直接等同实验浓度。\n"
+                     % float(sm.get("effective_conc_mM") or 0))
+        L.append("### 12.1 β 含量（E 与 B+E 两种口径并列）\n")
+        for t in tags:
+            b = data["beta"].get(t)
+            if b is None:
+                L.append("- %s：未计算 β 汇总\n" % t)
+                continue
+            L.append("\n**%s**\n\n" % t)
+            L.append(_table(b))
+        L.append("\n> `E` 是严格 DSSP 的扩展 β 链；`B` 是孤立 β-桥；"
+                 "`B+E` 是 CDNN 一类拟合的常用口径。报告不把 `Bend(S)` 当 β。\n")
+        L.append("### 12.2 逐链指标\n")
+        for t in tags:
+            cs = data["chains"].get(t)
+            if cs is None:
+                continue
+            L.append("- **%s**：RMSD %.2f ± %.2f Å，Rg %.2f ± %.2f Å，"
+                     "总 SASA %.0f ± %.0f Å²（逐链均值±SD 的帧均值）\n" % (
+                         t, cs["rmsd_mean_A"].mean(), cs["rmsd_std_A"].mean(),
+                         cs["rg_mean_A"].mean(), cs["rg_std_A"].mean(),
+                         cs["sasa_total_mean_A2"].mean(), cs["sasa_total_std_A2"].mean()))
+        L.append("\n### 12.3 链间接触（Cα–Cα < 0.8 nm）\n")
+        for t in tags:
+            s = data["interchain_summary"].get(t)
+            if s is None or len(s) == 0:
+                L.append("- %s：未计算（可能是单链或分析未运行）\n" % t)
+                continue
+            d = {str(r["metric"]): r for _, r in s.iterrows()}
+            def _m(key, field):
+                return d.get(key, {}).get(field, float("nan"))
+            def _int_m(key, field):
+                v = _m(key, field)
+                return int(v) if pd.notna(v) else 0
+            L.append("- **%s**：平均接触对数 %.2f（最大 %d），"
+                     "平均接触链数 %.2f（最大 %d），最大连通簇 %d 条链\n" % (
+                         t, _m("n_contacts", "mean"), _int_m("n_contacts", "max"),
+                         _m("n_contacting_chains", "mean"),
+                         _int_m("n_contacting_chains", "max"),
+                         _int_m("largest_cluster", "max")))
+        L.append("\n> 链间接触用 Cα–Cα 距离做快速代理，只回答“链有没有靠近”，"
+                 "不等同于氢键、β-片层或结合自由能；片层模式是“已聚集”阳性对照，"
+                 "不能用来证明 β 自发形成。\n")
+    else:
+        L.append("_本批次为单链体系（copies=1），本章不适用。_\n")
+    L.append("")
+
+    # 13 副本交换（REMD）
+    remd = data.get("remd") or {}
+    L.append("## 13. 副本交换（REMD）\n")
+    if remd.get("enabled"):
+        temps = []
+        try:
+            import remd as remdmod
+            temps = remdmod.temperature_ladder(
+                remd.get("tmin", 298.15), remd.get("tmax", 380.0),
+                remd.get("replicas", 16), remd.get("ladder", "geometric"))
+        except Exception:
+            temps = []
+        L.append("| 项 | 值 |\n|---|---|\n")
+        L.append("| 温度副本数 | %s |\n" % remd.get("replicas"))
+        L.append("| 温度阶梯 (K) | %s |\n" % (
+            " / ".join("%g" % t for t in temps) if temps else "未记录"))
+        L.append("| 交换间隔 | %s ps |\n" % remd.get("exchange_ps"))
+        L.append("| 系综 | %s |\n" % remd.get("ensemble"))
+        L.append("| 逐温度平衡 | NVT %s ps + NPT %s ps |\n" % (
+            remd.get("equil_nvt_ps"), remd.get("equil_npt_ps")))
+        ex = data.get("remd_exchange") or {}
+        L.append("\n### 13.1 交换接受率\n")
+        if ex.get("acceptance") is not None:
+            L.append("- 平均接受率（1 − 平均对角）：**%.1f%%**；"
+                     "解析到 %d 个交换步；来源：%s。\n" % (
+                         100.0 * float(ex["acceptance"]), int(ex.get("events") or 0),
+                         ex.get("source") or "—"))
+            pt = ex.get("per_temperature") or {}
+            if pt:
+                L.append("\n| 温度 (K) | 接受率 | 交换步数 |\n|---|---|---|\n")
+                for k in sorted(pt, key=lambda x: float(x)):
+                    r = pt[k]
+                    if r.get("acceptance") is None:
+                        continue
+                    L.append("| %s | %.1f%% | %d |\n" % (
+                        k, 100.0 * float(r["acceptance"]), int(r.get("events") or 0)))
+            if float(ex["acceptance"]) < 0.20:
+                L.append("\n> **接受率低于 20%**：当前温度阶梯的交换效率不足。"
+                         "建议增加副本数（如 16）或降低最高温度；不要把低接受率下的"
+                         "“高温帮助采样”当成已经实现。\n")
+        else:
+            L.append("_日志未记录可解析的交换转移矩阵；不编造接受率。_\n")
+        L.append("### 13.2 逐温度 β 含量\n")
+        rows = []
+        for t in all_tags:
+            b = data["beta"].get(t)
+            if b is None or len(b) == 0:
+                continue
+            pooled = b[b["scope"] == "pooled"]
+            if len(pooled) == 0:
+                continue
+            r = pooled.iloc[0]
+            m = re.search(r"_T(\d+p?\d*)$", t)
+            temp = m.group(1).replace("p", ".") if m else "—"
+            rows.append((t, temp, float(r.get("E_percent") or 0),
+                         float(r.get("B_percent") or 0),
+                         float(r.get("beta_percent") or 0)))
+        if rows:
+            L.append("| 轨迹 | 温度 (K) | E (%) | B (%) | B+E (%) |\n|---|---|---|---|---|\n")
+            for t, temp, e, b, be in rows:
+                L.append("| %s | %s | %.2f | %.2f | %.2f |\n" % (t, temp, e, b, be))
+        else:
+            L.append("_没有逐温度 β 汇总（可能分析尚未覆盖温度副本）。_\n")
+        L.append("\n> **口径提醒**：温度副本不是独立重复，不能跨温度算 95% CI / p 值；"
+                 "高温副本不是实验条件，只用于帮助低温副本采样。"
+                 "与 CD 对比时只使用最低温副本的系综，并明确它是“高浓度寡聚体模型”。\n")
+    else:
+        L.append("_本批次未启用 REMD。_\n")
+    L.append("")
+
+    # 14
     reps = meta.get("replicas") or "—"
-    L.append("## 12. 统计与样本量、局限性、结论\n")
+    L.append("## 14. 统计与样本量、局限性、结论\n")
     L.append("- 分析轨迹数：**%d**；每条条件的重复数：**%s**。" % (len(tags), reps))
     rs = data.get("rep_stats") or {}
     rconds = rs.get("conditions") or {}
@@ -665,8 +890,12 @@ def build_report(analysis_dir: str, config_summary: dict, out_path: str,
              "两者不能混为同一个精度。")
     L.append("- 当前**不能**据此断言“β 缺失是初始结构/力场/采样/聚集中的某一个原因”；"
              "需要结构诊断批次（直链、AlphaFold、α-螺旋、β-发夹同序列对照）逐项排除。")
-    L.append("- 本期未自动实现：replica exchange、metadynamics/umbrella、多肽聚集体系、HPC 队列。"
-             "这些在诊断计划中明确标记为后续路线，不提供假按钮或假结果。")
+    L.append("- **REMD**：已实现温度阶梯、`-multidir/-replex` 调度、交换接受率与逐温度分析；"
+             "但必须有带外部 MPI 的 GROMACS。当前 nompi 构建会被明确拒绝，不会假装跑起来。")
+    L.append("- **多拷贝**：已实现同序列 2–16 条链的随机分散/近似片层装配；"
+             "不同序列的多链复合物、链间自由能面仍未实现。")
+    L.append("- 仍未自动实现：metadynamics/umbrella sampling、HPC/远程队列、"
+             "CD 原始谱自动反卷积或把 CD 作为模拟约束。")
     L.append("")
 
     with open(out_path, "w", encoding="utf-8") as f:

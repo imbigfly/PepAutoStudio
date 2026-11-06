@@ -149,6 +149,8 @@ def render_mdp(kind, eng, ref_p=None):
     c = eng
     cm = c["common"]
     dt = cm["dt"]
+    remd = c.get("remd") or {}
+    remd_on = bool(remd.get("enabled"))
     L = []
 
     if kind == "em":
@@ -158,13 +160,15 @@ def render_mdp(kind, eng, ref_p=None):
               f"nsteps              = {c['em']['nsteps']}"]
     else:
         eq = c["equil"]
+        # REMD 时温度由 mdruns 按副本替换；非 REMD 直接写实际温度。
+        tval = "__TEMPERATURE__" if remd_on else eq["temperature"]
         if kind == "nvt":
             nsteps = _steps(eq["nvt_time"], dt)
             head = [f"nsteps              = {nsteps}        ; {eq['nvt_time']} ps",
                     "", "continuation        = no",
                     "gen_vel             = yes",
-                    f"gen_temp            = {eq['temperature']}",
-                    "gen_seed            = __SEED__        ; run_replica.sh 按重复编号替换"]
+                    f"gen_temp            = {tval}",
+                    "gen_seed            = __SEED__        ; 按重复/温度编号替换"]
         elif kind == "npt":
             nsteps = _steps(eq["npt_time"], dt)
             head = [f"nsteps              = {nsteps}        ; {eq['npt_time']} ps",
@@ -207,7 +211,7 @@ def render_mdp(kind, eng, ref_p=None):
         L += ["", f"tcoupl              = {eq['tcoupl']}",
               f"tc-grps             = {tc_grps}",
               f"tau_t               = {eq['tau_t']} {eq['tau_t']}",
-              f"ref_t               = {eq['temperature']} {eq['temperature']}"]
+              f"ref_t               = {tval} {tval}"]
 
         # --- 控压 ---
         if kind == "nvt":
@@ -217,14 +221,19 @@ def render_mdp(kind, eng, ref_p=None):
                   f"tau_p               = {eq['tau_p']}", f"ref_p               = {eq['ref_p']}",
                   f"compressibility     = {eq['compress']}"]
         else:
-            L += ["", f"pcoupl              = {c['prod']['pcoupl']}", "pcoupltype          = isotropic",
-                  f"tau_p               = {c['prod']['tau_p']}",
-                  f"ref_p               = {ref_p if ref_p is not None else '__REFP__'}"
-                  + ("" if ref_p is not None else "      ; 由 run_replica.sh 逐条件替换"),
-                  f"compressibility     = {eq['compress']}"]
+            # REMD 默认 NVT：所有副本体积固定，避免交换时体积不一致。
+            if remd_on and str(remd.get("ensemble", "NVT")).upper() == "NVT":
+                L += ["", "pcoupl              = no"]
+            else:
+                L += ["", f"pcoupl              = {c['prod']['pcoupl']}", "pcoupltype          = isotropic",
+                      f"tau_p               = {c['prod']['tau_p']}",
+                      f"ref_p               = {ref_p if ref_p is not None else '__REFP__'}"
+                      + ("" if ref_p is not None else "      ; 由调度器逐条件替换"),
+                      f"compressibility     = {eq['compress']}"]
 
         # --- 输出间隔（界面上的「轨迹保存间隔 / 能量保存间隔 / 日志输出间隔」）---
-        L += ["", f"nstxout-compressed  = {_steps(c['prod']['nstxout_ps'], dt)}",
+        L += ["", "nstcalcenergy       = 100",
+              f"nstxout-compressed  = {_steps(c['prod']['nstxout_ps'], dt)}",
               f"nstenergy           = {_steps(c['prod']['nstenergy_ps'], dt)}",
               f"nstlog              = {c['prod']['nstlog']}"]
     if kind == "prod":
@@ -331,7 +340,6 @@ def main():
         f"CONFIG_YAML={_sh(os.path.abspath(a.config))}",
         "",
         "# ---- 项目 / 序列（快照）----",
-        f"PROJECT_NAME={_sh(eng['project']['name'])}",
         f"SEQ={_sh(eng['seq']['sequence'])}",
         f"FIRST_RESID={eng['seq']['first_resid']}",
         f"RESUME={1 if eng['project']['resume'] else 0}",
@@ -352,6 +360,8 @@ def main():
         f"ION_PNAME={_sh(eng['ions']['pname'])}",
         f"ION_NNAME={_sh(eng['ions']['nname'])}",
         f"ION_NEUTRALIZE={1 if eng['ions']['neutralize'] else 0}",
+        "",
+        "# ---- 多拷贝体系（真正生效的是 run_meta.json 的 system 段）----",
         "",
         "# ---- 能量最小化（快照；EM 参数在 mdp/em.mdp 里）----",
         f"EM_INTEGRATOR={_sh(eng['em']['integrator'])}",
@@ -432,20 +442,26 @@ def main():
     # 界面读它；tools/mdruns.py（跨平台调度器）也读它。
     # 原先调度全靠 bash `source config.sh`，Python 侧没法复用；现在把调度
     # 真正需要的标量都放进来，mdruns.py 就不用再去解析 bash 文件了。
-    meta = {"schema": 2,
+    meta = {"schema": 3,
             "project_name": str(eng["project"]["name"] or "ITIM2_MD"),
             "sequence": str(eng["seq"]["sequence"] or ""),
             "first_resid": int(eng["seq"]["first_resid"]),
             "forcefield": dict(eng.get("forcefield") or {}),
             "box": dict(eng.get("box") or {}),
             "ions": dict(eng.get("ions") or {}),
+            "system": dict(eng.get("system") or {}),
+            "remd": dict(eng.get("remd") or {}),
             "temperature_K": float(eng["equil"]["temperature"]),
             # 断点续跑开关：mdruns.py 读它。关掉时，被中断的那一段会丢弃
             # .cpt 检查点从头重跑（已完成段仍然跳过）。
             "resume": 1 if eng["project"]["resume"] else 0,
             "replicas": reps, "parallel": par, "nthreads": nt,
             "prod_ns": prod_ns, "dt_ps": dt,
+            # REMD 时，一个 (条件 × 重复) 是一个“组”，不是 nrep 个任务；
+            # 真正的每条轨迹数 = n_tasks × remd.replicas。
             "n_tasks": len(meta_conds) * reps,
+            "n_trajectories": len(meta_conds) * reps
+                              * (int(eng["remd"]["replicas"]) if eng["remd"]["enabled"] else 1),
             "system_sig": sig, "em_sig": em_sig,
             "seed_base": seed_base, "manual_seed": 1 if manual_seed else 0,
             "nvt_ps": float(eng["equil"]["nvt_time"]),
@@ -453,9 +469,10 @@ def main():
             "config_yaml": os.path.abspath(a.config),
             "runtime": rt,
             "conditions": meta_conds,
-            "condition_schema": 2,
+            "condition_schema": 3,
             "structure": eng.get("structure") or {},
             "experiment_cd": eng.get("experiment_cd") or {},
+            "beta_mode": str((eng.get("analysis") or {}).get("beta_mode", "E")),
             "force_scan": bool(any(c.get("kind") == "constant_force" for c in meta_conds))}
     try:
         with open(os.path.join(root, "02_structure", "structure_source.json"),

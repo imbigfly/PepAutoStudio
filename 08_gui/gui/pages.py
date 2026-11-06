@@ -205,15 +205,36 @@ class ProductionPage(ParamPage):
     def _refresh_estimate(self):
         cfg = self.collect({})
         e = estimate(cfg)
-        self.tile_runs.set_value(f"{e['n_runs']} 条",
-                                 f"{e['n_conditions']} 条件 × {e['replicas']} 重复")
-        self.tile_ns.set_value(f"{e['total_ns']:.0f} ns", "全部轨迹合计")
+        copies = int(e.get("copies") or 1)
+        nremd = int(e.get("remd_replicas") or 1)
+        runs_text = (f"{e['n_runs']} 条 × {copies} 链" if copies > 1
+                     else f"{e['n_runs']} 条")
+        detail = f"{e['n_conditions']} 条件 × {e['replicas']} 重复"
+        if copies > 1:
+            detail += f" × {copies} 链"
+        if nremd > 1:
+            detail += f" × {nremd} 温度副本"
+        self.tile_runs.set_value(runs_text, detail)
+        if nremd > 1:
+            self.tile_ns.set_value(
+                f"{e['total_ns']:.0f} ns",
+                f"每副本；总采样 {e['remd_total_ns']:.0f} ns")
+        else:
+            self.tile_ns.set_value(f"{e['total_ns']:.0f} ns", "全部轨迹合计")
         self.tile_days.set_value(f"≈ {e['days']:.1f} 天",
-                                 f"单条约 {e['speed_per_run']:.1f} ns/天")
+                                 f"单条/单副本约 {e['speed_per_run']:.1f} ns/天")
         self.tile_size.set_value(f"≈ {e['est_gb']:.1f} GB", "轨迹文件")
+        extra = []
+        if copies > 1:
+            extra.append(f"多拷贝按 {copies}^0.9 折算速度；等效浓度在体系构建后显示")
+        if nremd > 1:
+            extra.append(f"REMD {nremd} 个温度副本已计入机时")
+        if e.get("box_edge_nm"):
+            extra.append(f"目标浓度盒边长约 {e['box_edge_nm']:.1f} nm")
         self.est_label.setText(
             f"说明：机时按单条 {e['speed_per_run']:.1f} ns/天估算（本机 CPU 实测口径），"
-            f"GPU 会明显更快；实际以运行监控页的实测速度为准。")
+            f"GPU 会明显更快；实际以运行监控页的实测速度为准。"
+            + ("　" + "；".join(extra) if extra else ""))
 
 
 class AnalysisPage(ParamPage):

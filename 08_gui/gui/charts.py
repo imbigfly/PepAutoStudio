@@ -25,7 +25,8 @@ SS_ORDER = [("H", "α-螺旋"), ("G", "3(10)-螺旋"), ("I", "π-螺旋"), ("E",
             ("B", "β-桥"), ("T", "转角"), ("S", "弯曲"), ("C", "卷曲")]
 
 CHARTS = ["Y702 溶剂暴露 (SASA)", "RMSD 时间序列", "回转半径 Rg", "总 SASA",
-          "每残基 RMSF", "原子对距离（均值±标准差）", "二级结构占比"]
+          "每残基 RMSF", "原子对距离（均值±标准差）", "二级结构占比",
+          "链间接触（多拷贝）"]
 
 
 class ChartPanel(QtWidgets.QWidget):
@@ -107,7 +108,7 @@ class ChartPanel(QtWidgets.QWidget):
                 "Y702 溶剂暴露 (SASA)": "y702", "RMSD 时间序列": "rmsd",
                 "回转半径 Rg": "rg", "总 SASA": "sasa",
                 "每残基 RMSF": "rmsf", "原子对距离（均值±标准差）": "dist",
-                "二级结构占比": "ss"}[kind])(ax, tags)
+                "二级结构占比": "ss", "链间接触（多拷贝）": "interchain"}[kind])(ax, tags)
             self.lbl.setText(f"{len(tags)} 条轨迹：" + "、".join(tags))
         except Exception as ex:
             ax.text(0.5, 0.5, f"绘图失败：{ex}", ha="center", va="center",
@@ -135,19 +136,28 @@ class ChartPanel(QtWidgets.QWidget):
 
     def _draw_y702(self, ax, tags):
         """Y702 的溶剂可及面积随时间变化 —— 方案第 2 页点名的核心指标：
-        酪氨酸残基在力作用下的溶剂暴露程度。"""
+        酪氨酸残基在力作用下的溶剂暴露程度。
+
+        多拷贝时优先画 Y702_mean（各链平均），并用阴影给出链间范围。"""
         n = 0
         for t in tags:
             df = self._csv(t, "sasa_perres")
             if df is None:
                 continue
             cols = [c for c in df.columns if c != "time_ps"]
-            ycol = "Y702" if "Y702" in cols else next(
-                (c for c in cols if c.startswith("Y") and any(ch.isdigit() for ch in c)), None)
+            chain_cols = [c for c in cols if c.endswith(":Y702")]
+            ycol = ("Y702_mean" if "Y702_mean" in cols else
+                    ("Y702" if "Y702" in cols else next(
+                        (c for c in cols if c.startswith("Y")
+                         and any(ch.isdigit() for ch in c)), None)))
             if ycol is None:
                 continue
             x = df["time_ps"] if "time_ps" in df else range(len(df))
             ax.plot(x, df[ycol], lw=1.3, label=f"{t}（{ycol}）")
+            if chain_cols:
+                ax.fill_between(x, df[chain_cols].min(axis=1),
+                                df[chain_cols].max(axis=1),
+                                alpha=0.12, lw=0)
             n += 1
         ax.set_xlabel("时间 (ps)")
         ax.set_ylabel("Y702 溶剂可及面积 (Å²)")
@@ -174,7 +184,13 @@ class ChartPanel(QtWidgets.QWidget):
             df = self._csv(t, "rmsf")
             if df is None or "rmsf_A" not in df:
                 continue
-            ax.plot(df["resid"], df["rmsf_A"], marker="o", ms=3, lw=1.0, label=t)
+            if "chain" in df.columns and df["chain"].nunique() > 1:
+                g = df.groupby("resid")["rmsf_A"].agg(["mean", "min", "max"])
+                ax.plot(g.index, g["mean"], marker="o", ms=3, lw=1.0, label=t)
+                ax.fill_between(g.index, g["min"], g["max"], alpha=0.12, lw=0)
+            else:
+                ax.plot(df["resid"], df["rmsf_A"], marker="o", ms=3,
+                        lw=1.0, label=t)
             n += 1
         ax.set_xlabel("残基编号")
         ax.set_ylabel("RMSF (Å)")
@@ -184,6 +200,28 @@ class ChartPanel(QtWidgets.QWidget):
         else:
             ax.text(.5, .5, "没有 RMSF 数据", ha="center", va="center",
                     transform=ax.transAxes, color="#9ca3af", fontsize=11)
+
+    def _draw_interchain(self, ax, tags):
+        n = 0
+        for t in tags:
+            df = self._csv(t, "interchain_contacts")
+            if df is None or "n_contacts" not in df:
+                continue
+            x = df["time_ps"] if "time_ps" in df else range(len(df))
+            ax.plot(x, df["n_contacts"], lw=1.2, label=f"{t} 接触对数")
+            if "n_contacting_chains" in df:
+                ax.plot(x, df["n_contacting_chains"], lw=1.0, ls="--",
+                        label=f"{t} 接触链数")
+            n += 1
+        ax.set_xlabel("时间 (ps)")
+        ax.set_ylabel("链间接触（Cα < 0.8 nm）")
+        ax.grid(alpha=.25, lw=.6)
+        if n:
+            ax.legend(fontsize=8, frameon=False)
+        else:
+            ax.text(.5, .5, "没有链间接触数据（只有多拷贝体系才计算）",
+                    ha="center", va="center", transform=ax.transAxes,
+                    color="#9ca3af", fontsize=11)
 
     def _draw_dist(self, ax, tags):
         rows = {}

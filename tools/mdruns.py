@@ -24,7 +24,9 @@ import argparse
 import glob
 import json
 import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -38,6 +40,7 @@ from mdplatform import gmx as gmxmod                        # noqa: E402
 from mdplatform import procman, procsig                     # noqa: E402
 import mdlayout                                             # noqa: E402
 import conditions as condmod                                # noqa: E402
+import remd as remdmod                                      # noqa: E402
 import pullindex                                             # noqa: E402
 
 STEP_RE = re.compile(r"^\s+(\d+)\s+([\d.]+)\s*$")
@@ -162,13 +165,44 @@ class Ctx(object):
         self.reps = max(int(self.meta.get("replicas") or 1), 1)
         self.dt = float(self.meta.get("dt_ps") or 0.002)
         self.ntomp = int(self.meta.get("nthreads") or 4)
+        self.system = dict(self.meta.get("system") or {})
+        self.remd = dict(self.meta.get("remd") or {})
+        self.copies = max(int(self.system.get("copies", 1) or 1), 1)
+        self.system_meta = {}
+        try:
+            with open(os.path.join(self.sys, "system_meta.json"),
+                      encoding="utf-8") as f:
+                self.system_meta = json.load(f)
+        except Exception:
+            self.system_meta = {}
         # 界面「断点续跑」开关。默认 1（旧版 run_meta 里没有这个键也按开启处理）
         self.resume = int(self.meta.get("resume", 1) or 0)
         self.project_name = str(self.meta.get("project_name") or "")
         self.gmx = gmxmod.gmx_bin(self.root, self.profile.gmx_path)
+        # macOS arm64 上跑 osx-64 的 gmx_mpi 需要 Rosetta；其余平台为空。
+        self.gmx_prefix = []
+        if sys.platform == "darwin" and platform.machine() == "arm64":
+            try:
+                gmxdir = os.path.dirname(os.path.abspath(self.gmx))
+                cands = [self.gmx] + glob.glob(
+                    os.path.join(gmxdir, "bin.*", os.path.basename(self.gmx)))
+                for p in cands:
+                    out = subprocess.run(["file", p], capture_output=True,
+                                         text=True, timeout=10).stdout
+                    if "x86_64" in out:
+                        self.gmx_prefix = ["/usr/bin/arch", "-x86_64"]
+                        break
+            except Exception:
+                pass
         self.env = dict(os.environ)
         self.env["MAMBA_ROOT_PREFIX"] = os.path.join(self.root, "01_setup", "mamba")
         self.env = gmxmod.env_with_gmx(self.root, self.env, self.profile.gmx_path)
+        # 项目自带力场（amber99sb-ildn-idp.ff）不在每个 GROMACS 环境里；
+        # 用 GMXLIB 指向 tools/forcefields，grompp 才能解析相对 include。
+        fflib = os.path.join(self.root, "tools", "forcefields")
+        if os.path.isdir(fflib):
+            old = self.env.get("GMXLIB")
+            self.env["GMXLIB"] = fflib + ((":" + old) if old else "")
 
     def reps_list(self):
         return list(range(1, self.reps + 1))
@@ -268,7 +302,8 @@ def _run_proc(argv, cwd, env, log, echo=True):
 
 
 def grompp(ctx, workdir, mdp, out, struct, ref=None, traj=None, log=None, index=None):
-    argv = [ctx.gmx, "grompp", "-f", mdp, "-c", struct]
+    argv = list(getattr(ctx, "gmx_prefix", []) or []) + [
+        ctx.gmx, "grompp", "-f", mdp, "-c", struct]
     if ref:
         argv += ["-r", ref]
     if traj:
@@ -305,7 +340,8 @@ def md_run(ctx, workdir, name, mdp_path, log, ntomp, flags):
         log("[extend] %s 已跑 %d 步，目标提高到 %d 步 -> 从检查点继续"
             % (name, done_steps, total))
 
-    argv = [ctx.gmx, "mdrun", "-deffnm", name]
+    argv = list(getattr(ctx, "gmx_prefix", []) or []) + [
+        ctx.gmx, "mdrun", "-deffnm", name]
     cpt = os.path.join(workdir, name + ".cpt")
     if not getattr(ctx, "resume", 1):
         # 界面把「断点续跑」关掉了 -> 丢弃本段的检查点与完成标记，从头重跑。
@@ -324,7 +360,9 @@ def md_run(ctx, workdir, name, mdp_path, log, ntomp, flags):
     elif os.path.exists(cpt) and os.path.getsize(cpt) > 0:
         argv += ["-cpi", name + ".cpt"]
         log("[resume] %s 从检查点续跑" % name)
-    argv += ["-ntmpi", "1", "-ntomp", str(ntomp), "-cpt", "5"]
+    argv += ["-ntomp", str(ntomp), "-cpt", "5"]
+    if "mpi" not in os.path.basename(ctx.gmx).lower():
+        argv += ["-ntmpi", "1"]
     argv += list(flags)
     log("[run   ] %s 开始  %s" % (name, _now()))
     _run_proc(argv, workdir, ctx.env, log)
@@ -420,6 +458,197 @@ def run_one(ctx, rep, slug, log, ntomp, flags):
            traj=os.path.join(ctx.md, "rep%d" % rep, "npt.cpt"), log=log,
            index=index)
     return md_run(ctx, d, "prod", mdp_dst, log, ntomp, flags)
+
+
+# ------------------------------------------------------------------ REMD
+def temp_tag(t):
+    """298.15 -> T298p15；380 -> T380（文件名安全、可排序）。"""
+    return "T" + ("%g" % float(t)).replace(".", "p")
+
+
+def _replace_nsteps(text, ps, dt):
+    n = max(1, int(round(float(ps) / float(dt))))
+    return re.sub(r"^nsteps\s*=.*$", "nsteps              = %d" % n,
+                  text, count=1, flags=re.M)
+
+
+def _replace_temperature(text, temp, seed=None, refp=None):
+    text = re.sub(r"__TEMPERATURE__", "%g" % float(temp), text)
+    if seed is not None:
+        text = re.sub(r"^gen_seed.*$",
+                      "gen_seed            = %d" % int(seed),
+                      text, count=1, flags=re.M)
+    if refp is not None:
+        text = text.replace("__REFP__", "%g" % float(refp))
+    return text
+
+
+def _read_text(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def _group_done(base, dirs, name="prod"):
+    """所有温度目录都跑满才算完成；返回 (done, steps, total)。"""
+    total = read_nsteps(os.path.join(base, dirs[0], name + ".mdp"))
+    steps = [last_step(os.path.join(base, d, name + ".log")) for d in dirs]
+    if not total:
+        return False, steps, total
+    return all(s >= total for s in steps), steps, total
+
+
+def run_remd_group(ctx, rep, slug, log, ntomp, flags):
+    """跑一个 REMD 组：逐温度平衡 -> 一次 mdrun -multidir。
+
+    注意：这需要带外部 MPI 的 GROMACS；nompi 构建会在 mpi_support() 被拦住。
+    """
+    ok, detail = remdmod.mpi_support(ctx.gmx)
+    if not ok:
+        log("[失败] REMD 无法启动：" + detail)
+        return False
+    rmeta = ctx.remd
+    temps = remdmod.temperature_ladder(
+        rmeta.get("tmin", 298.15), rmeta.get("tmax", 380.0),
+        rmeta.get("replicas", 8), rmeta.get("ladder", "geometric"))
+    steps = remdmod.exchange_steps(rmeta.get("exchange_ps", 2.0), ctx.dt)
+    base = mdlayout.run_dir(ctx.md, rep, slug)
+    os.makedirs(base, exist_ok=True)
+    dirs = [temp_tag(t) for t in temps]
+
+    # 已经完整跑完的 REMD 组直接跳过（重复 dispatch / 续跑时很关键）
+    if os.path.exists(os.path.join(base, "remd.done")) and all(
+            os.path.isdir(os.path.join(base, d)) for d in dirs):
+        done, _, total = _group_done(base, dirs)
+        if done:
+            log("[skip  ] rep%d/%s 的 REMD 组已完成（%d 副本）" % (rep, slug, len(dirs)))
+            return True
+
+    # 从非 REMD 切到 REMD 时，slug 根目录下的旧 prod.* 不能继续参与分析；
+    # 移到 _pre_remd/ 保留证据，不删除。
+    stale = [os.path.join(base, "prod" + ext)
+             for ext in (".tpr", ".cpt", ".xtc", ".log", ".edr", ".gro", ".done", ".mdp")]
+    stale = [p for p in stale if os.path.exists(p)]
+    if stale:
+        pre = os.path.join(base, "_pre_remd")
+        os.makedirs(pre, exist_ok=True)
+        for p in stale:
+            try:
+                os.replace(p, os.path.join(pre, os.path.basename(p)))
+            except OSError:
+                pass
+        log("[归档] slug 根目录下的旧非 REMD 轨迹已移到 _pre_remd/（%d 个文件）"
+            % len(stale))
+    seed_base = int(ctx.meta.get("seed_base") or 42)
+    cond = ctx.cond.get(slug) or condmod.normalize(
+        {"ref_p": ctx.refp.get(slug)}, ctx.meta.get("prod_ns", 100.0))
+    if cond.get("kind") == "constant_force":
+        log("[失败] REMD 暂不支持与恒力(pull)条件叠加；请改用静水压/单轴条件。")
+        return False
+
+    nvt_ps = float(rmeta.get("equil_nvt_ps", 50.0) or 0.0)
+    npt_ps = float(rmeta.get("equil_npt_ps", 50.0) or 0.0)
+    log("--- rep%d / %s（%s） REMD：%d 副本 %s K，交换每 %.2f ps（%d 步）"
+        % (rep, slug, cond.get("display", slug), len(temps),
+           "–".join("%g" % t for t in (temps[0], temps[-1])),
+           float(rmeta.get("exchange_ps", 2.0)), steps))
+
+    for i, (t, d) in enumerate(zip(temps, dirs)):
+        w = os.path.join(base, d)
+        os.makedirs(w, exist_ok=True)
+        seed = seed_base + rep * 100 + i
+        # --- 逐温度 NVT ---
+        if nvt_ps > 0:
+            text = _replace_temperature(_read_text(os.path.join(ctx.mdp, "nvt.mdp")),
+                                        t, seed=seed)
+            text = _replace_nsteps(text, nvt_ps, ctx.dt)
+            with open(os.path.join(w, "nvt.mdp"), "w", encoding="utf-8") as f:
+                f.write(text)
+            grompp(ctx, w, "nvt.mdp", "nvt.tpr",
+                   os.path.join(ctx.sys, "em.gro"),
+                   ref=os.path.join(ctx.sys, "em.gro"), log=log)
+            if not md_run(ctx, w, "nvt", os.path.join(w, "nvt.mdp"),
+                          log, ntomp, flags):
+                return False
+        # --- 逐温度 NPT ---
+        src_gro = os.path.join(w, "nvt.gro") if nvt_ps > 0 else os.path.join(ctx.sys, "em.gro")
+        src_cpt = os.path.join(w, "nvt.cpt") if nvt_ps > 0 else None
+        if npt_ps > 0:
+            text = _replace_temperature(_read_text(os.path.join(ctx.mdp, "npt.mdp")), t)
+            text = _replace_nsteps(text, npt_ps, ctx.dt)
+            with open(os.path.join(w, "npt.mdp"), "w", encoding="utf-8") as f:
+                f.write(text)
+            grompp(ctx, w, "npt.mdp", "npt.tpr", src_gro,
+                   ref=src_gro, traj=src_cpt, log=log)
+            if not md_run(ctx, w, "npt", os.path.join(w, "npt.mdp"),
+                          log, ntomp, flags):
+                return False
+            src_gro = os.path.join(w, "npt.gro")
+            src_cpt = os.path.join(w, "npt.cpt")
+        # --- 逐温度生产 tpr（不启动 mdrun）---
+        text = _replace_temperature(_read_text(os.path.join(ctx.mdp, "prod_template.mdp")),
+                                    t, seed=seed,
+                                    refp=ctx.refp.get(slug))
+        text = condmod.apply_to_mdp(text, cond, ctx.meta.get("prod_ns", 100.0))
+        with open(os.path.join(w, "prod.mdp"), "w", encoding="utf-8") as f:
+            f.write(text)
+        grompp(ctx, w, "prod.mdp", "prod.tpr", src_gro,
+               traj=src_cpt, log=log)
+
+    # --- 续跑策略：只有所有温度都有 prod.cpt 才整体续跑；否则整组从 npt.gro 重启
+    have_cpt = [os.path.exists(os.path.join(base, d, "prod.cpt")) for d in dirs]
+    resume = all(have_cpt) and bool(ctx.resume)
+    if any(have_cpt) and not resume:
+        log("[fresh ] REMD 组成绩不一致（部分副本有检查点），整组从各温度 npt.gro 重启")
+        for d in dirs:
+            for suf in (".cpt", ".done", ".xtc", ".edr", ".log", ".gro"):
+                p = os.path.join(base, d, "prod" + suf)
+                if os.path.exists(p):
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+    # MPI 版必须由 mpirun 启动，每个 rank 对应一个温度目录；
+    # macOS arm64 跑 osx-64 二进制时还要套 arch -x86_64（见 Ctx.gmx_prefix）。
+    launcher = None
+    if "mpi" in os.path.basename(ctx.gmx).lower():
+        for name in ("mpirun", "mpiexec"):
+            p = os.path.join(os.path.dirname(os.path.abspath(ctx.gmx)), name)
+            if os.path.exists(p):
+                launcher = p
+                break
+    mdrun_tail = ["mdrun", "-multidir"] + dirs + [
+        "-deffnm", "prod", "-replex", str(steps), "-ntomp", str(ntomp), "-cpt", "5"]
+    if launcher:
+        launch_args = [launcher]
+        # 16 副本 × 1 线程在 8 核上需要超订；OpenMPI 用 --oversubscribe。
+        try:
+            ver = subprocess.run([launcher, "--version"], capture_output=True,
+                                 text=True, timeout=15).stdout
+            if "Open MPI" in ver and len(dirs) > physical_cores():
+                launch_args.append("--oversubscribe")
+        except Exception:
+            pass
+        argv = (list(getattr(ctx, "gmx_prefix", []) or [])
+                + launch_args + ["-np", str(len(dirs)), ctx.gmx] + mdrun_tail)
+    else:
+        argv = (list(getattr(ctx, "gmx_prefix", []) or [])
+                + [ctx.gmx] + mdrun_tail)
+    if resume:
+        argv += ["-cpi", "prod.cpt"]
+        log("[resume] REMD 组从各副本检查点续跑")
+    argv += list(flags)
+    log("[run   ] REMD 组开始 %s（%d 副本 × %g ns）"
+        % (_now(), len(dirs), float(ctx.meta.get("prod_ns") or 0)))
+    _run_proc(argv, base, ctx.env, log)
+
+    done, steps_now, total = _group_done(base, dirs)
+    if done:
+        with open(os.path.join(base, "remd.done"), "w", encoding="utf-8") as f:
+            f.write("%d\n" % total)
+        log("[done  ] REMD 组 %s：%d 副本均跑满 %d 步" % (_now(), len(dirs), total))
+        return True
+    log("[pause ] REMD 组未全部跑满：%s / %d 步" % (steps_now, total or 0))
+    return False
 
 
 # ------------------------------------------------------------------ 体系就绪
@@ -551,10 +780,25 @@ def dispatch(root, echo=True):
     if ctx.profile.forbid_gpu:
         gpu_ok = False
     flags = gmxmod.mdrun_flags(ctx.profile, gpu_ok)
-    plan = ctx.profile.plan(len(ctx.conds) * ctx.reps, gpu_ok,
-                            meta_parallel=int(ctx.meta.get("parallel") or 0),
-                            meta_ntomp=int(ctx.meta.get("nthreads") or 0))
-    ntomp = plan["ntomp"]
+    remd_on = bool(ctx.remd.get("enabled"))
+    if remd_on:
+        ok, detail = remdmod.mpi_support(ctx.gmx)
+        if not ok:
+            log("【失败】REMD 需要带外部 MPI 的 GROMACS：%s" % detail)
+            log("       当前构建不能执行 -multidir；请安装 MPI 版运行环境，或关闭 REMD。")
+            return 1
+        nrep = max(2, int(ctx.remd.get("replicas") or 8))
+        ntomp = int(ctx.remd.get("ntomp") or 0) or max(1, physical_cores() // nrep)
+        concurrent = max(1, int(ctx.remd.get("concurrent") or 1))
+        plan = {"parallel": concurrent, "ntomp": ntomp, "gpu": gpu_ok}
+        if gpu_ok:
+            log("【提醒】REMD 与 GPU 卸载同时使用时，请确认每副本的 GPU 分配；"
+                "默认建议 REMD 走 CPU。")
+    else:
+        plan = ctx.profile.plan(len(ctx.conds) * ctx.reps, gpu_ok,
+                                meta_parallel=int(ctx.meta.get("parallel") or 0),
+                                meta_ntomp=int(ctx.meta.get("nthreads") or 0))
+        ntomp = plan["ntomp"]
 
     log.banner(START_BANNER)
     if ctx.project_name:
@@ -565,9 +809,17 @@ def dispatch(root, echo=True):
     log("GPU 探测: %s" % gpu_detail)
     if flags:
         log("mdrun GPU 参数: %s" % " ".join(flags))
-    log("轨迹: %d 重复 x %d 压强 = %d 条"
-        % (ctx.reps, len(ctx.conds), ctx.reps * len(ctx.conds)))
-    log("并发: %d   每轨线程: %d" % (plan["parallel"], ntomp))
+    if remd_on:
+        log("REMD: %d 副本 × %d 条件 × %d 重复 = %d 组"
+            % (int(ctx.remd.get("replicas") or 8), len(ctx.conds),
+               ctx.reps, len(ctx.conds) * ctx.reps))
+        log("并发组: %d   每副本线程: %d" % (plan["parallel"], ntomp))
+    else:
+        log("轨迹: %d 重复 x %d 压强 = %d 条"
+            % (ctx.reps, len(ctx.conds), ctx.reps * len(ctx.conds)))
+        log("并发: %d   每轨线程: %d" % (plan["parallel"], ntomp))
+    if ctx.copies > 1:
+        log("多拷贝: %d 条链/体系" % ctx.copies)
     log("")
 
     if not ensure_system(ctx, log):
@@ -588,7 +840,10 @@ def dispatch(root, echo=True):
             return
         t0 = time.time()
         try:
-            ok = run_one(ctx, rep, slug, log, ntomp, flags)
+            if remd_on:
+                ok = run_remd_group(ctx, rep, slug, log, ntomp, flags)
+            else:
+                ok = run_one(ctx, rep, slug, log, ntomp, flags)
         except Exception as ex:
             log("[error] rep%d/%s 异常：%s" % (rep, slug, ex))
             ok = False
@@ -635,6 +890,17 @@ def cmd_start(root, foreground=False):
         for pid, st in procsig.mdrun_procs():
             print("    pid=%s stat=%s" % (pid, st))
         return 1
+    try:
+        ctx = Ctx(root)
+        if ctx.remd.get("enabled"):
+            ok, detail = remdmod.mpi_support(ctx.gmx)
+            if not ok:
+                print("【已拒绝】REMD 需要带外部 MPI 的 GROMACS。")
+                print("  " + detail)
+                print("  请安装 MPI 版运行环境，或在界面里关闭 REMD。")
+                return 1
+    except Exception:
+        pass
     argv = [sys.executable, os.path.join(_HERE, "mdruns.py"), "dispatch"]
     if foreground:
         return dispatch(root, echo=True)

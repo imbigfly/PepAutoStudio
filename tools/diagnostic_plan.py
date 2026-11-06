@@ -172,7 +172,30 @@ def build_plan(root: str) -> Dict:
          "只检验 β 起始构象是否更容易保持；不能把结果解释成实验样品含 16.7%/28% β。"),
     ):
         p = _find_candidate(root, arm_id)
-        ready = bool(p)
+        geo = {}
+        if p:
+            try:
+                import structure_validate
+                geo = structure_validate.validate_pdb(p)
+            except Exception as ex:
+                geo = {"ok": True, "errors": [], "warnings": ["几何检查跳过：%s" % ex]}
+        ready = bool(p) and bool(geo.get("ok", True))
+        needs = ""
+        if not p:
+            needs = ("需要用户/建模人员提供与 %s 完全一致、几何合理、"
+                     "未针对 CD 百分比反推的同序列结构。" % seq)
+        elif not ready:
+            needs = ("结构文件存在但几何检查未通过："
+                     + "；".join((geo.get("errors") or [])[:4])
+                     + "。请提供含全部侧链重原子、键长合理的结构。")
+        dssp = {}
+        if ready and p:
+            try:
+                import mdtraj as _md
+                from structure_source import _dssp_percent
+                dssp = _dssp_percent(_md.load(p))
+            except Exception:
+                dssp = {}
         arms.append({
             "id": arm_id,
             "label": label,
@@ -184,8 +207,10 @@ def build_plan(root: str) -> Dict:
             "role": "diagnostic",
             "status": "ready" if ready else "needs_input",
             "purpose": purpose,
-            "needs": ("需要用户/建模人员提供与 %s 完全一致、几何合理、未针对 CD 百分比反推的同序列结构。"
-                      % seq) if not ready else "",
+            "needs": needs,
+            "geometry_check": {k: geo.get(k) for k in ("ok", "n_residues", "n_chains")},
+            "geometry_errors": (geo.get("errors") or [])[:8],
+            "initial_dssp": dssp,
             "sha256": _sha256(p) if ready else "",
             "config": _config_for_structure(common, "upload", p, "A", "diagnostic"),
             "pressure_conditions": pressure_rows,
@@ -257,11 +282,16 @@ def render_markdown(plan: Dict) -> str:
     L.append("")
     L.append("## 3. 四种起始结构")
     L.append("")
-    L.append("| 结构 | 状态 | 来源/目标路径 | 目的 |")
-    L.append("|---|---|---|---|")
+    L.append("| 结构 | 状态 | 初始 DSSP | 来源/目标路径 | 目的 |")
+    L.append("|---|---|---|---|---|")
     for a in plan["arms"]:
-        L.append("| %s | **%s** | `%s` | %s |" % (
-            a["label"], a["status"], a.get("path") or "程序生成伸展链", a["purpose"]))
+        d = a.get("initial_dssp") or {}
+        dssp_txt = "；".join("%s %.1f%%" % (k, d[k]) for k in
+                             ("H", "G", "I", "E", "B", "T", "S", "C")
+                             if k in d) or "—"
+        L.append("| %s | **%s** | %s | `%s` | %s |" % (
+            a["label"], a["status"], dssp_txt,
+            a.get("path") or "程序生成伸展链", a["purpose"]))
     L.append("")
     af = next((a for a in plan["arms"] if a["id"] == "alphafold"), {})
     if af.get("plddt"):

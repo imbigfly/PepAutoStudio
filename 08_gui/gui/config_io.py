@@ -21,8 +21,10 @@ from . import schema
 
 # ---------------------------------------------------------------- 显示值 -> 引擎值
 FF_MAP    = {"amber14sb": "amber14sb", "amber99sb-ildn": "amber99sb-ildn",
+             "AMBER99SB-ILDN-IDP": "amber99sb-ildn-idp",
              "charmm27": "charmm27", "oplsaa": "oplsaa"}
 WATER_MAP = {"TIP3P": "tip3p", "TIP4P": "tip4p", "TIP4P/Ew": "tip4pew",
+             "TIP4P-D": "tip4p-d",
              "SPC": "spc", "SPC/E": "spce", "OPC": "opc"}
 
 # 各力场自带哪些水模型文件 —— 实测自本机 GROMACS 2026.3 的 *.ff 目录。
@@ -31,11 +33,14 @@ WATER_OK = {
     "amber14sb":     {"TIP3P", "TIP4P/Ew", "SPC", "SPC/E", "OPC"},
     "amber19sb":     {"TIP3P", "TIP4P/Ew", "SPC", "SPC/E", "OPC"},
     "amber99sb-ildn": {"TIP3P", "TIP4P", "TIP4P/Ew", "SPC", "SPC/E"},
+    "amber99sb-ildn-idp": {"TIP3P", "TIP4P", "TIP4P/Ew", "TIP4P-D",
+                           "SPC", "SPC/E"},
     "charmm27":      {"TIP3P", "TIP4P", "SPC", "SPC/E"},
     "oplsaa":        {"TIP3P", "TIP4P", "TIP4P/Ew", "SPC", "SPC/E"},
 }
 # AMBER 系力场在 pdb2gmx 里没有端基菜单，不能改用中性端基
-FF_NO_TER_MENU = {"amber14sb", "amber19sb", "amber99sb-ildn"}
+FF_NO_TER_MENU = {"amber14sb", "amber19sb", "amber99sb-ildn",
+                  "amber99sb-ildn-idp"}
 
 
 def _project_root() -> str:
@@ -94,6 +99,11 @@ ANION_MAP  = {"Cl-": "CL", "BR-": "BR", "IOD-": "IOD"}
 STRUCTURE_MAP = {"AlphaFold 预测模型": "alphafold",
                  "上传 PDB/CIF": "upload",
                  "伸展链（仅诊断对照）": "extended"}
+ARRANGEMENT_MAP = {"随机分散（推荐）": "random",
+                   "平行 β 片层": "parallel_sheet",
+                   "反平行 β 片层": "antiparallel_sheet"}
+BETA_MODE_MAP = {"仅 E（严格 DSSP 扩展链）": "E",
+                 "B+E（CD 口径，β-桥 + 扩展 β）": "B+E"}
 
 
 _POS_AA = set("KR")     # 赖氨酸、精氨酸：生理 pH 下带 +1
@@ -184,6 +194,27 @@ def to_engine(cfg: dict) -> dict:
             "nname": ANION_MAP.get(g("ion.anion"), "CL"),
             "neutralize": bool(g("ion.neutralize", True)),
         },
+        "system": {
+            "copies": max(1, int(g("system.copies", 1) or 1)),
+            "arrangement": ARRANGEMENT_MAP.get(g("system.arrangement"), "random"),
+            "target_conc_mM": float(g("system.target_conc_mM", 0.0) or 0.0),
+            "assembly_seed": int(g("system.assembly_seed", 2026) or 2026),
+            "min_sep_nm": float(g("system.min_sep_nm", 0.45) or 0.45),
+            "sheet_spacing_nm": float(g("system.sheet_spacing_nm", 0.48) or 0.48),
+        },
+        "remd": {
+            "enabled": bool(g("remd.enabled", False)),
+            "replicas": max(2, int(g("remd.replicas", 16) or 16)),
+            "tmin": float(g("remd.tmin", 298.15) or 298.15),
+            "tmax": float(g("remd.tmax", 380.0) or 380.0),
+            "ladder": "linear" if g("remd.ladder") == "线性分布" else "geometric",
+            "exchange_ps": float(g("remd.exchange_ps", 2.0) or 2.0),
+            "ensemble": "NPT" if str(g("remd.ensemble", "")).startswith("NPT") else "NVT",
+            "equil_nvt_ps": float(g("remd.equil_nvt_ps", 50.0) or 0.0),
+            "equil_npt_ps": float(g("remd.equil_npt_ps", 50.0) or 0.0),
+            "ntomp": max(0, int(g("remd.ntomp", 0) or 0)),
+            "concurrent": max(1, int(g("remd.concurrent", 1) or 1)),
+        },
         "em": {
             "integrator": EM_MAP.get(g("em.integrator"), "steep"),
             "emtol": float(g("em.emtol", 1000.0)),
@@ -231,6 +262,8 @@ def to_engine(cfg: dict) -> dict:
             "discard_ns": float(g("ana.discard_ns", 5.0)),
             "stride": int(g("ana.stride", 10)),
             "ss_method": g("ana.ss_method", "DSSP 八类（H G I E B T S C）"),
+            "beta_mode": BETA_MODE_MAP.get(g("ana.beta_mode"),
+                                              "E"),
             "items": list(g("ana.items", []) or []),
             "hbond": bool(g("ana.hbond", True)),
             "saltbridge": bool(g("ana.saltbridge", True)),
@@ -474,6 +507,90 @@ def validate(cfg: dict):
         add("warn", "pressure_conditions",
             "只有单轴应力条件，缺少 1 bar 静水压基准；无法判断方向性压缩的净效应。")
 
+    # --- 多拷贝体系（寡聚体） ---
+    copies = int(val.get("system.copies", 1) or 1)
+    conc = float(val.get("system.target_conc_mM", 0.0) or 0.0)
+    arrangement = str(val.get("system.arrangement", "随机分散（推荐）"))
+    if copies > 1:
+        add("info", "system.copies",
+            f"多拷贝体系：{copies} 条同序列链。等效浓度会在体系构建后按实际盒子体积"
+            "写入日志和报告；不要把它当成 CD 的 µM 级实验浓度。")
+        if "片层" in arrangement:
+            add("warn", "system.arrangement",
+                "片层模式把所有链预先摆成 β 片层，是“已聚集”阳性对照，"
+                "不能用来证明 β 是自发形成的；报告会把两种模式分开写。")
+        if copies >= 8:
+            add("info", "system.copies",
+                f"N={copies} 时原子数约按 {copies} 倍增长，机时也会显著增加；"
+                "建议先做 4 链试点，再决定是否扩到 8/16。")
+    if conc > 0:
+        volume = 1660.5 * copies / conc          # nm^3
+        edge = volume ** (1.0 / 3.0)
+        atoms = volume * 100.0                   # 水约 33.4 个/nm^3 × 3 原子 + 肽
+        if edge > 20.0 or atoms > 500000:
+            add("error", "system.target_conc_mM",
+                f"目标浓度 {conc:g} mM + {copies} 条链需要边长约 {edge:.1f} nm 的盒子"
+                f"（约 {atoms/1e6:.1f} 百万原子），本机不可行。"
+                "请把「目标浓度」设为 0，让软件按可算的盒子构建，再在报告里看等效浓度。")
+        elif conc < 1.0 and copies >= 4:
+            add("warn", "system.target_conc_mM",
+                f"目标浓度 {conc:g} mM 属于 µM 量级，配 {copies} 条链需要边长 "
+                f"{edge:.1f} nm 的盒子；单机通常跑不动。建议设为 0，按等效浓度口径报告。")
+        elif edge < 4.0:
+            add("warn", "system.target_conc_mM",
+                f"目标浓度 {conc:g} mM 对应边长 {edge:.1f} nm 的盒子，"
+                "可能小于肽段自身尺寸 + 两倍截断；请同时检查「边界距离 d」。")
+
+    # --- 副本交换 REMD ---
+    remd_on = bool(val.get("remd.enabled", False))
+    if remd_on:
+        nrep = int(val.get("remd.replicas", 8) or 8)
+        tmin = float(val.get("remd.tmin", 298.15) or 298.15)
+        tmax = float(val.get("remd.tmax", 380.0) or 380.0)
+        dt = float(val.get("common.dt", 0.002) or 0.002)
+        ex_ps = float(val.get("remd.exchange_ps", 2.0) or 2.0)
+        if tmax <= tmin:
+            add("error", "remd.tmax",
+                f"最高温度 {tmax:g} K 必须大于最低温度 {tmin:g} K")
+        else:
+            if str(val.get("remd.ladder", "")).startswith("线性"):
+                temps = [tmin + i * (tmax - tmin) / (nrep - 1) for i in range(nrep)]
+            else:
+                ratio = (tmax / tmin) ** (1.0 / (nrep - 1))
+                temps = [tmin * ratio ** i for i in range(nrep)]
+            gaps = [temps[i + 1] - temps[i] for i in range(len(temps) - 1)]
+            add("info", "remd.replicas",
+                f"REMD 温度阶梯：{' / '.join('%.2f' % t for t in temps)} K；"
+                f"相邻温差 {min(gaps):.2f}–{max(gaps):.2f} K。")
+            if max(gaps) > 8.0:
+                add("warn", "remd.replicas",
+                    f"相邻最大温差 {max(gaps):.1f} K 偏大。本机实测 20 K 间隔的交换接受率为 0；"
+                    "建议用 16 副本（298–380 K 约 5.5 K 间隔），或降低最高温度。")
+            if nrep < 8:
+                add("warn", "remd.replicas",
+                    f"温度副本数只有 {nrep}；REMD 的采样增益依赖足够的温度覆盖。"
+                    "本机建议 16 个副本。")
+        if str(val.get("remd.ensemble", "")).startswith("NPT"):
+            add("warn", "remd.ensemble",
+                "NPT REMD 会在副本间交换不同体积的构象，体积/压力一致性更难保证；"
+                "默认建议 NVT。报告会写明这一限制。")
+        steps = ex_ps / dt
+        if abs(steps - round(steps)) > 1e-6 or int(round(steps)) % 100 != 0:
+            add("error", "remd.exchange_ps",
+                f"交换间隔 {ex_ps:g} ps 换算为 {steps:.2f} 步，必须同时是整数步、"
+                "且能被 nstcalcenergy=100 整除。请改成 0.2 ps 的整数倍（如 2.0）。")
+        total_ns = (float(val.get("prod.time", 100.0) or 100.0)
+                    * len(rows) * max(int(val.get("run.replicas", 1) or 1), 1)
+                    * nrep)
+        if total_ns > 2000:
+            add("warn", "remd.replicas",
+                f"REMD 总采样量约 {total_ns:.0f} ns（{nrep} 副本 × 条件 × 重复）。"
+                "本机按当前速度可能需要数周；建议先做 8 副本 × 10 ns 试点。")
+        if int(val.get("run.parallel", 1) or 1) > 1:
+            add("info", "run.parallel",
+                "REMD 开启时，「同时运行条数」会被忽略；组内副本已经并行，"
+                "并发由「同时运行组数」控制。")
+
     # --- 采样量 ---
     reps = int(val.get("run.replicas", 3))
     if reps < 3:
@@ -516,22 +633,62 @@ def estimate(cfg: dict, ns_per_day: float = 53.0) -> dict:
     default_t = float(cfg.get("prod.time", 100.0) or 100.0)
     par = max(int(cfg.get("run.parallel", 1) or 1), 1)
     nthreads = max(int(cfg.get("run.nthreads", 4) or 4), 1)
+    copies = max(int(cfg.get("system.copies", 1) or 1), 1)
+    remd_on = bool(cfg.get("remd.enabled", False))
+    nrep = max(int(cfg.get("remd.replicas", 8) or 8), 2) if remd_on else 1
     n_runs = len(rows) * reps
     durations = []
     for r in rows:
         c = condmod.normalize(r, default_t) if condmod else dict(r)
         durations.append(float(c.get("duration_ns") or default_t))
     total_ns = sum(durations) * reps
+    total_ns_aggregate = total_ns * copies
+    remd_total_ns = total_ns * nrep if remd_on else 0.0
 
-    # 并行效率：以 8 线程为基准，粗略按线程数折算单条速度
-    base = ns_per_day * (nthreads / 8.0) ** 0.85
-    days = (sum(d / base for d in durations) / par) if base > 0 else float("inf")
-    frames = sum(d * 1000.0 / float(cfg.get("prod.nstxout", 5.0) or 5.0)
-                 for d in durations)
+    # 原子数近似：水约 33.4 个/nm³ × 3 原子；肽段按 187 原子/链估。
+    conc = float(cfg.get("system.target_conc_mM", 0.0) or 0.0)
+    if conc > 0:
+        volume = 1660.5 * copies / conc
+        est_atoms = int(volume * 100.0 + copies * 187)
+        box_edge = volume ** (1.0 / 3.0)
+    else:
+        volume = 0.0
+        est_atoms = 0
+        box_edge = 0.0
+
+    # 并行效率：以 8 线程为基准；多拷贝按 copies^0.9 折算单条速度。
+    base = ns_per_day * (nthreads / 8.0) ** 0.85 / (copies ** 0.9)
+    nstxout = float(cfg.get("prod.nstxout", 5.0) or 5.0)
+    frames = sum(d * 1000.0 / nstxout for d in durations)
+
+    if remd_on:
+        ntomp_rep = int(cfg.get("remd.ntomp", 0) or 0)
+        if ntomp_rep <= 0:
+            ntomp_rep = max(1, nthreads // nrep)
+        speed_rep = ns_per_day * (ntomp_rep / 8.0) ** 0.85 / (copies ** 0.9)
+        concurrent = max(int(cfg.get("remd.concurrent", 1) or 1), 1)
+        # 组内副本并行；墙钟取单副本时长，不把各温度相加。
+        days = (sum(d / speed_rep for d in durations) * reps / concurrent
+                if speed_rep > 0 else float("inf"))
+        est_gb = frames * reps * copies * nrep * 0.000075
+        speed_out = speed_rep
+    else:
+        days = (sum(d / base for d in durations) * reps / par
+                if base > 0 else float("inf"))
+        est_gb = frames * reps * copies * 0.000075
+        speed_out = base
+
     return {"n_conditions": len(rows), "replicas": reps, "n_runs": n_runs,
-            "total_ns": total_ns, "days": days, "speed_per_run": base,
+            "copies": copies, "n_chains": copies * n_runs,
+            "remd": remd_on, "remd_replicas": nrep,
+            "remd_total_ns": remd_total_ns,
+            "total_ns": total_ns, "total_ns_aggregate": total_ns_aggregate,
+            "days": days, "speed_per_run": speed_out,
             "durations": durations,
-            "est_gb": frames * reps * 0.000075}
+            "est_atoms": est_atoms,
+            "box_edge_nm": box_edge,
+            "target_conc_mM": conc,
+            "est_gb": est_gb}
 
 
 # ------------------------------------------------------------------ 读写

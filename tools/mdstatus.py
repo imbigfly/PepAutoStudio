@@ -688,6 +688,42 @@ def collect(root, with_speed=True):
             cc = condmod.normalize(c, prod_ns)
             task_ns = float(cc.get("duration_ns") or prod_ns)
             total_steps = max(int(round(task_ns * 1000.0 / dt_ps)), 1)
+            remd_meta = meta.get("remd") or {}
+            if remd_meta.get("enabled"):
+                nested = mdlayout.run_dir(md, rep, slug)
+                tdirs = sorted(
+                    os.path.join(nested, d) for d in os.listdir(nested)
+                    if d.startswith("T") and os.path.isdir(os.path.join(nested, d))
+                ) if os.path.isdir(nested) else []
+                if tdirs:
+                    steps = [last_step(os.path.join(d, "prod.log")) or 0
+                             for d in tdirs]
+                    minstep = min(steps) if steps else 0
+                    all_done = all(s >= total_steps for s in steps)
+                    marker = os.path.exists(os.path.join(nested, "remd.done"))
+                    state = ("done" if (all_done or marker) else
+                             ("running" if any(os.path.exists(
+                                 os.path.join(d, "prod.cpt")) for d in tdirs)
+                              else "pending"))
+                    ns = minstep * dt_ps / 1000.0
+                    tasks.append({
+                        "rep": rep, "slug": slug, "label": label or slug,
+                        "dir": nested, "prefix": os.path.join(nested, "T*", "prod"),
+                        "ref_p": c.get("ref_p"), "kind": cc.get("kind"),
+                        "force_pN": cc.get("force_pN"),
+                        "cond": ((cc.get("display") or f"{label or slug}")
+                                 + "（REMD %d 副本）" % len(tdirs)),
+                        "state": state, "ns": round(ns, 3), "total_ns": task_ns,
+                        "pct": round(100.0 * ns / task_ns, 2) if task_ns else 0.0,
+                        "speed": None, "speed_src": None, "equil": None,
+                        "eta_h": None, "eta_text": "—",
+                        "remd": True, "remd_temps": len(tdirs),
+                        "remd_replicas": int(remd_meta.get("replicas") or len(tdirs)),
+                        "remd_temperature_K": [
+                            float(os.path.basename(d)[1:].replace("p", "."))
+                            for d in tdirs],
+                    })
+                    continue
             # 新布局：rep<N>/<slug>/prod.*；旧布局：rep<N>/prod_<slug>.*。
             # 两者都在就优先新布局（那是当前调度器写出来的）。
             nested = mdlayout.run_dir(md, rep, slug)

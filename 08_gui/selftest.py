@@ -8,12 +8,13 @@
     QT_QPA_PLATFORM=offscreen python selftest.py   # 无窗口环境
 
 覆盖:
-  ① 控件回环：67 个参数按「默认值 / 边界值 / 极小值」进出编辑器，值必须原样返回
+  ① 控件回环：全部参数按「默认值 / 边界值 / 极小值」进出编辑器，值必须原样返回
   ② 配置回环：config.yaml 载入 -> 渲染界面 -> 收集 -> 与载入值逐项比对
   ③ 按钮接线：所有按钮都接上了槽函数（菜单型按钮除外，单独验证菜单）
   ④ 渲染一致性：04_md/config.sh 与 mdp/ 是否忠实反映 config.yaml
   ⑤ 外部依赖：gmx / pymol / mdtraj 是否可用
-  ⑥ v1.1：条件模型 / pull 索引 / 批次仓库 / Excel / 12 章报告 / 力扫描判定
+  ⑥ v1.1：条件模型 / pull 索引 / 批次仓库 / Excel / 13 章报告 / 力扫描判定
+  ⑦ v1.6：多拷贝装配 / 等效浓度 / 逐链标签 / B+E 口径 / REMD 阶梯
 退出码非 0 表示有失败项。
 """
 import json, os, subprocess, sys, tempfile, time, traceback
@@ -527,7 +528,7 @@ def main():
         conds = meta.get("conditions") or []
         ana = json.load(open(os.path.join(tmp, "04_md", "analysis.json"),
                              encoding="utf-8")) if p.returncode == 0 else {}
-        ok = (p.returncode == 0 and meta.get("condition_schema") == 2 and
+        ok = (p.returncode == 0 and meta.get("condition_schema") == 3 and
               len(conds) == 3 and {c.get("kind") for c in conds} ==
               {"hydrostatic", "semiisotropic", "constant_force"} and
               all(c.get("display") and c.get("duration_ns") == 10.0 for c in conds) and
@@ -786,6 +787,161 @@ def main():
               struct_ok and cd_ok, "pLDDT %.2f" % float(rec.get("plddt_mean") or 0))
     except Exception as ex:
         check("结构来源记录 pLDDT/DSSP + 缺文件停止；CD 缺项告警不填默认值", False, str(ex))
+
+    # =================================================================
+    print()
+    print("=" * 74)
+    print("⑩ v1.6 多拷贝 / REMD 参数、装配与标签")
+    print("=" * 74)
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import shutil
+        import assemble_copies
+        import remd as remdmod
+        import mdlayout
+        import build_system
+        from gui import report as report_mod
+
+        cfg0 = schema.default_config()
+        check("多拷贝/REMD 字段默认值",
+              cfg0.get("system.copies") == 1
+              and cfg0.get("remd.enabled") is False
+              and str(cfg0.get("ana.beta_mode") or "").startswith("仅 E"),
+              "copies=%s, remd=%s" % (cfg0.get("system.copies"),
+                                      cfg0.get("remd.enabled")))
+        cfg = dict(cfg0)
+        cfg.update({"system.copies": 4,
+                    "system.arrangement": "随机分散（推荐）",
+                    "remd.enabled": True, "remd.replicas": 8,
+                    "remd.tmin": 298.15, "remd.tmax": 380.0,
+                    "ana.beta_mode": "B+E（CD 口径，β-桥 + 扩展 β）"})
+        eng = config_io.to_engine(cfg)
+        check("参数 -> 引擎：system/remd/beta_mode",
+              eng["system"]["copies"] == 4
+              and eng["system"]["arrangement"] == "random"
+              and eng["remd"]["replicas"] == 8
+              and eng["remd"]["ladder"] == "geometric"
+              and eng["analysis"]["beta_mode"] == "B+E",
+              "copies=%s, repl=%s" % (eng["system"]["copies"],
+                                      eng["remd"]["replicas"]))
+        # IDP 力场 + TIP4P-D
+        cfg_idp = dict(cfg0)
+        cfg_idp.update({"ff.forcefield": "AMBER99SB-ILDN-IDP",
+                        "ff.water": "TIP4P-D"})
+        eng_idp = config_io.to_engine(cfg_idp)
+        check("IDP 力场 / TIP4P-D 映射",
+              eng_idp["forcefield"]["ff"] == "amber99sb-ildn-idp"
+              and eng_idp["forcefield"]["water"] == "tip4p-d",
+              "%s / %s" % (eng_idp["forcefield"]["ff"],
+                           eng_idp["forcefield"]["water"]))
+        cfg_bad = dict(cfg0)
+        cfg_bad.update({"ff.forcefield": "amber14sb", "ff.water": "TIP4P-D"})
+        bad_w = [m for lv, k, m in config_io.validate(cfg_bad)
+                 if lv == "error" and k == "ff.water"]
+        check("TIP4P-D 只能配 IDP 力场", bool(bad_w), (bad_w or [""])[0][:70])
+        ff_file = os.path.join(ROOT, "tools", "forcefields",
+                               "amber99sb-ildn-idp.ff", "tip4p-d.itp")
+        ff_txt = open(ff_file, encoding="utf-8").read() if os.path.exists(ff_file) else ""
+        check("IDP 力场目录与 TIP4P-D 参数存在",
+              "0.58" in ff_txt and "-1.16" in ff_txt,
+              ff_file if ff_txt else "缺少 tip4p-d.itp")
+        est = config_io.estimate(cfg)
+        check("工期估算计入链数与温度副本",
+              est["copies"] == 4 and est["remd_replicas"] == 8
+              and est["remd_total_ns"] > est["total_ns"],
+              "总采样 %.0f ns" % est["remd_total_ns"])
+
+        tmp = tempfile.mkdtemp(prefix="itim_selftest_copy_")
+        try:
+            gro = os.path.join(ROOT, "03_system", "pep.gro")
+            rec = assemble_copies.assemble(
+                gro, os.path.join(tmp, "c4.gro"), os.path.join(tmp, "c4.pdb"),
+                copies=4, arrangement="random", seed=7,
+                log=lambda *a, **k: None)
+            with open(os.path.join(tmp, "c4.gro"), encoding="utf-8") as f:
+                n_atoms = int(f.read().splitlines()[1].strip())
+            check("装配 4 链：原子数 = 4 × 单体",
+                  n_atoms == 4 * rec["atoms_per_copy"], f"{n_atoms} 原子")
+            vol = rec["box_volume_nm3"]
+            check("等效浓度公式 c=1660.539·N/V",
+                  abs(rec["effective_conc_mM"] - 1660.539 * 4 / vol) < 0.01,
+                  "%.3f mM / %.1f nm³" % (rec["effective_conc_mM"], vol))
+            rec2 = assemble_copies.assemble(
+                gro, os.path.join(tmp, "c4b.gro"), os.path.join(tmp, "c4b.pdb"),
+                copies=4, arrangement="random", seed=7,
+                log=lambda *a, **k: None)
+            check("同种子装配可复现", rec["centers_nm"] == rec2["centers_nm"],
+                  "4 条链质心一致")
+
+            top = os.path.join(tmp, "topol.top")
+            with open(top, "w", encoding="utf-8") as f:
+                f.write("[ moleculetype ]\nProtein_chain_A 3\n\n"
+                        "[ molecules ]\nProtein_chain_A     1\n")
+            build_system.Builder._patch_molecule_count(None, top, 4)
+            check("拓扑 [molecules] 蛋白计数改为 4",
+                  "Protein_chain_A     4" in open(top, encoding="utf-8").read())
+
+            check("温度目录标签",
+                  mdlayout.tag_of({"rep": 1, "slug": "p1", "temp": 298.15})
+                  == "rep1_p1_T298p15")
+            temps = remdmod.temperature_ladder(298.15, 380.0, 8)
+            check("REMD 温度阶梯端点与副本数",
+                  len(temps) == 8 and abs(temps[0] - 298.15) < 0.01
+                  and abs(temps[-1] - 380.0) < 0.01,
+                  " / ".join("%g" % t for t in (temps[0], temps[-1])))
+            check("交换步数 2 ps / 2 fs = 1000",
+                  remdmod.exchange_steps(2.0, 0.002) == 1000)
+            ok_mpi, detail = remdmod.mpi_support(
+                os.path.join(ROOT, "01_setup", "envs", "md", "bin", "gmx"))
+            check("MPI 能力检测给出明确结论",
+                  isinstance(ok_mpi, bool) and bool(detail), detail[:70])
+
+            # 几何校验：客户给的 α-螺旋文件必须被拦住；正常 peptide.pdb 必须通过
+            import structure_validate
+            alpha = os.path.join(ROOT, "02_structure", "_incoming_20261105",
+                                 "TVYSEIRKVDP_alpha_helix.pdb")
+            if os.path.exists(alpha):
+                bad = structure_validate.validate_pdb(alpha)
+                check("非法 α-螺旋结构被几何校验拦截",
+                      not bad["ok"] and any("N–CA" in e or "缺少侧链" in e
+                                            for e in bad["errors"]),
+                      (bad["errors"] or [""])[0][:60])
+            beta = os.path.join(ROOT, "02_structure", "_incoming_20261106",
+                                "TVYSEIRKVDP_beta_hairpin.pdb")
+            if os.path.exists(beta):
+                bad_b = structure_validate.validate_pdb(beta)
+                check("主链 180° 共线被几何校验拦截",
+                      not bad_b["ok"] and any("180" in e for e in bad_b["errors"]),
+                      (bad_b["errors"] or [""])[0][:70])
+            good = structure_validate.validate_pdb(
+                os.path.join(ROOT, "02_structure", "peptide.pdb"))
+            check("合法起始结构通过几何校验",
+                  good["ok"], "%d 残基 / %d 链" % (good["n_residues"], good["n_chains"]))
+
+            fake = (
+                "Replica exchange statistics\n"
+                "Repl                Empirical Transition Matrix\n"
+                "Repl       1       2\n"
+                "Repl  0.6667  0.3333  0\n"
+                "Repl  0.3333  0.6667  1\n"
+            )
+            parsed = remdmod.parse_exchange_log(fake)
+            check("REMD 转移矩阵解析：接受率 = 1 - 平均对角",
+                  parsed["acceptance"] is not None
+                  and abs(parsed["acceptance"] - 1 / 3) < 0.01,
+                  "%.1f%%" % (100 * (parsed["acceptance"] or 0)))
+
+            d = os.path.join(tmp, "data")
+            os.makedirs(d)
+            open(os.path.join(d, "x_dssp_summary.csv"), "w").close()
+            open(os.path.join(d, "x_chain1_dssp_summary.csv"), "w").close()
+            check("报告轨迹标签排除逐链文件",
+                  report_mod._tags(d) == ["x"], str(report_mod._tags(d)))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    except Exception as ex:
+        traceback.print_exc()
+        check("v1.6 多拷贝/REMD 自检", False, str(ex))
 
     print()
     print("=" * 74)

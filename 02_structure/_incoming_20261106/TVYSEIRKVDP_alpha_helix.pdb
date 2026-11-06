@@ -1,0 +1,50 @@
+HEADER    IDEAL ALPHA HELIX TVYSEIRKVDP
+REMARK    Ideal model generated for GROMACS simulation
+REMARK    Sequence: TVYSEIRKVDP (11 residues)
+REMARK    N-terminal: free NH3+, C-terminal: free COO-
+ATOM      1  N   THR A   1       0.000   0.000   0.000  1.00  0.00            N
+ATOM      2  CA  THR A   1       2.300   0.000   0.500  1.00  0.00            C
+ATOM      3  C   THR A   1       2.786   0.280   1.200  1.00  0.00            C
+ATOM      4  O   THR A   1       3.724   0.755   1.300  1.00  0.00            O
+ATOM      5  N   VAL A   2       0.000   0.000   1.500  1.00  0.00            N
+ATOM      6  CA  VAL A   2      -0.399   2.265   2.000  1.00  0.00            C
+ATOM      7  C   VAL A   2      -0.759   2.695   2.700  1.00  0.00            C
+ATOM      8  O   VAL A   2      -1.390   3.537   2.800  1.00  0.00            O
+ATOM      9  N   TYR A   3       0.000   0.000   3.000  1.00  0.00            N
+ATOM     10  CA  TYR A   3      -2.161  -0.787   3.500  1.00  0.00            C
+ATOM     11  C   TYR A   3      -2.522  -1.216   4.200  1.00  0.00            C
+ATOM     12  O   TYR A   3      -3.241  -1.983   4.300  1.00  0.00            O
+ATOM     13  N   SER A   4       0.000   0.000   4.500  1.00  0.00            N
+ATOM     14  CA  SER A   4       1.150  -1.992   5.000  1.00  0.00            C
+ATOM     15  C   SER A   4       1.635  -2.273   5.700  1.00  0.00            C
+ATOM     16  O   SER A   4       2.516  -2.848   5.800  1.00  0.00            O
+ATOM     17  N   GLU A   5       0.000   0.000   6.000  1.00  0.00            N
+ATOM     18  CA  GLU A   5       1.762   1.478   6.500  1.00  0.00            C
+ATOM     19  C   GLU A   5       1.955   2.005   7.200  1.00  0.00            C
+ATOM     20  O   GLU A   5       2.368   2.972   7.300  1.00  0.00            O
+ATOM     21  N   ILE A   6       0.000   0.000   7.500  1.00  0.00            N
+ATOM     22  CA  ILE A   6      -1.762   1.478   8.000  1.00  0.00            C
+ATOM     23  C   ILE A   6      -2.314   1.577   8.700  1.00  0.00            C
+ATOM     24  O   ILE A   6      -3.338   1.816   8.800  1.00  0.00            O
+ATOM     25  N   ARG A   7       0.000   0.000   9.000  1.00  0.00            N
+ATOM     26  CA  ARG A   7      -1.150  -1.992   9.500  1.00  0.00            C
+ATOM     27  C   ARG A   7      -1.151  -2.553  10.200  1.00  0.00            C
+ATOM     28  O   ARG A   7      -1.208  -3.603  10.300  1.00  0.00            O
+ATOM     29  N   LYS A   8       0.000   0.000  10.500  1.00  0.00            N
+ATOM     30  CA  LYS A   8       2.161  -0.787  11.000  1.00  0.00            C
+ATOM     31  C   LYS A   8       2.714  -0.690  11.700  1.00  0.00            C
+ATOM     32  O   LYS A   8       3.758  -0.564  11.800  1.00  0.00            O
+ATOM     33  N   VAL A   9       0.000   0.000  12.000  1.00  0.00            N
+ATOM     34  CA  VAL A   9       0.399   2.265  12.500  1.00  0.00            C
+ATOM     35  C   VAL A   9       0.208   2.792  13.200  1.00  0.00            C
+ATOM     36  O   VAL A   9      -0.097   3.799  13.300  1.00  0.00            O
+ATOM     37  N   ASP A  10       0.000   0.000  13.500  1.00  0.00            N
+ATOM     38  CA  ASP A  10      -2.300   0.000  14.000  1.00  0.00            C
+ATOM     39  C   ASP A  10      -2.786  -0.280  14.700  1.00  0.00            C
+ATOM     40  O   ASP A  10      -3.724  -0.755  14.800  1.00  0.00            O
+ATOM     41  N   PRO A  11       0.000   0.000  15.000  1.00  0.00            N
+ATOM     42  CA  PRO A  11       0.399  -2.265  15.500  1.00  0.00            C
+ATOM     43  C   PRO A  11       0.759  -2.695  16.200  1.00  0.00            C
+ATOM     44  O   PRO A  11       1.390  -3.537  16.300  1.00  0.00            O
+TER
+END

@@ -146,20 +146,25 @@ P1 = Page("p1", "项目与结构", "1",
                       "同一结构用不同力场模拟，结果会不同。",
                       "客户方案原文指定的就是 amber14sb，本机 GROMACS 已自带，无需额外安装。\n"
                       "amber99sb-ildn 是更老但同样常用的版本；charmm27 与 oplsaa 是另外两个通用力场。\n"
+                      "AMBER99SB-ILDN-IDP 是 amber99sb-ildn + TIP4P-D 的 IDP 对照组合，\n"
+                      "不是另一个独立的文献力场名；选它时水模型必须选 TIP4P-D。\n"
                       "注意：不同力场能搭配的水模型不一样，界面会自动校验。",
                       "amber14sb", "select",
-                      options=["amber14sb", "amber99sb-ildn", "charmm27", "oplsaa"],
-                      recommended="amber14sb（与方案一致）"),
+                      options=["amber14sb", "amber99sb-ildn", "AMBER99SB-ILDN-IDP",
+                               "charmm27", "oplsaa"],
+                      recommended="amber14sb（与方案一致）/ AMBER99SB-ILDN-IDP（IDP 对照）"),
                 Field("ff.water", "水模型",
                       "水分子的建模方式，必须与力场配套。方案指定 TIP3P。",
                       "水分子有不同表示方法：3 个作用点的（TIP3P）或 4 个点的（TIP4P）。\n"
                       "不同水模型的密度、扩散系数略有差别。",
                       "TIP3P 与 amber 力场是标准搭配，也是客户方案指定值。\n"
+                      "TIP4P-D 是 4 点水模型，专为 IDP 设计，增强肽-水色散作用；\n"
+                      "它只能与 AMBER99SB-ILDN-IDP 力场配套使用。\n"
                       "不同力场自带的水模型文件不同（例如 amber14sb 没有 TIP4P，charmm27 没有 TIP4P/Ew）；\n"
                       "界面会按所选力场校验，选了跑不通的组合会直接报错，不会跑到一半才失败。",
                       "TIP3P", "select",
-                      options=["TIP3P", "TIP4P", "TIP4P/Ew", "SPC", "SPC/E", "OPC"],
-                      recommended="TIP3P（与方案一致）"),
+                      options=["TIP3P", "TIP4P", "TIP4P/Ew", "TIP4P-D", "SPC", "SPC/E", "OPC"],
+                      recommended="TIP3P（与方案一致）/ TIP4P-D（仅 IDP 对照）"),
                 Field("ff.termini", "端基处理",
                       "当前环境只有「带电端基」可行，其余两项会被拦截。",
                       "真实蛋白里这一段肽链两端连接着其它氨基酸；单独拿出来模拟时，\n"
@@ -241,6 +246,60 @@ P2 = Page("p2", "体系构建", "2",
                       "盐浓度是为了离子强度。本项目只需要后者。\n"
                       "如果将来换成带电肽段，请保持开启。",
                       True, "check", advanced=True),
+            ]),
+            Group("多拷贝体系（寡聚体）",
+                  "N=1 是单体；N≥2 用于模拟“单体 ⇌ 瞬态寡聚体”的高浓度模型", [
+                Field("system.copies", "肽链拷贝数 N",
+                      "同一个盒子里放几条同序列肽链。常用 2 / 4 / 8 / 16。",
+                      "溶液中肽链可能以瞬态寡聚体形式存在，多条链之间的氢键配对会贡献"
+                      "CD 看到的 β 信号；单链模拟在物理上不可能产生链间 β 片。\n"
+                      "N=1 保持原来的单链行为；N≥2 会按下面的方式装配 N 条同序列链。",
+                      "⚠ 多拷贝不等于“自动等于实验浓度”。软件会按最终盒子体积算出"
+                      "「等效浓度」并在报告里明确标注；如果和 CD 的 µM 级浓度差 10 倍以上，"
+                      "结论只能表述为“高浓度寡聚体模型”，不能声称复现了实验浓度。\n"
+                      "N 越大原子数越多、机时约按 N 倍增长，建议先做 4 链试点。",
+                      1, "int", unit="条", vmin=1, vmax=32,
+                      recommended="1（单体）/ 4–8（寡聚体试点）"),
+                Field("system.arrangement", "装配方式",
+                      "随机分散不预设聚集；平行/反平行片层是“已聚集”阳性对照。",
+                      "随机分散：每条链随机取向、随机位置，链间初始不接触。"
+                      "这是检验“寡聚体能否自发形成”的无偏起点。\n"
+                      "平行/反平行 β 片层：把所有链预先摆成一片 β 片层。"
+                      "这是检验“已经形成的 β 片是否稳定”的阳性对照，会人为抬高初始 β 含量。",
+                      "⚠ 片层模式不能用来回答“β 是否自发形成”，只能做稳定性对照；"
+                      "报告会把两种模式的结论分开写。\n"
+                      "只有 N≥2 时装配方式才生效。",
+                      "随机分散（推荐）", "select",
+                      options=["随机分散（推荐）", "平行 β 片层", "反平行 β 片层"],
+                      recommended="随机分散（无偏）"),
+                Field("system.target_conc_mM", "目标浓度",
+                      "0 = 不按浓度定盒；填了则按浓度反推盒子，并提示是否可行。",
+                      "用肽链数 N 和目标浓度反推盒子边长：V = 1660.5 × N / c(mM)。\n"
+                      "例如 4 条链、83 µM（0.083 mM）需要约 43 nm 的盒子，单机不可行；"
+                      "0 表示按「边界距离 d」定盒，构建后显示实际等效浓度。",
+                      "⚠ 常规 CD 浓度是 µM 级，而单机可算的多拷贝体系通常是 mM 级。"
+                      "本项留 0 最稳妥：让软件按可算的盒子构建，然后在报告里写清等效浓度。\n"
+                      "只有在你明确知道盒子会很大、并准备上服务器时才填非零值。",
+                      0.0, "float", unit="mmol/L", vmin=0.0, vmax=1000.0, step=0.1,
+                      recommended="0（按盒子算等效浓度）"),
+                Field("system.assembly_seed", "装配随机种子",
+                      "固定后可以复现同一套初始摆放。",
+                      "随机分散模式使用这个种子生成旋转和位置；改种子等于换一套初始摆放。",
+                      "报告会记录种子，便于复现；一般保持默认。",
+                      2026, "int", vmin=0, vmax=1000000, advanced=True),
+                Field("system.min_sep_nm", "链间最小间距",
+                      "任意两条链的重原子最小距离下限，防止初始原子重叠。",
+                      "装配时会拒绝比这个距离更近的摆放；太小会让能量最小化很吃力，"
+                      "太大可能放不进盒子。",
+                      "0.45 nm 是常规起点；如果装配失败，软件会明确报错，不会静默重叠。",
+                      0.45, "float", unit="nm", vmin=0.2, vmax=2.0, step=0.05,
+                      advanced=True, recommended="0.45"),
+                Field("system.sheet_spacing_nm", "片层间距",
+                      "平行/反平行片层模式下相邻两条链的间距。",
+                      "β 片层中相邻链的间距约 0.48 nm；只在片层模式下使用。",
+                      "一般保持 0.48；改大等于人为拉开氢键距离。",
+                      0.48, "float", unit="nm", vmin=0.35, vmax=1.0, step=0.01,
+                      advanced=True),
             ]),
           ])
 
@@ -496,6 +555,90 @@ P5 = Page("p5", "生产模拟", "5",
                       "设为 1 会浪费一半算力。",
                       2, "int", unit="条", vmin=1, vmax=8, recommended="2"),
             ]),
+            Group("副本交换 REMD",
+                  "多个温度副本并行、按 Metropolis 规则交换构象；低温副本负责统计，高温副本负责翻越能垒", [
+                Field("remd.enabled", "启用 REMD",
+                      "开启后每个（条件 × 重复）变成一组温度副本，而不是一条轨迹。",
+                      "副本交换分子动力学：同时跑 N 个不同温度的副本，间隔若干步尝试交换相邻温度的构象。"
+                      "高温副本更容易翻越能垒，低温副本因此获得更好的采样。",
+                      "⚠ REMD 需要支持多模拟（-multidir）的 GROMACS：本机若显示“Multi-simulations "
+                      "are only supported ... external MPI library”，说明当前是 nompi 构建，"
+                      "需要安装 MPI 版运行环境。没有 MPI 时软件会明确拒绝，不会假装跑起来。\n"
+                      "REMD 的算力 = 条件数 × 重复数 × 温度副本数 × 每副本时长，先做小规模试点。",
+                      False, "check"),
+                Field("remd.replicas", "温度副本数",
+                      "温度阶梯上有几个副本；不是统计重复次数。",
+                      "每个温度副本都是一条完整的轨迹，同时运行、定期交换。\n"
+                      "副本越多、相邻温差越小，交换接受率越高，但总算力也按副本数增加。",
+                      "⚠ 本机实测：298–380 K、8 副本（约 11–13 K 间隔）时交换接受率为 0；"
+                      "16 副本（约 5.5 K 间隔）才可能有效交换。\n"
+                      "注意与第 5 页「重复次数」区分：重复次数是独立实验，用于误差棒；"
+                      "温度副本不是独立样本，不能拿来算 95% CI。",
+                      16, "int", unit="个", vmin=2, vmax=32,
+                      recommended="16（本机实测有效；8 副本间隔过大）"),
+                Field("remd.tmin", "最低温度",
+                      "低温端点，通常设为与 CD 实验一致的 298.15 K。",
+                      "最低温副本的系综用于和实验二级结构比例对比；温度低于实验温度没有意义。",
+                      "保持 298.15 K（25 ℃，CD 实验温度）。",
+                      298.15, "float", unit="K", vmin=1.0, vmax=1000.0, step=0.01,
+                      recommended="298.15（CD 实验温度）"),
+                Field("remd.tmax", "最高温度",
+                      "高温端点，要足够高才能翻越 β 片解离等能垒。",
+                      "高温副本不用于和实验直接比较，只负责提高采样。\n"
+                      "太高会让肽段完全变性，交换回来的构象也失去意义。",
+                      "肽段体系常用 380–450 K；客户方案写 380 K。\n"
+                      "建议先 380 K，接受率不足再往上加，而不是一上来就 500 K。",
+                      380.0, "float", unit="K", vmin=2.0, vmax=1000.0, step=1.0,
+                      recommended="380（客户方案）/ 420（更强采样）"),
+                Field("remd.ladder", "温度分布",
+                      "温度阶梯按几何还是线性间隔。",
+                      "几何分布：低温段间距小、高温段间距大，通常交换接受率更均匀。"
+                      "线性分布：所有相邻温差相同。",
+                      "推荐几何分布；界面会显示实际温度列表和相邻温差。",
+                      "几何分布（推荐）", "select",
+                      options=["几何分布（推荐）", "线性分布"],
+                      recommended="几何分布"),
+                Field("remd.exchange_ps", "交换间隔",
+                      "每隔多少 ps 尝试一次相邻副本交换。",
+                      "间隔太短：交换频繁但构象还没弛豫；太长：交换次数少、采样效率低。\n"
+                      "GROMACS 用 -replex 指定步数，必须能被 nstcalcenergy（100 步 = 0.2 ps）整除。",
+                      "2 ps 是常用值（1000 步）。软件会自动检查是否为 0.2 ps 的整数倍。",
+                      2.0, "float", unit="ps", vmin=0.2, vmax=50.0, step=0.2,
+                      recommended="2.0"),
+                Field("remd.ensemble", "系综",
+                      "NVT 体积固定；NPT 每个副本各自控压。",
+                      "NVT：体积固定，交换时没有体积不匹配问题，是 REMD 的稳妥默认。\n"
+                      "NPT：每个副本密度更接近该温度的真实值，但副本间交换会带来体积/压力不一致。",
+                      "⚠ 默认 NVT。只有明确知道自己在做什么时才选 NPT；"
+                      "选 NPT 时报告会写明“副本间体积交换”的限制。",
+                      "NVT（推荐）", "select",
+                      options=["NVT（推荐）", "NPT（所有副本同压）"],
+                      recommended="NVT"),
+                Field("remd.equil_nvt_ps", "逐温度 NVT 平衡",
+                      "每个温度副本正式采样前先做多长的 NVT 平衡。",
+                      "高温副本需要先在该温度下弛豫；这段不计入生产统计。",
+                      "50 ps 是试点值；正式运行可加到 100–200 ps。",
+                      50.0, "float", unit="ps", vmin=0.0, vmax=5000.0, step=10.0,
+                      advanced=True),
+                Field("remd.equil_npt_ps", "逐温度 NPT 平衡",
+                      "每个温度副本再做多长的 NPT 平衡，让密度适应该温度。",
+                      "NVT 平衡后盒子密度还停留在 298 K；NPT 让每个温度的水密度合理化。\n"
+                      "这段同样不计入生产统计。",
+                      "50 ps 是试点值；高温段可适当加长。",
+                      50.0, "float", unit="ps", vmin=0.0, vmax=5000.0, step=10.0,
+                      advanced=True),
+                Field("remd.ntomp", "每副本线程数",
+                      "0 = 自动按“物理核数 ÷ 副本数”分配；也可手动指定。",
+                      "REMD 是多个副本同时跑，每个副本分到的线程越少，单副本越慢。\n"
+                      "8 核机器跑 8 副本时，每个副本只有 1 线程。",
+                      "留 0 让程序自动分配；只有你明确知道 CPU/GPU 配比时才改。",
+                      0, "int", unit="核", vmin=0, vmax=128, advanced=True),
+                Field("remd.concurrent", "同时运行组数",
+                      "同时跑几个 REMD 组（每个组 = 条件 × 重复的一整套温度副本）。",
+                      "组内副本已经并行；再叠加组数很容易把 CPU 抢爆。",
+                      "通常保持 1。只有核数很多、且 remd.ntomp 很小时才考虑 2。",
+                      1, "int", unit="组", vmin=1, vmax=4, advanced=True),
+            ]),
             Group("运行环境（跨平台）",
                   "macOS 与 Windows/WSL2 共用同一套参数；下面几项 留空 / 0 = 按平台自动", [
                 Field("runtime.device", "计算设备",
@@ -591,6 +734,17 @@ P6 = Page("p6", "分析与出图", "6",
                       "DSSP 八类（H G I E B T S C）", "select",
                       options=["DSSP 八类（H G I E B T S C）", "简化三类（螺旋/折叠/卷曲）"],
                       recommended="DSSP 八类"),
+                Field("ana.beta_mode", "β 含量口径",
+                      "CDNN 的 β 含 β-桥(B)+扩展β(E)；严格 DSSP 只把 E 叫 β。",
+                      "DSSP 八类里 B 是孤立 β-桥、E 是扩展 β 链。CD 拟合（如 CDNN）"
+                      "报告的 β 通常同时包含 B 和 E。\n"
+                      "本系统始终保留八类原始分类，只在这里决定“β 含量”汇总时是否把 B 并入。",
+                      "⚠ 不要把 B 和 Bend(S) 搞混：B(β-bridge) 是 β 结构，S(Bend) 只是弯曲。\n"
+                      "要和 CDNN 的 17%/27% 对齐，选「B+E（CD 口径）」；"
+                      "要和严格 DSSP 文献比较，选「仅 E」。报告会同时列出两种口径，避免偷换。",
+                      "仅 E（严格 DSSP 扩展链）", "select",
+                      options=["仅 E（严格 DSSP 扩展链）", "B+E（CD 口径，β-桥 + 扩展 β）"],
+                      recommended="仅 E（与历史报告一致）；对照 CD 时选 B+E"),
                 Field("ana.items", "分析项目",
                       "要计算哪些指标，可多选。",
                       "每一类指标对应客户交付物的不同条目。",
@@ -822,6 +976,93 @@ PRESETS = {
             {"kind": "constant_force", "tag": "1200pN", "force_pN": 1200.0,
              "geometry": "axial", "duration_ns": 50.0,
              "note": "机械拉伸正式重复；事件不足仍只报速率上限"},
+        ],
+        "dist_rows": list(DEFAULT_DIST_ROWS),
+    },
+    "多拷贝试点（4 链 × 20 ns）": {
+        "desc": "4 条同序列链随机分散，常压/1.16 bar 各 1 条 × 20 ns。"
+                "用于先看“链间接触能否形成、β(B+E) 是否上升”；等效浓度约 7–8 mM，"
+                "高于 CD 的 83 µM，结论只能表述为高浓度寡聚体模型",
+        "overrides": {
+            "system.copies": 4, "system.arrangement": "随机分散（推荐）",
+            "system.target_conc_mM": 0.0,
+            "prod.time": 20.0, "prod.nstxout": 5.0,
+            "run.replicas": 1, "run.parallel": 1, "run.nthreads": 8,
+            "ana.discard_ns": 2.0, "ana.stride": 10,
+            "ana.beta_mode": "B+E（CD 口径，β-桥 + 扩展 β）",
+            "remd.enabled": False,
+        },
+        "pressure_rows": [
+            {"kind": "hydrostatic", "tag": "常压", "ref_p": 1.0,
+             "duration_ns": 20.0, "note": "对照基准"},
+            {"kind": "hydrostatic", "tag": "加压", "ref_p": 1.16,
+             "duration_ns": 20.0, "note": "客户确认的绝对压强（+120 mmHg）"},
+        ],
+        "dist_rows": list(DEFAULT_DIST_ROWS),
+    },
+    "多拷贝正式（4 链 × 3 重复 × 50 ns）": {
+        "desc": "4 条链随机分散，常压/1.16 bar × 3 条独立重复 × 50 ns（共 300 ns）。"
+                "用于给出均值±标准差；4 链比单体慢约 4 倍，本机可能需数周",
+        "overrides": {
+            "system.copies": 4, "system.arrangement": "随机分散（推荐）",
+            "system.target_conc_mM": 0.0,
+            "prod.time": 50.0, "prod.nstxout": 5.0,
+            "run.replicas": 3, "run.parallel": 1, "run.nthreads": 8,
+            "ana.discard_ns": 5.0, "ana.stride": 10,
+            "ana.beta_mode": "B+E（CD 口径，β-桥 + 扩展 β）",
+            "remd.enabled": False,
+        },
+        "pressure_rows": [
+            {"kind": "hydrostatic", "tag": "常压", "ref_p": 1.0,
+             "duration_ns": 50.0, "note": "对照基准"},
+            {"kind": "hydrostatic", "tag": "加压", "ref_p": 1.16,
+             "duration_ns": 50.0, "note": "客户确认的绝对压强（+120 mmHg）"},
+        ],
+        "dist_rows": list(DEFAULT_DIST_ROWS),
+    },
+    "IDP 对照（4 链 × 20 ns）": {
+        "desc": "4 条链随机分散，力场用 amber99sb-ildn + TIP4P-D（IDP 组合），"
+                "常压/1.16 bar 各 1 条 × 20 ns。用于检验 IDP 水模型下链间 β 是否更容易形成；"
+                "需要先安装 01_setup/install_forcefields.sh 提供的 IDP 力场。",
+        "overrides": {
+            "ff.forcefield": "AMBER99SB-ILDN-IDP", "ff.water": "TIP4P-D",
+            "system.copies": 4, "system.arrangement": "随机分散（推荐）",
+            "system.target_conc_mM": 0.0,
+            "prod.time": 20.0, "prod.nstxout": 5.0,
+            "run.replicas": 1, "run.parallel": 1, "run.nthreads": 8,
+            "ana.discard_ns": 2.0, "ana.stride": 10,
+            "ana.beta_mode": "B+E（CD 口径，β-桥 + 扩展 β）",
+            "remd.enabled": False,
+        },
+        "pressure_rows": [
+            {"kind": "hydrostatic", "tag": "常压", "ref_p": 1.0,
+             "duration_ns": 20.0, "note": "对照基准"},
+            {"kind": "hydrostatic", "tag": "加压", "ref_p": 1.16,
+             "duration_ns": 20.0, "note": "客户确认的绝对压强（+120 mmHg）"},
+        ],
+        "dist_rows": list(DEFAULT_DIST_ROWS),
+    },
+    "REMD 试点（4 链 × 16 副本 × 10 ns）": {
+        "desc": "4 条链随机分散 + 16 个温度副本（298–380 K，几何分布，2 ps 交换）× 10 ns/副本，"
+                "仅常压、1 条重复。8 副本在 298–380 K 实测接受率为 0，故试点直接用 16 副本；"
+                "需要 MPI 版 GROMACS（-multidir）",
+        "overrides": {
+            "system.copies": 4, "system.arrangement": "随机分散（推荐）",
+            "system.target_conc_mM": 0.0,
+            "prod.time": 10.0, "prod.nstxout": 5.0,
+            "run.replicas": 1, "run.parallel": 1, "run.nthreads": 8,
+            "ana.discard_ns": 2.0, "ana.stride": 5,
+            "ana.beta_mode": "B+E（CD 口径，β-桥 + 扩展 β）",
+            "remd.enabled": True, "remd.replicas": 16,
+            "remd.tmin": 298.15, "remd.tmax": 380.0,
+            "remd.ladder": "几何分布（推荐）", "remd.exchange_ps": 2.0,
+            "remd.ensemble": "NVT（推荐）",
+            "remd.equil_nvt_ps": 50.0, "remd.equil_npt_ps": 50.0,
+            "remd.ntomp": 1, "remd.concurrent": 1,
+        },
+        "pressure_rows": [
+            {"kind": "hydrostatic", "tag": "常压", "ref_p": 1.0,
+             "duration_ns": 10.0, "note": "REMD 试点只用常压"},
         ],
         "dist_rows": list(DEFAULT_DIST_ROWS),
     },

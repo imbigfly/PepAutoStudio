@@ -83,7 +83,8 @@ BACKUP="$PROJECT/_upgrade_backup_$STAMP"
 mkdir -p "$BACKUP"
 for rel in tools 08_gui/gui 08_gui/app.py 08_gui/run_gui.sh 08_gui/run_engine.sh \
            08_gui/run_selftest.sh 08_gui/selftest.py 08_gui/BUILD_INFO.json \
-           05_analysis/scripts 01_setup/install_extras.sh 09_deploy 04_md/finalize.sh; do
+           05_analysis/scripts 01_setup/install_extras.sh \
+           01_setup/install_forcefields.sh 09_deploy 04_md/finalize.sh; do
     if [ -e "$PROJECT/$rel" ]; then
         mkdir -p "$BACKUP/$(dirname "$rel")"
         cp -a "$PROJECT/$rel" "$BACKUP/$rel"
@@ -101,6 +102,10 @@ if [ -x "$PROJECT/01_setup/install_extras.sh" ]; then
     ITIM_WHEELHOUSE="$HERE/wheelhouse" bash "$PROJECT/01_setup/install_extras.sh" ||         say "[提示] 可选依赖检查未完全成功；不影响轨迹与已有结果。"
 else
     say "[提示] 未找到 install_extras.sh，跳过可选依赖检查。"
+fi
+if [ -f "$PROJECT/01_setup/install_forcefields.sh" ]; then
+    bash "$PROJECT/01_setup/install_forcefields.sh" || \
+        say "[提示] IDP 力场安装失败；默认 amber14sb 流程不受影响。"
 fi
 
 step "6/6 升级后校验"

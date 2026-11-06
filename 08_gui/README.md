@@ -4,6 +4,36 @@
 
 > 系统名称：**肽省心**　系统标语：**从一条序列，到一份可交付的分子模拟报告。**
 
+## v1.7 REMD 副本交换（需要 MPI 版 GROMACS）
+
+- **温度阶梯**：几何/线性分布，默认 16 副本（本机实测 8 副本 × 298–380 K 的 11–13 K 间隔交换接受率为 0；16 副本约 5.5 K 才有效）。
+- **运行方式**：逐温度 NVT → NPT 平衡，再一次 `gmx_mpi mdrun -multidir T... -replex <步数>`；不再误用 `-nex`（它是随机交换次数，不是交换间隔）。
+- **能力检测**：启动前检查 `gmx --version` 的 MPI 库；`thread_mpi`/nompi 构建会明确拒绝，不会假装跑起来。
+- **续跑**：所有副本都有检查点才整体续跑；部分副本缺失时整组从各温度 `npt.gro` 重启，并在日志写清。
+- **交换统计**：解析 GROMACS 的 `Empirical Transition Matrix`（`Accepted Exchanges` 行不是接受次数）；接受率 <20% 时报告给出增加副本/降低 Tmax 的建议。
+- **逐温度分析**：主报告只认最低温副本；REMD 章节列出全部温度的 E/B/B+E 与交换接受率，并明确“温度副本不是独立重复”。
+- **实测**：4 链 × 2 副本 × 5 ps 全流程通过；2 副本 300/300.5 K 接受率 33.3%；macOS 用 osx-64 `gmx_mpi` + OpenMPI + Rosetta 验证。
+
+## v1.7.1 结构模型与 IDP 力场（2026-11-06）
+
+- **理想化对照结构**：公共数据库没有 TVYSEIRKVDP（11 肽）的实验结构；用 PeptideBuilder 按标准主链二面角生成同序列 α-螺旋（φ=-57°, ψ=-47°, 初始 DSSP H 72.7%）和 β-发夹（β 链 φ=-120°, ψ=130°，6–7 位 I′ 转角，初始 DSSP E 36.4%/T 18.2%）。
+- **可追溯**：`02_structure/generated_models_20261106.json` 记录生成参数、SHA256、初始 DSSP、几何检查与 EM 收敛步数；两个模型都通过 `pdb2gmx`、无 NaN、EM 收敛。
+- **IDP 力场**：新增 `AMBER99SB-ILDN-IDP`（= amber99sb-ildn + TIP4P-D）与 `TIP4P-D` 水模型选项；`tools/forcefields/amber99sb-ildn-idp.ff` 提供 `tip4p-d.itp` 和 `OW_tip4pd` 原子类型。
+- **GROMACS 限制**：`pdb2gmx -water` 不认 `tip4p-d`；`tools/build_system.py` 先用 `-water tip4p` 生成拓扑，再把 include 替换为 `tip4p-d.itp`，`solvate` 用 `tip4p.gro`。
+- **实测**：`AMBER99SB-ILDN-IDP + TIP4P-D` 从 `pdb2gmx` 到 EM 全链路通过（2197 个 4 点水，EM 421 步收敛，无 NaN）。
+- **安装**：`01_setup/install_forcefields.sh` 把力场复制到 GROMACS 数据目录；`install.sh` / `bootstrap.sh` / 升级脚本都会调用它。
+
+## v1.6 多拷贝寡聚体体系
+
+- **N=1/2/4/8/16**：同一序列的 N 条链，随机分散（默认，无偏）或平行/反平行 β 片层（“已聚集”阳性对照）。
+- **装配可追溯**：固定随机种子可复现；`02_structure/complex.json` 记录每条链的质心/四元数、最小链间距、盒子与等效浓度。
+- **拓扑做法**：单体 `pdb2gmx` + `[molecules] Protein N` + 装配坐标，避开多链端基菜单的 stdin 坑；EM 后生成 `03_system/protein_ref.pdb`（链 ID A/B/C…）。
+- **等效浓度**：`c(mM) = 1660.539 × N / V(nm³)`；界面/报告显示实际值，并明确“mM 级高浓度模型不等于 CD 的 µM 实验浓度”。16 条链在 8 nm 盒中约 52 mM；4 条约 14 mM。
+- **逐链分析**：逐链 RMSD/Rg/SASA/DSSP、`Y702_mean`、链间 Cα 接触（<0.8 nm）与最大连通簇。
+- **β 口径**：新增 `ana.beta_mode`，可选 `仅 E`（严格 DSSP）或 `B+E`（CDNN 口径，β-桥+扩展β）；报告并列两种口径，仍然不会把 `Bend(S)` 当 β。
+- **结构几何校验**：`tools/structure_validate.py` 在 `pdb2gmx` 之前检查键长/侧链/原子重叠；客户给的“理想 α-螺旋”已被自动判为无效并给出原因，不会拿假结构跑出假结果。
+- **本次验收**：`v1.6.0`，界面全功能 85 项 + 底层回归 57 项 + 参数审计 0 摆设全部通过。
+
 ## v1.5 科学有效性与数据溯源
 
 - **结构来源可追溯**：AlphaFold / 上传 PDB-CIF / 显式伸展链；记录 SHA256、pLDDT、缺失残基和初始 DSSP，缺文件或序列不匹配时停止，不再静默回退直链。
@@ -106,8 +136,8 @@ python -m gui.engine --config config.yaml --dry-run    # 只看参数会被翻�
   APBS 代表帧（工具不可用时报告明确写“APBS 未运行”）。
 - **实验批次**：每次新建批次归档到 `runs/<run_id>/`，轨迹、检查点、分析、
   图与报告一并复制，确认归档成功后才清空工作区；结果页可切换“当前批次 / 历史批次”。
-- **导出**：Excel（19 个 sheet）、Markdown 表格、完整结果 ZIP（数据+图+报告+manifest）。
-- **报告**：固定 12 章；缺数据章节显示“未计算”，不崩溃、不猜测。
+- **导出**：Excel（23 个 sheet）、Markdown 表格、完整结果 ZIP（数据+图+报告+manifest）。
+- **报告**：固定 14 章；缺数据章节显示“未计算”，不崩溃、不猜测。
 
 ---
 
@@ -156,7 +186,7 @@ python -m gui.engine --config config.yaml --dry-run    # 只看参数会被翻�
   - **推荐值**：本项目建议的取值，并注明是否与客户方案一致
   - **可取值范围 / 默认值**
 
-参数总数 **67 个**（66 个可编辑 + 1 个只读的「净电荷」），其中 23 个归入「高级参数」默认折叠，不会干扰日常使用。
+参数总数 **93 个**（90 个可编辑 + 2 个锁定自动值 + 1 个只读的「净电荷」），其中 33 个归入「高级参数」默认折叠，不会干扰日常使用。
 
 ## 名词解释（术语表）
 
@@ -165,7 +195,7 @@ python -m gui.engine --config config.yaml --dry-run    # 只看参数会被翻�
 - **每条包含**：一句话解释、通俗展开、在本系统里的作用、需要避免的误解。
 - **搜索**：支持中文、英文缩写和解释内容；多个关键词用空格分隔，`Ctrl+F` 聚焦搜索框。
 
-> 这 67 个参数**每一个都被执行层真正读取**，没有摆设。逐项证据见 [`参数生效性核查报告.md`](参数生效性核查报告.md)，
+> 这 93 个参数**每一个都被执行层真正读取**，没有摆设。逐项证据见 [`参数生效性核查报告.md`](参数生效性核查报告.md)，
 > 可复跑核查脚本：`PYTHONPATH=$PWD/08_gui ../01_setup/envs/md/bin/python ../tools/audit_params.py`。
 
 ---
@@ -189,9 +219,9 @@ python -m gui.engine --config config.yaml --dry-run    # 只看参数会被翻�
 | 项 | 状态 |
 |---|---|
 | 8 个配置页 + 监控页 + 结果页 | ✅ 已完成 |
-| 67 个参数全部有 ⓘ 中文说明（这是什么 / 怎么选 / 推荐值 / 取值范围） | ✅ 已完成 |
-| 67 个参数 × 多组取值「进→出」回环一致；边界值按控件范围夹紧 | ✅ 自检通过 |
-| 62 项受检对象 → 执行层产物 → 真实读者，三段实证无摆设 | ✅ `tools/audit_params.py` 摆设 0 个 |
+| 93 个参数全部有 ⓘ 中文说明（这是什么 / 怎么选 / 推荐值 / 取值范围） | ✅ 已完成 |
+| 93 个参数 × 多组取值「进→出」回环一致；边界值按控件范围夹紧 | ✅ 自检通过 |
+| 91 项受检对象 → 执行层产物 → 真实读者，三段实证无摆设 | ✅ `tools/audit_params.py` 摆设 0 个 |
 | `config.yaml` → 界面 → 再收集，逐项比对无漂移 | ✅ 自检通过 |
 | 参数校验（错误 / 警告 / 提示 三级） | ✅ 已完成 |
 | **力场 × 水模型 / 端基 兼容性校验**（照本机 GROMACS 实测的 `*.ff` 目录） | ✅ 已完成（选错组合直接拦，不会跑到一半才崩） |
@@ -210,16 +240,16 @@ python -m gui.engine --config config.yaml --dry-run    # 只看参数会被翻�
 | **「结果总览（关键数字）」**：帧数 / **Y702 SASA** / RMSD / Rg / 总 SASA / 最大柔性残基 / 二级结构占比 | ✅ 已接通，直接读 `05_analysis/data` |
 | **「交付物清单」**：扫描三个产出目录，双列点开、可在访达中定位 | ✅ 已接通（12 个产物实测） |
 | **「报告预览」**：界面内直接读 Markdown 报告（标题/表格/列表已渲染） | ✅ 已接通 |
-| **`selftest.py` 数据层回归**（37 项：参数回环 / 配置回环 / 三种压力条件 / pull 索引 / 批次 manifest / Excel 导出 / 12 章报告 / 结构诊断计划） | ✅ 全部通过 |
-| **`functest.py` 界面全功能测试**（83 项：导航 / 67 参数 / 预设管理 / 校验 / 条件表 / 监控 / 批次溯源 / 结果 / 7 张图 / 导出 / 报告 / 布局 / 截图） | ✅ 全部通过 |
+| **`selftest.py` 数据层回归**（57 项：参数回环 / 配置回环 / 三种压力条件 / pull 索引 / 批次 manifest / Excel 导出 / 14 章报告 / 结构诊断计划） | ✅ 全部通过 |
+| **`functest.py` 界面全功能测试**（85 项：导航 / 93 参数 / 预设管理 / 校验 / 条件表 / 监控 / 批次溯源 / 结果 / 8 张图 / 导出 / 报告 / 布局 / 截图） | ✅ 全部通过 |
 | 生产模拟开跑 | ⬜ 参数确认后由界面「开始运行」执行 |
 
 ### 怎么复验
 
 ```bash
 cd /Users/dafei/ITIM2_MD/08_gui
-./run_selftest.sh                       # 37 项自检（离屏，不开窗口）
-./run_functest.sh                       # 83 项界面全功能测试，并生成测试截图
+./run_selftest.sh                       # 57 项自检（离屏，不开窗口）
+./run_functest.sh                       # 85 项界面全功能测试，并生成测试截图
 python make_test_report.py              # 生成桌面 HTML 测试报告
 python -m gui.engine --config config.yaml --dry-run   # 看参数会被翻译成什么
 ```
@@ -278,13 +308,19 @@ python -m gui.engine --config config.yaml --dry-run   # 看参数会被翻译成
 | `../04_md/daemon.sh` | **launchd 托管启停**（界面「开始/停止」实际调用的就是它） |
 | `../04_md/status.sh` | 状态查询转发（→ `tools/mdstatus.py`） |
 | `gui/exporters.py` | **分析与导出**：跑 mdanalysis、汇总距离 CSV、PyMOL 出图、体系构建与质量检查 |
-| `gui/charts.py` | **结果曲线图**：从 `05_analysis/data/*.csv` 画 6 张图（matplotlib/Qt5Agg） |
+| `gui/charts.py` | **结果曲线图**：从 `05_analysis/data/*.csv` 画 8 张图（matplotlib/Qt5Agg） |
 | `gui/results.py` | **结果查看**：关键数字汇总、交付物清单扫描、Markdown 报告预览、打开/定位文件 |
-| `gui/report.py` | 从分析结果生成 Markdown 报告 |
+| `gui/report.py` | 从分析结果生成 Markdown 报告（14 章；多拷贝/REMD 各一章） |
+| `../tools/assemble_copies.py` | **多拷贝装配**：随机分散/β 片层、最小链间距、等效浓度、`complex.gro/pdb/json` |
+| `../tools/remd.py` | **REMD 工具**：温度阶梯、交换步数、MPI 能力检测、转移矩阵解析 |
+| `../tools/structure_validate.py` | **结构几何校验**：主链键长、侧链重原子、<0.5 Å 重叠；pdb2gmx 前拦截假结构 |
+| `../tools/forcefields/amber99sb-ildn-idp.ff` | **IDP 力场**：amber99sb-ildn + TIP4P-D（`tip4p-d.itp`、`OW_tip4pd`） |
+| `../01_setup/install_forcefields.sh` | 把 IDP 力场安装到 GROMACS 数据目录 |
+| `../05_analysis/scripts/interchain.py` | **链间接触**：Cα–Cα < 0.8 nm 的接触对数、接触链数、最大连通簇 |
 | `gui/theme.py` | 界面样式 |
 | `mockup.html` | 网页版设计稿（含 ⓘ 交互演示）——由 `make_mockup.py` 从 `schema.py` 生成 |
 | `make_mockup.py` | **生成设计稿**：参数区/ⓘ 文案/压强条件表/原子对表/工期预估全部取自 `schema.py`，改完 schema 重跑一次即可，稿子不会与真机脱节 |
-| `参数生效性核查报告.md` | **参数有没有摆设**的逐项证据（62 项对照表 + 键级读者清单 + 自查命令） |
+| `参数生效性核查报告.md` | **参数有没有摆设**的逐项证据（91 项对照表 + 键级读者清单 + 自查命令） |
 | `参数与GROMACS对应关系.md` | 每个界面参数对应到哪个 GROMACS/mdp 关键字、哪个分析步骤 |
 | `../tools/audit_params.py` | **参数生效性审计脚本**（三段实证：参数级落点 / config.sh 读者 / JSON 键级读者） |
 | `shots/` | 界面截图 |

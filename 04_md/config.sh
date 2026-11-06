@@ -9,7 +9,7 @@
 #     analysis.json   -> 分析出图（tools/mdanalysis.py / gui.engine）
 #   本文件里只有下面标了【生效】的变量会被脚本读取；
 #   其余变量仅供人工查看，**改了不会改变模拟结果**。要改参数请在界面里改。
-# 生成时间: 2026-11-02 09:22:44
+# 生成时间: 2026-11-06 23:00:41
 # ============================================================
 
 # ---- 体系/EM 指纹（快照；判断重建用的是 run_meta.json 里的同名键）----
@@ -20,7 +20,6 @@ EM_SIG=2272a5f47bc42710
 CONFIG_YAML='/Users/dafei/ITIM2_MD/08_gui/config.yaml'
 
 # ---- 项目 / 序列（快照）----
-PROJECT_NAME='ITIM2_MD'
 SEQ='TVYSEIRKVDP'
 FIRST_RESID=700
 RESUME=1
@@ -41,6 +40,8 @@ ION_CONC=0.15
 ION_PNAME='NA'
 ION_NNAME='CL'
 ION_NEUTRALIZE=1
+
+# ---- 多拷贝体系（真正生效的是 run_meta.json 的 system 段）----
 
 # ---- 能量最小化（快照；EM 参数在 mdp/em.mdp 里）----
 EM_INTEGRATOR='steep'

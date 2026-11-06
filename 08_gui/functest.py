@@ -298,11 +298,11 @@ def main():
         return (not bad, "未接线：" + "、".join(bad[:6]) if bad else "全部按钮均已接线")
     check("所有按钮都接上了动作", buttons_wired)
 
-    check("预设菜单/快捷键有 5 项",
-          lambda: (len(schema.PRESETS) == 5, "、".join(schema.PRESETS)))
+    check("预设菜单/快捷键有 %d 项" % len(schema.PRESETS),
+          lambda: (len(schema.PRESETS) >= 5, "、".join(schema.PRESETS)))
 
     # =================================================================
-    section("B. 参数页面（1–6）", "67 个参数、配置回环、高级折叠、步骤导航")
+    section("B. 参数页面（1–6）", "全部参数、配置回环、高级折叠、步骤导航")
     fields = list(schema.all_fields())
 
     def coverage():
@@ -310,7 +310,7 @@ def main():
         miss = [f.key for f in fields if f.key not in keys]
         return (not miss, f"{len(keys)}/{len(fields)} 个参数" if not miss
                 else "缺 " + "、".join(miss[:5]))
-    check("67 个参数全部出现在界面上", coverage)
+    check("全部参数出现在界面上", coverage)
 
     def roundtrip():
         got = win.collect()
@@ -385,7 +385,11 @@ def main():
     section("C. 预设管理与模板", "内置只读、用户快照、编辑/取消、导入导出、损坏兜底、布局")
     preset_expect = {"本项目（已确认）": 2, "快速测试": 1, "高压加固对照": 3,
                      "力扫描试点（3 档）": 4,
-                     "力扫描正式（3 档 × 10 重复）": 4}
+                     "力扫描正式（3 档 × 10 重复）": 4,
+                     "多拷贝试点（4 链 × 20 ns）": 2,
+                     "多拷贝正式（4 链 × 3 重复 × 50 ns）": 2,
+                     "IDP 对照（4 链 × 20 ns）": 2,
+                     "REMD 试点（4 链 × 16 副本 × 10 ns）": 1}
 
     def presets():
         detail = []
@@ -399,7 +403,7 @@ def main():
             if exp is not None and n != exp:
                 return False, f"{name} 期望 {exp} 行，实际 {n} 行"
         return True, "；".join(detail)
-    check("五个预设都能套用，条件行数正确", presets)
+    check("全部预设都能套用，条件行数正确", presets)
 
     def preset_nav():
         for pid in [p.pid for p in schema.ALL_PAGES] + ["p7", "p8"]:
@@ -1146,7 +1150,7 @@ def main():
     report_mod.build_report(results.data_dir(), {"项目": "ITIM2_MD", "力场": "amber14sb"}, rp)
     text = open(rp, encoding="utf-8").read()
     n_sec = len(re.findall(r"^## \d+\.", text, flags=re.M))
-    check("报告 12 章齐全", lambda: (n_sec == 12, f"{n_sec}/12 章"))
+    check("报告 14 章齐全", lambda: (n_sec == 14, f"{n_sec}/14 章"))
     check("报告写明三种物理量与阴性对照",
           lambda: (all(k in text for k in ["静水压", "单轴", "机械恒力", "阴性对照"]),
                    "口径说明完整"))

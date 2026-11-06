@@ -1,4 +1,4 @@
-; 由 tools/mdconfig.py 于 2026-11-02 09:22:44 按 config.yaml 渲染，请勿手工修改
+; 由 tools/mdconfig.py 于 2026-11-06 23:00:41 按 config.yaml 渲染，请勿手工修改
 integrator          = md
 dt                  = 0.002
 nsteps              = 700000        ; 1.4000000000000004 ns
@@ -27,9 +27,10 @@ ref_t               = 298.15 298.15
 pcoupl              = Parrinello-Rahman
 pcoupltype          = isotropic
 tau_p               = 5.0
-ref_p               = __REFP__      ; 由 run_replica.sh 逐条件替换
+ref_p               = __REFP__      ; 由调度器逐条件替换
 compressibility     = 4.5e-05
 
+nstcalcenergy       = 100
 nstxout-compressed  = 500
 nstenergy           = 2500
 nstlog              = 25000

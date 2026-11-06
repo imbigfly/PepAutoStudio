@@ -44,15 +44,32 @@ def prod_prefix(run_dir_):
     return os.path.join(run_dir_, "prod")
 
 
-def iter_runs(md_dir, slugs=None):
+def temp_tag(t):
+    """REMD 温度目录名：298.15 -> T298p15；380 -> T380。"""
+    return "T" + ("%g" % float(t)).replace(".", "p")
+
+
+def parse_temp_tag(name):
+    """T298p15 -> 298.15；不是温度目录返回 None。"""
+    if not name.startswith("T"):
+        return None
+    try:
+        return float(name[1:].replace("p", "."))
+    except ValueError:
+        return None
+
+
+def iter_runs(md_dir, slugs=None, include_temperature=True):
     """列出所有生产轨迹。
 
-    返回 [{rep, slug, dir, prefix, layout}]，按 (rep, slug) 排序。
+    返回 [{rep, slug, dir, prefix, layout, temp?}]，按 (rep, slug, temp) 排序。
     prefix 是"不带扩展名的文件前缀"：新布局是 <dir>/prod，旧布局是 <dir>/prod_<slug>。
+    REMD 的温度副本位于 rep<N>/<slug>/T<温度>/prod.*，会作为独立轨迹列出。
     """
     out, seen = [], set()
     if not os.path.isdir(md_dir):
         return out
+    exts = (".tpr", ".cpt", ".xtc", ".log", ".done")
     for entry in sorted(os.listdir(md_dir)):
         if entry.startswith(ARCHIVE_PREFIX):
             continue
@@ -68,28 +85,50 @@ def iter_runs(md_dir, slugs=None):
             if not os.path.isdir(d) or sub.startswith(ARCHIVE_PREFIX):
                 continue
             p = os.path.join(d, "prod")
-            if any(os.path.exists(p + ext) for ext in (".tpr", ".cpt", ".xtc", ".log", ".done")):
-                if (rep, sub) not in seen:
-                    seen.add((rep, sub))
+            tdirs = []
+            if include_temperature:
+                for tsub in sorted(os.listdir(d)):
+                    td = os.path.join(d, tsub)
+                    temp = parse_temp_tag(tsub)
+                    if temp is None or not os.path.isdir(td):
+                        continue
+                    tp = os.path.join(td, "prod")
+                    if any(os.path.exists(tp + ext) for ext in exts):
+                        tdirs.append((temp, td, tp))
+            # REMD 一旦有了温度目录，slug 根目录下的 prod.* 就是切换前的旧轨迹；
+            # 不再当成独立轨迹参与分析/报告，避免同一条件被算两遍。
+            if any(os.path.exists(p + ext) for ext in exts) and not tdirs:
+                if (rep, sub, None) not in seen:
+                    seen.add((rep, sub, None))
                     out.append({"rep": rep, "slug": sub, "dir": d,
-                                "prefix": p, "layout": "nested"})
+                                "prefix": p, "layout": "nested", "temp": None})
+            for temp, td, tp in tdirs:
+                if (rep, sub, temp) in seen:
+                    continue
+                seen.add((rep, sub, temp))
+                out.append({"rep": rep, "slug": sub, "dir": td,
+                            "prefix": tp, "layout": "remd",
+                            "temp": temp})
         # ---- 旧布局：rep<N>/prod_<slug>.* ----
         for tpr in sorted(glob.glob(os.path.join(base, "prod_*.tpr"))):
             slug = os.path.basename(tpr)[len("prod_"):-len(".tpr")]
-            if (rep, slug) in seen:
+            if (rep, slug, None) in seen:
                 continue
-            seen.add((rep, slug))
+            seen.add((rep, slug, None))
             out.append({"rep": rep, "slug": slug, "dir": base,
                         "prefix": os.path.join(base, "prod_" + slug),
-                        "layout": "legacy"})
+                        "layout": "legacy", "temp": None})
     if slugs:
         out = [r for r in out if r["slug"] in set(slugs)]
     return out
 
 
 def tag_of(run):
-    """05_analysis/data 里用的标签，例如 rep1_p1。新旧布局一致。"""
-    return "rep%d_%s" % (run["rep"], run["slug"])
+    """05_analysis/data 里用的标签，例如 rep1_p1 / rep1_p1_T298p15。"""
+    tag = "rep%d_%s" % (run["rep"], run["slug"])
+    if run.get("temp") is not None:
+        tag += "_" + temp_tag(run["temp"])
+    return tag
 
 
 def find_rep_dirs(md_dir):

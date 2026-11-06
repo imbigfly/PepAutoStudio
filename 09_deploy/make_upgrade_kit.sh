@@ -61,7 +61,7 @@ tar $TAR_XATTR -cf - -C "$ROOT" \
   --exclude='08_gui/_test_run' \
   --exclude='08_gui/_test_config.yaml' \
   --exclude='08_gui/_backup' \
-  tools 08_gui 09_deploy 05_analysis/scripts 01_setup/install_extras.sh 04_md/finalize.sh \
+  tools 08_gui 09_deploy 05_analysis/scripts 01_setup/install_extras.sh 01_setup/install_forcefields.sh 04_md/finalize.sh \
   | tar -xf - -C "$PAYLOAD"
 
 echo "· 1b/4 放入离线依赖 wheel（Excel / pdb2pqr）…"
@@ -80,7 +80,7 @@ fi
 echo "· 2/4 放入升级入口脚本…"
 cp "$HERE/upgrade.sh" "$PKG/upgrade.sh"
 cp "$HERE/upgrade.command" "$PKG/升级.command"
-chmod +x "$PKG/upgrade.sh" "$PKG/升级.command" "$PAYLOAD/01_setup/install_extras.sh" 2>/dev/null || true
+chmod +x "$PKG/upgrade.sh" "$PKG/升级.command" "$PAYLOAD/01_setup/install_extras.sh" "$PAYLOAD/01_setup/install_forcefields.sh" 2>/dev/null || true
 
 # PowerShell 5.1 需要 UTF-8 BOM；中文说明用 CRLF 方便记事本。
 to_crlf() { awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$1"; }

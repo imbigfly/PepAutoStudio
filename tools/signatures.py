@@ -49,14 +49,27 @@ def _structure_sig(e):
 
 
 def system_signature(e):
-    """体系指纹：结构来源 / 序列 / 力场 / 水模型 / 端基 / 盒子 / 离子。"""
-    return _sig({"structure": _structure_sig(e),
-                 "seq": e["seq"]["sequence"], "first": e["seq"]["first_resid"],
-                 "ff": e["forcefield"]["ff"], "water": e["forcefield"]["water"],
-                 "termini": e["forcefield"]["termini"], "ignh": e["forcefield"]["ignh"],
-                 "box": [e["box"]["type"], e["box"]["distance"], e["box"]["center"]],
-                 "ions": [e["ions"]["conc"], e["ions"]["pname"], e["ions"]["nname"],
-                          e["ions"]["neutralize"]]})
+    """体系指纹：结构来源 / 序列 / 力场 / 水模型 / 端基 / 盒子 / 离子 / 多拷贝。
+
+    只有 N>1 时才把 system.* 纳入指纹：这样旧单链工程的指纹保持不变，
+    升级到 v1.6 不会因为多了默认字段而误判“体系变了”并归档已有轨迹。
+    """
+    sys_cfg = e.get("system") or {}
+    data = {"structure": _structure_sig(e),
+            "seq": e["seq"]["sequence"], "first": e["seq"]["first_resid"],
+            "ff": e["forcefield"]["ff"], "water": e["forcefield"]["water"],
+            "termini": e["forcefield"]["termini"], "ignh": e["forcefield"]["ignh"],
+            "box": [e["box"]["type"], e["box"]["distance"], e["box"]["center"]],
+            "ions": [e["ions"]["conc"], e["ions"]["pname"], e["ions"]["nname"],
+                     e["ions"]["neutralize"]]}
+    if int(sys_cfg.get("copies", 1) or 1) > 1:
+        data["system"] = [int(sys_cfg.get("copies", 1) or 1),
+                          str(sys_cfg.get("arrangement") or "random"),
+                          int(sys_cfg.get("assembly_seed", 2026) or 2026),
+                          float(sys_cfg.get("min_sep_nm", 0.45) or 0.45),
+                          float(sys_cfg.get("sheet_spacing_nm", 0.48) or 0.48),
+                          float(sys_cfg.get("target_conc_mM", 0.0) or 0.0)]
+    return _sig(data)
 
 
 def em_signature(e):

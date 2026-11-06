@@ -1,5 +1,5 @@
 {
-  "schema": 2,
+  "schema": 3,
   "project_name": "ITIM2_MD",
   "sequence": "TVYSEIRKVDP",
   "first_resid": 700,
@@ -20,6 +20,27 @@
     "nname": "CL",
     "neutralize": true
   },
+  "system": {
+    "copies": 1,
+    "arrangement": "random",
+    "target_conc_mM": 0.0,
+    "assembly_seed": 2026,
+    "min_sep_nm": 0.45,
+    "sheet_spacing_nm": 0.48
+  },
+  "remd": {
+    "enabled": false,
+    "replicas": 16,
+    "tmin": 298.15,
+    "tmax": 380.0,
+    "ladder": "geometric",
+    "exchange_ps": 2.0,
+    "ensemble": "NVT",
+    "equil_nvt_ps": 50.0,
+    "equil_npt_ps": 50.0,
+    "ntomp": 0,
+    "concurrent": 1
+  },
   "temperature_K": 298.15,
   "resume": 1,
   "replicas": 1,
@@ -28,6 +49,7 @@
   "prod_ns": 1.4000000000000004,
   "dt_ps": 0.002,
   "n_tasks": 1,
+  "n_trajectories": 1,
   "system_sig": "b1f5a0c223674ecf",
   "em_sig": "2272a5f47bc42710",
   "seed_base": 42,
@@ -54,7 +76,7 @@
       "display": "静水压 1 bar"
     }
   ],
-  "condition_schema": 2,
+  "condition_schema": 3,
   "structure": {
     "source": "alphafold",
     "path": "02_structure/ITIM2_from_AF.pdb",
@@ -67,6 +89,7 @@
     "metadata_path": "",
     "notes": ""
   },
+  "beta_mode": "E",
   "force_scan": false,
   "structure_record": {
     "source_type": "alphafold",
@@ -96,7 +119,7 @@
       "S": 0.0,
       "C": 100.0
     },
-    "notes": "",
-    "prepared_at": "2026-11-01 20:41:35"
+    "notes": "几何检查通过（11 残基 / 1 链）",
+    "prepared_at": "2026-11-05 23:42:33"
   }
 }

@@ -326,6 +326,29 @@ def prepare_structure(root: str, engine: dict, force: bool = False, log=print):
     if actual_n != len(seq):
         raise StructureSourceError("选中 %d 个残基，但配置序列有 %d 个" % (actual_n, len(seq)))
     _write_normalized_pdb(traj, out, first)
+
+    # 几何合法性检查：拦住“只有主链 4 原子/键长离谱”的生成式结构。
+    # 这一步发生在 pdb2gmx 之前，避免跑到一半才崩，也避免拿假结构出假结果。
+    try:
+        import structure_validate
+        geo = structure_validate.validate_traj(traj)
+        with open(os.path.join(root, "02_structure", "geometry_check.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump(geo, f, ensure_ascii=False, indent=2)
+        if not geo.get("ok"):
+            raise StructureSourceError(
+                "结构几何检查未通过，已停止（不会用这个文件跑模拟）：\n- "
+                + "\n- ".join((geo.get("errors") or [])[:8])
+                + ("\n- …共 %d 项问题" % len(geo.get("errors") or [])
+                   if len(geo.get("errors") or []) > 8 else "")
+                + "\n请提供含全部侧链重原子、键长合理的同序列结构。")
+        notes.append("几何检查通过（%d 残基 / %d 链）"
+                     % (geo.get("n_residues") or 0, geo.get("n_chains") or 0))
+    except StructureSourceError:
+        raise
+    except Exception as ex:
+        notes.append("几何检查跳过：%s" % ex)
+
     # 重新读取标准化后的结构，避免 pLDDT/DSSP 受原子切片前后的状态影响。
     norm = _load_traj(out)
     if source_type == "extended":

@@ -45,6 +45,7 @@ INCLUDE=(
   00_docs
   01_setup/install.sh
   01_setup/install_extras.sh
+  01_setup/install_forcefields.sh
   01_setup/environment.txt
   02_structure
   03_system

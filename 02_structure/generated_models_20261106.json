@@ -1,0 +1,47 @@
+{
+  "generated_at": "2026-11-06",
+  "tool": "PeptideBuilder 1.1.0",
+  "note": "计算理想化模型，不是实验结构；用标准主链二面角生成，未针对 CD 百分比反推。",
+  "alpha_helix": {
+    "path": "02_structure/TVYSEIRKVDP_alpha_helix.pdb",
+    "sha256": "db719969974b09e404d0381cc4c539d75622668ca2aaeda004b4cf06b9406c02",
+    "atoms": 91,
+    "residues": 11,
+    "dssp": " HHHHHHHH  ",
+    "rg_A": 6.16,
+    "geometry_ok": true,
+    "geometry_errors": [],
+    "params": {
+      "phi_deg": -57.0,
+      "psi_deg": -47.0,
+      "em_steps": 216
+    }
+  },
+  "beta_hairpin": {
+    "path": "02_structure/TVYSEIRKVDP_beta_hairpin.pdb",
+    "sha256": "d41e0c71b9028217b58cd29c56ebbf3db22b53995f50d90cc0e7ac61183a5432",
+    "atoms": 91,
+    "residues": 11,
+    "dssp": "   EETTEE  ",
+    "rg_A": 6.95,
+    "geometry_ok": true,
+    "geometry_errors": [],
+    "params": {
+      "strand_phi_deg": -120.0,
+      "strand_psi_deg": 130.0,
+      "turn_residues": "6-7",
+      "turn_type": "I'",
+      "turn_phi_psi_deg": [
+        [
+          60.0,
+          30.0
+        ],
+        [
+          90.0,
+          0.0
+        ]
+      ],
+      "em_steps": 503
+    }
+  }
+}

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-11-01 17:55:02",
+  "generated_at": "2026-11-06 12:19:06",
   "project": "ITIM2_MD",
   "sequence": "TVYSEIRKVDP",
   "first_resid": 700,
@@ -49,11 +49,11 @@
       "status": "ready",
       "purpose": "检验真实预测构象是否保持无序，以及是否与 pLDDT 约 36 的判断一致。",
       "plddt": {
-        "mean": 36.655,
+        "mean": 36.65454545454545,
         "min": 32.72,
         "max": 40.44,
         "n_ca": 11,
-        "source": "PDB B-factor（AlphaFold pLDDT 候选）"
+        "source": "AlphaFold pLDDT（B-factor）"
       },
       "sha256": "b803a633ff68ca84ae8273baa9f1cfd8408b5642217e6c14520c4423434a4b38",
       "config": {
@@ -81,13 +81,29 @@
       "id": "alpha_helix",
       "label": "同序列 α-螺旋对照",
       "source_type": "upload",
-      "path": "/Users/dafei/ITIM2_MD/02_structure/ITIM2_alpha_helix.pdb",
+      "path": "/Users/dafei/ITIM2_MD/02_structure/TVYSEIRKVDP_alpha_helix.pdb",
       "chain": "A",
       "role": "diagnostic",
-      "status": "needs_input",
+      "status": "ready",
       "purpose": "检验一种非天然但有序的起始构象能否维持；用于区分“采样不足”与“β 本身不稳定”。",
-      "needs": "需要用户/建模人员提供与 TVYSEIRKVDP 完全一致、几何合理、未针对 CD 百分比反推的同序列结构。",
-      "sha256": "",
+      "needs": "",
+      "geometry_check": {
+        "ok": true,
+        "n_residues": 11,
+        "n_chains": 1
+      },
+      "geometry_errors": [],
+      "initial_dssp": {
+        "H": 72.727,
+        "G": 0.0,
+        "I": 0.0,
+        "E": 0.0,
+        "B": 0.0,
+        "T": 0.0,
+        "S": 0.0,
+        "C": 27.273
+      },
+      "sha256": "db719969974b09e404d0381cc4c539d75622668ca2aaeda004b4cf06b9406c02",
       "config": {
         "prod.time": 100.0,
         "run.replicas": 3,
@@ -95,7 +111,7 @@
         "ana.discard_ns": 10.0,
         "ana.stride": 10,
         "structure.source": "上传 PDB/CIF",
-        "structure.path": "",
+        "structure.path": "/Users/dafei/ITIM2_MD/02_structure/TVYSEIRKVDP_alpha_helix.pdb",
         "structure.chain": "A",
         "structure.role": "diagnostic"
       },
@@ -113,13 +129,29 @@
       "id": "beta_hairpin",
       "label": "同序列 β-发夹对照",
       "source_type": "upload",
-      "path": "/Users/dafei/ITIM2_MD/02_structure/ITIM2_beta_hairpin.pdb",
+      "path": "/Users/dafei/ITIM2_MD/02_structure/TVYSEIRKVDP_beta_hairpin.pdb",
       "chain": "A",
       "role": "diagnostic",
-      "status": "needs_input",
+      "status": "ready",
       "purpose": "只检验 β 起始构象是否更容易保持；不能把结果解释成实验样品含 16.7%/28% β。",
-      "needs": "需要用户/建模人员提供与 TVYSEIRKVDP 完全一致、几何合理、未针对 CD 百分比反推的同序列结构。",
-      "sha256": "",
+      "needs": "",
+      "geometry_check": {
+        "ok": true,
+        "n_residues": 11,
+        "n_chains": 1
+      },
+      "geometry_errors": [],
+      "initial_dssp": {
+        "H": 0.0,
+        "G": 0.0,
+        "I": 0.0,
+        "E": 36.364,
+        "B": 0.0,
+        "T": 18.182,
+        "S": 0.0,
+        "C": 45.455
+      },
+      "sha256": "d41e0c71b9028217b58cd29c56ebbf3db22b53995f50d90cc0e7ac61183a5432",
       "config": {
         "prod.time": 100.0,
         "run.replicas": 3,
@@ -127,7 +159,7 @@
         "ana.discard_ns": 10.0,
         "ana.stride": 10,
         "structure.source": "上传 PDB/CIF",
-        "structure.path": "",
+        "structure.path": "/Users/dafei/ITIM2_MD/02_structure/TVYSEIRKVDP_beta_hairpin.pdb",
         "structure.chain": "A",
         "structure.role": "diagnostic"
       },
@@ -142,8 +174,8 @@
       ]
     }
   ],
-  "ready_arms": 2,
-  "needs_input_arms": 2,
+  "ready_arms": 4,
+  "needs_input_arms": 0,
   "decision_rules": [
     "所有起始结构都保持卷曲/无序：优先考虑力场、采样时间或内在无序，而不是 CD 与 DSSP 的数值差。",
     "β-发夹能维持 β，直链/AlphaFold 不能：初始构象是关键因素。",

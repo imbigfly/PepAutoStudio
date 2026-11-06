@@ -133,7 +133,9 @@ def _series_mean(path: str, column_candidates: List[str]):
 
 def tag_metrics(data_dir: str, tag: str) -> Dict[str, Optional[float]]:
     m = {}
-    m["y702_sasa_A2"] = _series_mean(os.path.join(data_dir, tag + "_sasa_perres.csv"), ["Y702"])
+    m["y702_sasa_A2"] = _series_mean(
+        os.path.join(data_dir, tag + "_sasa_perres.csv"),
+        ["Y702_mean", "Y702"])
     m["rmsd_A"] = _series_mean(os.path.join(data_dir, tag + "_rmsd.csv"), ["rmsd_A"])
     m["rg_A"] = _series_mean(os.path.join(data_dir, tag + "_rg.csv"), ["rg_A"])
     df = _read_csv(os.path.join(data_dir, tag + "_dssp_summary.csv"))
@@ -154,29 +156,56 @@ def build_replicate_statistics(data_dir: str, run_meta: Dict) -> Dict:
     import re
     conds = {c.get("slug"): c for c in (run_meta.get("conditions") or [])}
     by_slug: Dict[str, List[Dict]] = {}
+    has_temperature = False
+    remd_on = bool((run_meta.get("remd") or {}).get("enabled"))
     for p in glob.glob(os.path.join(data_dir, "rep*_dssp_summary.csv")):
         tag = os.path.basename(p)[:-len("_dssp_summary.csv")]
         mt = re.match(r"^rep(\d+)_(.+)$", tag)
         if not mt:
             continue
-        rep, slug = int(mt.group(1)), mt.group(2)
+        rep, raw_slug = int(mt.group(1)), mt.group(2)
+        temp = None
+        slug = raw_slug
+        mt_temp = re.search(r"_T(\d+p?\d*)$", raw_slug)
+        if mt_temp:
+            slug = raw_slug[:mt_temp.start()]
+            try:
+                temp = float(mt_temp.group(1).replace("p", "."))
+            except ValueError:
+                temp = None
         if slug not in conds:
             continue
+        # REMD 批次只统计温度副本；旧的非 REMD 分析不混进来。
+        if remd_on and temp is None:
+            continue
+        group_key = raw_slug if temp is not None else slug
         met = tag_metrics(data_dir, tag)
-        met.update({"tag": tag, "rep": rep, "slug": slug})
-        by_slug.setdefault(slug, []).append(met)
+        met.update({"tag": tag, "rep": rep, "slug": slug,
+                    "temperature_K": temp})
+        by_slug.setdefault(group_key, []).append(met)
+        if temp is not None:
+            has_temperature = True
     out = {"schema": 1, "conditions": {}, "n_conditions": len(by_slug)}
-    for slug, rows in sorted(by_slug.items()):
+    if has_temperature:
+        out["remd_note"] = ("温度副本不是独立重复；下表按温度分别汇总，"
+                            "不跨温度计算 95% CI / p 值。")
+    for slug_key, rows in sorted(by_slug.items()):
         rows.sort(key=lambda r: r["rep"])
-        cond = conds.get(slug) or {}
-        item = {"tag": cond.get("tag") or slug, "display": cond.get("display") or "",
-                "n_reps": len(rows), "replicates": rows, "metrics": {}}
+        cond = conds.get(rows[0].get("slug")) or {}
+        temp = rows[0].get("temperature_K")
+        label = cond.get("tag") or rows[0].get("slug") or slug_key
+        if temp is not None:
+            label = "%s @ %g K" % (label, temp)
+        item = {"tag": label, "display": cond.get("display") or "",
+                "n_reps": len(rows), "replicates": rows,
+                "temperature_K": temp, "metrics": {}}
         for key in ("y702_sasa_A2", "rmsd_A", "rg_A", "helix_pct", "beta_pct", "coil_pct"):
             vals = [r.get(key) for r in rows if r.get(key) is not None]
             item["metrics"][key] = summarize_values(vals)
-        out["conditions"][slug] = item
+        out["conditions"][slug_key] = item
     # 与 0 pN / 常压基准的差值；只有双方均 ≥3 重复时才给 CI
-    if out["conditions"]:
+    # REMD 温度之间不是独立条件，不做跨温度差值。
+    if out["conditions"] and not has_temperature:
         def _baseline_rank(slug):
             c = conds.get(slug) or {}
             kind = str(c.get("kind") or "hydrostatic")

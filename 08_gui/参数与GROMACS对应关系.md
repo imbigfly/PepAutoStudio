@@ -213,3 +213,50 @@ cd 08_gui && ./run_engine.sh config.yaml --dry-run
 ---
 
 *文档日期：2026-10-10*
+
+---
+
+## 6. v1.6 多拷贝（2026-11 补记）
+
+| 界面名称 | 参数键 | 真实落点 |
+|---|---|---|
+| 肽链拷贝数 N | `system.copies` | `03_system/topol.top` 的 `[molecules] Protein_chain_A N` + `03_system/complex.gro`（原子顺序 = 单体 × N） |
+| 装配方式 | `system.arrangement` | `tools/assemble_copies.py`：随机旋转/平移，或平行/反平行片层 |
+| 目标浓度 | `system.target_conc_mM` | 0 = 按边界距离定盒；>0 = `V = 1660.539·N/c` 反推盒子 |
+| 装配随机种子 | `system.assembly_seed` | 随机旋转/位置的 RNG 种子；写入 `02_structure/complex.json` |
+| 链间最小间距 | `system.min_sep_nm` | 装配的重原子最小间距检查（周期性最小镜像） |
+| 片层间距 | `system.sheet_spacing_nm` | 片层模式相邻链间距；实际间距写入 `complex.json` |
+| β 含量口径 | `ana.beta_mode` | `analyze.py --beta-mode E|B+E`；`B+E` 把 DSSP 的 B(β-桥) 并入 β |
+
+> 多拷贝没有新增 GROMACS 关键字：拓扑仍是单体 `pdb2gmx` 的产物，只是 `[molecules]` 计数改成 N；
+> `genion -neutral` 中和的是 N 倍总电荷，`Protein` 组仍包含全部链。
+
+## 7. v1.7 REMD（2026-11 补记）
+
+| 界面名称 | 参数键 | 真实落点 |
+|---|---|---|
+| 启用 REMD | `remd.enabled` | `mdruns.dispatch` 进入 REMD 分支；nompi 构建直接拒绝 |
+| 温度副本数 | `remd.replicas` | `mpirun -np N` 的 rank 数；每个 rank 一个 `-multidir` 目录 |
+| 最低/最高温度 | `remd.tmin` / `remd.tmax` | 逐温度 `ref_t = T T`、`gen_temp = T` |
+| 温度分布 | `remd.ladder` | `tools/remd.temperature_ladder()` 生成几何/线性阶梯 |
+| 交换间隔 | `remd.exchange_ps` | `-replex = exchange_ps / dt`（必须能被 `nstcalcenergy=100` 整除） |
+| 系综 | `remd.ensemble` | NVT → `pcoupl = no`；NPT → 所有副本同压 |
+| 逐温度 NVT/NPT | `remd.equil_nvt_ps` / `remd.equil_npt_ps` | 每个 `T*/nvt.mdp`、`T*/npt.mdp` 的 `nsteps` |
+| 每副本线程 | `remd.ntomp` | `mdrun -ntomp`（每个 MPI rank） |
+| 同时运行组数 | `remd.concurrent` | 调度器信号量；组内副本已并行 |
+
+> 关键坑：`-nex` 是“随机交换次数”，不是交换间隔；本实现只用 `-replex`，默认邻居交换。
+> 交换接受率从日志末尾的 `Empirical Transition Matrix` 计算：`1 − 平均对角`。
+
+---
+
+## 8. IDP 力场与 TIP4P-D（2026-11-06 补记）
+
+| 界面名称 | 参数键 | 真实落点 |
+|---|---|---|
+| 蛋白力场 | `ff.forcefield = AMBER99SB-ILDN-IDP` | `amber99sb-ildn-idp.ff`（amber99sb-ildn 副本 + `tip4p-d.itp` + `OW_tip4pd` 原子类型） |
+| 水模型 | `ff.water = TIP4P-D` | `pdb2gmx -water tip4p` 先生成拓扑，再把 include 替换成 `tip4p-d.itp`；`solvate -cs tip4p.gro` |
+| 力场安装 | — | `01_setup/install_forcefields.sh` 复制到 `01_setup/envs/md/share/gromacs/top/amber99sb-ildn-idp.ff` |
+
+> GROMACS 的 `-water` 允许值是编译时写死的，不认 `tip4p-d`；所以不能用 `-water tip4p-d`，
+> 必须走“tip4p 生成 + include 替换”。TIP4P-D 参数：q(H)=+0.58、q(M)=-1.16、σ=0.31589 nm、ε=0.7749 kJ/mol。

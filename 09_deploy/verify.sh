@@ -151,6 +151,10 @@ NEED=("00_docs" "02_structure" "03_system" "04_md" "05_analysis" "06_figures" \
       "tools/mdconfig.py" "tools/mdstatus.py" "tools/mdanalysis.py" "tools/mdreport.py" \
       "tools/build_system.py" "tools/audit_params.py" "tools/gmxpick.py" \
       "tools/mdlayout.py" "tools/mdruns.py" "tools/mdplatform/__init__.py" \
+      "tools/assemble_copies.py" "tools/remd.py" "tools/signatures.py" \
+      "tools/structure_validate.py" "01_setup/install_forcefields.sh" \
+      "tools/forcefields/amber99sb-ildn-idp.ff/tip4p-d.itp" \
+      "05_analysis/scripts/interchain.py" \
       "tools/mdplatform/gmx.py" "tools/mdplatform/procman.py" "tools/mdplatform/procsig.py" \
       "04_md/_pyenv.sh" "04_md/launch.sh" "04_md/run_replica.sh" "04_md/daemon.sh" "04_md/finalize.sh" \
       "04_md/status.sh" "04_md/pause.sh" "04_md/resume.sh" "04_md/stop.sh" \

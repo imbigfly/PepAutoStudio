@@ -73,7 +73,12 @@ def env_for(root):
     """
     e = dict(os.environ)
     e["MAMBA_ROOT_PREFIX"] = os.path.join(root, "01_setup", "mamba")
-    return gmxpick.env_with_gmx(root, e)
+    e = gmxpick.env_with_gmx(root, e)
+    fflib = os.path.join(root, "tools", "forcefields")
+    if os.path.isdir(fflib):
+        old = e.get("GMXLIB")
+        e["GMXLIB"] = fflib + ((":" + old) if old else "")
+    return e
 
 
 def gmx(root):
@@ -108,6 +113,16 @@ def datadir(root):
     d = os.path.join(root, "05_analysis", "data")
     os.makedirs(d, exist_ok=True)
     return d
+
+
+def load_system_meta(root):
+    """读取 03_system/system_meta.json；旧工程没有这个文件时返回空 dict。"""
+    p = os.path.join(root, "03_system", "system_meta.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
 
 
 def cleanup_backups(d):
@@ -145,6 +160,8 @@ def strip_protein(root, run, force=False, log=print):
 ANALYSIS_SUFFIXES = ["_rmsd.csv", "_rmsf.csv", "_rg.csv", "_sasa_total.csv",
                       "_sasa_perres.csv", "_distances.csv", "_dssp_summary.csv",
                       "_dssp_perframe.csv", "_meta.json",
+                      "_chains_summary.csv", "_interchain_contacts.csv",
+                      "_interchain_summary.csv", "_beta_summary.csv",
                       "_hbond_perframe.csv", "_hbond_pairs.csv", "_hbond_perres.csv",
                       "_hbond_meta.json", "_saltbridge_perframe.csv",
                       "_saltbridge_pairs.csv", "_saltbridge_meta.json",
@@ -182,6 +199,10 @@ def run_analyze(root, run, pep, acfg, force=False, log=print):
     pairs = acfg.get("pairs") or []
     cond = load_conditions(root).get(run["slug"], {})
     force_pn = cond.get("force_pN") if cond.get("kind") == "constant_force" else None
+    sys_meta = load_system_meta(root)
+    copies = max(int(sys_meta.get("copies", 1) or 1), 1)
+    residues_per_copy = int(sys_meta.get("residues_per_copy", 0) or 0)
+    beta_mode = str(acfg.get("beta_mode", "E") or "E")
     want = {"items": sorted(items), "stride": int(acfg["stride"]),
             "discard_ns": float(acfg["discard_ns"]), "ss_method": ss,
             "pairs": [str(p.get("name", "")) for p in pairs],
@@ -190,6 +211,8 @@ def run_analyze(root, run, pep, acfg, force=False, log=print):
             "cluster": bool(acfg.get("cluster", True)),
             "electrostatics": bool(acfg.get("electrostatics", True)),
             "apbs_frames": int(acfg.get("apbs_frames", 0) or 0),
+            "copies": copies, "residues_per_copy": residues_per_copy,
+            "beta_mode": beta_mode,
             "force_pN": force_pn}
     meta_p = prefix + "_meta.json"
     if os.path.exists(meta_p) and not force:
@@ -204,13 +227,22 @@ def run_analyze(root, run, pep, acfg, force=False, log=print):
             pass
 
     script = os.path.join(root, "05_analysis", "scripts", "analyze.py")
-    top = os.path.join(root, "03_system", "pep.gro")
+    # 多拷贝必须用“纯蛋白参考结构”做拓扑；旧工程/单体回退到 pep.gro。
+    top_ref = os.path.join(root, "03_system", "protein_ref.pdb")
+    top = top_ref if os.path.exists(top_ref) else os.path.join(
+        root, "03_system", "pep.gro")
     purge_outputs(prefix, log=log)
-    log(f"[analyze] {run['tag']} 计算 {'、'.join(items)} ...")
+    log(f"[analyze] {run['tag']} 计算 {'、'.join(items)} ..."
+        + (f"（{copies} 条链）" if copies > 1 else ""))
     cmd = mamba(root, "python", script, "--top", top, "--trj", pep,
                 "--out", prefix, "--discard-ns", str(acfg["discard_ns"]),
                 "--stride", str(acfg["stride"]), "--ss-method", ss,
-                "--items", ",".join(items))
+                "--items", ",".join(items),
+                "--copies", str(copies),
+                "--beta-mode", beta_mode,
+                "--tag", run["tag"])
+    if residues_per_copy > 0:
+        cmd += ["--residues-per-copy", str(residues_per_copy)]
     if pairs:
         cmd += ["--pairs-json", json.dumps(pairs, ensure_ascii=False)]
     for k, flag in (("hbond", "--hbond"), ("saltbridge", "--saltbridge"),
@@ -220,9 +252,7 @@ def run_analyze(root, run, pep, acfg, force=False, log=print):
     if int(acfg.get("apbs_frames", 0) or 0) > 0:
         cmd += ["--apbs-frames", str(int(acfg.get("apbs_frames")))]
     if force_pn is not None:
-        cmd += ["--force-pn", str(force_pn), "--tag", run["tag"]]
-    elif acfg.get("cluster", True):
-        cmd += ["--tag", run["tag"]]
+        cmd += ["--force-pn", str(force_pn)]
     p = subprocess.run(cmd, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", env=env_for(root))
     tail = [l for l in p.stdout.splitlines() if l.strip()][-16:]

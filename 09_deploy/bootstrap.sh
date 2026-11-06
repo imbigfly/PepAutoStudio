@@ -284,4 +284,11 @@ if [ -x "$SETUP/install_extras.sh" ]; then
   bash "$SETUP/install_extras.sh" || echo "  ! 可选依赖未完全就绪（不影响主流程）"
 fi
 
+# 项目自带 IDP 力场（amber99sb-ildn + TIP4P-D）
+if [ -f "$SETUP/install_forcefields.sh" ]; then
+  echo
+  echo "· 安装 IDP 力场（amber99sb-ildn + TIP4P-D）…"
+  bash "$SETUP/install_forcefields.sh" || echo "  ! IDP 力场安装失败（不影响默认 amber14sb 流程）"
+fi
+
 exec bash "$HERE/verify.sh"

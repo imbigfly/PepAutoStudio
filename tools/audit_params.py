@@ -115,6 +115,24 @@ META_READ = {
     "system_sig": "tools/mdruns.py:390", "em_sig": "tools/mdruns.py:391",
     "runtime": "tools/mdstatus.py:310 · tools/mdplatform.load_profile",
     "conditions": "tools/mdruns.py:151", "prod_ns": "tools/mdstatus.py:203",
+    "project_name": "tools/mdruns.py:178 · run banner",
+    "remd.enabled": "tools/mdruns.py dispatch · run_remd_group",
+    "remd.replicas": "tools/mdruns.py dispatch · run_remd_group",
+    "remd.tmin": "tools/mdruns.py run_remd_group",
+    "remd.tmax": "tools/mdruns.py run_remd_group",
+    "remd.ladder": "tools/mdruns.py run_remd_group",
+    "remd.exchange_ps": "tools/mdruns.py run_remd_group",
+    "remd.ensemble": "tools/mdconfig.py render_mdp",
+    "remd.equil_nvt_ps": "tools/mdruns.py run_remd_group",
+    "remd.equil_npt_ps": "tools/mdruns.py run_remd_group",
+    "remd.ntomp": "tools/mdruns.py dispatch",
+    "remd.concurrent": "tools/mdruns.py dispatch",
+    "system.copies": "tools/build_system.py apply_copies",
+    "system.arrangement": "tools/build_system.py apply_copies",
+    "system.target_conc_mM": "tools/build_system.py apply_copies",
+    "system.assembly_seed": "tools/build_system.py apply_copies",
+    "system.min_sep_nm": "tools/build_system.py apply_copies",
+    "system.sheet_spacing_nm": "tools/build_system.py apply_copies",
 }
 # analysis.json 的全部键都由 tools/mdanalysis.py 读
 ANA_READ = "tools/mdanalysis.py"
@@ -124,12 +142,36 @@ ANA_READ = "tools/mdanalysis.py"
 PARAM_READ = {
     "project.name": (
         "分析报告标题/文件名 · 结构图图题 · 调度日志横幅",
-        [("08_gui/gui/main_window.py", '"project"]["name"'),
+        [("08_gui/gui/main_window.py", "project.name"),
          ("08_gui/gui/engine.py", "self.proj"),
          ("tools/mdruns.py", "project_name")]),
     "project.resume": (
         "tools/mdruns.py 关闭时丢弃 .cpt/.done，本段从头重跑",
         [("tools/mdruns.py", "getattr(ctx, \"resume\"")]),
+    "run.label": (
+        "实验批次标签：用于新建批次/归档命名",
+        [("08_gui/gui/main_window.py", "run.label")]),
+    "cd.enabled": (
+        "CD 实验数据登记开关：决定是否把 CD 口径写入 run_meta/报告",
+        [("08_gui/gui/config_io.py", '"enabled": bool(g("cd.enabled"')]),
+    "cd.notes": (
+        "CD 备注：原样进入实验口径表",
+        [("08_gui/gui/config_io.py", '"notes": str(g("cd.notes"')]),
+    "system.arrangement": (
+        "多拷贝装配方式：随机/平行/反平行片层",
+        [("tools/build_system.py", 'get("arrangement"')]),
+    "system.target_conc_mM": (
+        "按目标浓度反推盒子；0=按边界距离",
+        [("tools/build_system.py", 'get("target_conc_mM"')]),
+    "system.assembly_seed": (
+        "装配随机种子：固定后可复现同一套摆放",
+        [("tools/build_system.py", 'get("assembly_seed"')]),
+    "system.min_sep_nm": (
+        "链间最小重原子间距",
+        [("tools/build_system.py", 'get("min_sep_nm"')]),
+    "system.sheet_spacing_nm": (
+        "片层模式相邻链间距",
+        [("tools/build_system.py", 'get("sheet_spacing_nm"')]),
 }
 # 锁定项（只读展示，不参与运行）——不算摆设
 LOCKED_OK = {"project.workdir": "锁定为自动值（= 本项目文件夹），只读展示，不参与运行"}
@@ -350,8 +392,11 @@ def consume_audit():
 
 # run_meta.json / analysis.json 里允许"没有读者"的键：纯派生元信息，
 # 不对应任何界面参数（第 1 段逐项表已证明没有参数只落在这些键上）。
-META_INFO_OK = {"schema", "config_yaml", "n_tasks", "nvt_ps", "npt_ps"}
-ANA_INFO_OK = set()
+META_INFO_OK = {"schema", "config_yaml", "n_tasks", "nvt_ps", "npt_ps",
+                "n_trajectories", "condition_schema", "force_scan",
+                "structure_record.n_residues", "structure_record.missing_residues",
+                "structure_record.coordinate_remap", "structure_record.protonation"}
+ANA_INFO_OK = {"force_scan"}
 # runtime.* 的消费者不是"按名取值"，而是 tools/mdplatform/__init__.py 的 keep 白名单
 RUNTIME_KEEP = ("gmx_path", "device", "gpu_id", "mdrun_flags", "ntomp", "parallel")
 RUNTIME_READER = "tools/mdplatform/__init__.py:161 load_profile() keep 白名单"
