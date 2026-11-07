@@ -85,6 +85,16 @@ Info "安装 PySide6 / psutil（pip）…"
 & "$envDir\python.exe" -m pip install -q -i https://pypi.tuna.tsinghua.edu.cn/simple PySide6 psutil
 if ($LASTEXITCODE -ne 0) { Fail "PySide6/psutil 安装失败" }
 
+# ---- 3.5) 可选：随包的 Windows CUDA GROMACS 自动入位 ----
+# 交付包里带 gmx_cuda\ 目录（bin.CUDA_AVX2_256 布局）时，直接放进环境，
+# gmx.py 检测到 NVIDIA 驱动会自动优先选用（无 N 卡不受影响）。
+if (Test-Path "$RepoDir\gmx_cuda") {
+    Info "随包 CUDA GROMACS 入位 → $envDir\"
+    $dst = "$envDir\bin.CUDA_AVX2_256"
+    if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
+    Copy-Item "$RepoDir\gmx_cuda" $dst -Recurse -Force
+}
+
 # ---- 4) 代码载荷 ----
 Info "复制代码载荷…"
 foreach ($d in @("tools", "05_analysis\scripts")) {

@@ -61,3 +61,4 @@ build_gmx/
 09_deploy/dist/
 09_deploy/PepEase.app/
 09_deploy/*.dmg
+build/
