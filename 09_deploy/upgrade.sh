@@ -33,6 +33,8 @@ say "项目目录   : $PROJECT"
     "在 $PROJECT 没有找到 08_gui/app.py。\n请确认项目安装在 ~/ITIM2_MD，或用：bash upgrade.sh /你的/项目目录"
 
 PYBIN="python3"
+# v2.0 安装布局的 runtime 优先，v1.x 源码布局的 01_setup 回退
+[ -x "$PROJECT/runtime/envs/md/bin/python" ] && PYBIN="$PROJECT/runtime/envs/md/bin/python"
 [ -x "$PROJECT/01_setup/envs/md/bin/python" ] && PYBIN="$PROJECT/01_setup/envs/md/bin/python"
 
 check_py() {

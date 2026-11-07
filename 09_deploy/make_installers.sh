@@ -68,6 +68,13 @@ rm -rf "$PAYLOAD/tools" "$PAYLOAD/08_gui"
 cp -R "$ROOT/tools" "$PAYLOAD/tools"
 find "$PAYLOAD/tools" -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true
 
+# 分析器脚本（analyze.py 等）属于代码层，运行时按需播种进工作区
+if [ -d "$ROOT/05_analysis/scripts" ]; then
+    mkdir -p "$PAYLOAD/05_analysis"
+    cp -R "$ROOT/05_analysis/scripts" "$PAYLOAD/05_analysis/scripts"
+    find "$PAYLOAD/05_analysis" -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true
+fi
+
 mkdir -p "$PAYLOAD/08_gui"
 cp -R "$ROOT/08_gui/gui" "$PAYLOAD/08_gui/gui"
 find "$PAYLOAD/08_gui/gui" -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true

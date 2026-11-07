@@ -125,6 +125,8 @@ def main():
     imp.add_argument("--move", action="store_true", help="迁移后清理原目录")
     imp.add_argument("--scan", action="store_true", help="只探测，不导入")
 
+    sub.add_parser("doctor", help="环境自检（依赖/GROMACS/GPU/力场/工作区）")
+
     a = ap.parse_args()
     root = resolve_root(a.root)
 
@@ -161,6 +163,10 @@ def main():
         legacy_import.import_legacy(
             a.src, dst, mode="move" if a.move else "copy")
         return 0
+    if a.cmd == "doctor":
+        # doctor.py 自带 argparse（--root/--json），用干净子进程跑
+        return subprocess.run([_engine_py(), os.path.join(_HERE, "doctor.py"),
+                               "--root", root]).returncode
     return 2
 
 

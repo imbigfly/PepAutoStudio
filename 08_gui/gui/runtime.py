@@ -282,6 +282,14 @@ def ensure_workspace() -> str:
                 "05_analysis", "05_analysis/scripts", "06_figures",
                 "07_report", "logs", "08_gui"):
         os.makedirs(os.path.join(ws, *rel.split("/")), exist_ok=True)
+    # 分析器脚本：代码层按需播种进工作区（mdanalysis 按 <工作区>/05_analysis/scripts 找）
+    src_scripts = os.path.join(source_root(), "05_analysis", "scripts")
+    dst_scripts = os.path.join(ws, "05_analysis", "scripts")
+    if os.path.isdir(src_scripts) and not os.path.isdir(dst_scripts):
+        try:
+            shutil.copytree(src_scripts, dst_scripts)
+        except OSError:
+            pass
     for name in ("config.yaml", "presets.yaml"):
         dst = os.path.join(ws, "08_gui", name)
         if os.path.exists(dst):

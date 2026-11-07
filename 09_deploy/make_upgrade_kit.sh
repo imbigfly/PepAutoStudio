@@ -64,6 +64,9 @@ tar $TAR_XATTR -cf - -C "$ROOT" \
   --exclude='08_gui/_backup' \
   tools 08_gui 09_deploy 05_analysis/scripts 01_setup/install_extras.sh 01_setup/install_forcefields.sh 04_md/finalize.sh \
   | tar -xf - -C "$PAYLOAD"
+  # v2.0 布局说明：安装目录里本脚本只替换代码层（tools / 08_gui 的代码部分 /
+  # 05_analysis/scripts），runtime/ 与用户工作区（Documents/PepEase）一律不动。
+  # PySide6 迁移这类"代码+runtime 必须同发"的大版本走全新安装器，不走本升级包。
 
 echo "· 1b/4 放入离线依赖 wheel（Excel / pdb2pqr）…"
 mkdir -p "$PAYLOAD/09_deploy/wheelhouse"

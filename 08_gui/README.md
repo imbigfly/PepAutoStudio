@@ -4,6 +4,20 @@
 
 > 系统名称：**肽省心**　系统标语：**从一条序列，到一份可交付的分子模拟报告。**
 
+## v2.0.0 跨平台产品化改造（2026-11-07）
+
+- **Windows 原生**：不再依赖 WSL2 虚拟机——引擎去 bash 化（`tools/cli.py` 统一入口）、
+  psutil 跨平台进程管理（Windows 原生真暂停/继续/停止）、自建 CUDA GROMACS 构建流水线。
+- **GUI 迁移 PySide6（LGPL）**：全部 Qt 导入收敛到 `gui/qt_compat.py`，商用无授权风险；
+  Qt6 生命周期/度量差异全部修复，130% 字号 1024×720 全 8 页零横向溢出（优于 v1.7.4）。
+- **离线安装器**：`09_deploy/make_installers.sh`——Windows（Inno Setup）/ macOS（自包含
+  PepEase.app + DMG，已实测）/ Linux（tar.gz），runtime 全内置，装完即用零联网。
+- **老项目迁移**：「关于 → 导入旧版项目…」/ `cli.py import-legacy`——v1.x 工作区数据迁入
+  v2.0 工作区，检查点逐个 `gmx check` 验证后真实续跑（任务零丢失，E2E 已验证）。
+- **路径架构**：安装目录（只读：代码+runtime）与用户工作区（`~/Documents/PepEase`）分离；
+  生成物全部相对路径化；`pepease doctor` 内置自检。
+- **回归**：selftest 57/57，functest 92/92（PySide6 6.12.0）。
+
 ## v1.7 REMD 副本交换（需要 MPI 版 GROMACS）
 
 - **温度阶梯**：几何/线性分布，默认 16 副本（本机实测 8 副本 × 298–380 K 的 11–13 K 间隔交换接受率为 0；16 副本约 5.5 K 才有效）。
