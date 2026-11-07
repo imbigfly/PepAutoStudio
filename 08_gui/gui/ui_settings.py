@@ -24,11 +24,15 @@ _LOCK = threading.Lock()
 
 
 def settings_path():
-    """设置文件路径；测试可用 set_settings_path() 重定向。"""
+    """设置文件路径；测试可用 set_settings_path() 重定向。
+
+    v2.0：界面偏好是用户数据，跟工作区走（安装目录可能只读）；
+    源码开发布局下 workspace_root()==source_root，行为不变。
+    """
     if _PATH:
         return _PATH
     try:
-        base = runtime.source_root()
+        base = runtime.workspace_root()
     except Exception:
         base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, "08_gui", "ui_settings.json")

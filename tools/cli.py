@@ -19,6 +19,7 @@
     finalize                全部轨迹完成后补做：出图 -> 分析 -> 报告
     build-system            重建模拟体系（pdb2gmx → solvate → genion → EM）
     report                  只重新生成分析报告
+    import-legacy           v1.x 老项目导入 v2.0 工作区（检查点续跑）
 
 根目录解析：--root > ITIM2_ROOT 环境变量 > PEPEASE_WORKSPACE > 当前目录
 （须像工作区：有 04_md/）。v1.x 的 04_md/*.sh 保留为薄壳转发到这里，逐步退役。
@@ -118,6 +119,12 @@ def main():
                         ("report", "只重新生成报告")):
         sub.add_parser(name, help=help_)
 
+    imp = sub.add_parser("import-legacy", help="v1.x 老项目导入 v2.0 工作区")
+    imp.add_argument("src", nargs="?", help="旧项目根目录")
+    imp.add_argument("--dst", default=None, help="新工作区根")
+    imp.add_argument("--move", action="store_true", help="迁移后清理原目录")
+    imp.add_argument("--scan", action="store_true", help="只探测，不导入")
+
     a = ap.parse_args()
     root = resolve_root(a.root)
 
@@ -143,6 +150,17 @@ def main():
         return subprocess.run([_engine_py(),
                                os.path.join(_HERE, "mdreport.py"),
                                "--root", root]).returncode
+    if a.cmd == "import-legacy":
+        import legacy_import
+        if a.scan or not a.src:
+            for c in legacy_import.default_candidates():
+                print("  " + c)
+            return 0
+        dst = a.dst or os.environ.get("PEPEASE_WORKSPACE", "").strip() or \
+            os.path.join(os.path.expanduser("~"), "Documents", "PepEase")
+        legacy_import.import_legacy(
+            a.src, dst, mode="move" if a.move else "copy")
+        return 0
     return 2
 
 

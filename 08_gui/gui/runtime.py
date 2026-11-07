@@ -168,19 +168,22 @@ def workspace_root() -> str:
 
 
 def gui_dir() -> str:
-    return os.path.join(project_root(), "08_gui")
+    """界面包目录（代码层；用户数据文件在工作区根的 08_gui/ 子目录）。"""
+    return os.path.join(install_root(), "08_gui")
 
 
 def config_path() -> str:
-    return os.path.join(gui_dir(), "config.yaml")
+    # v2.0：config.yaml 是用户数据，跟工作区走（安装布局下安装目录只读）。
+    # 源码开发布局 workspace_root()==project_root()，行为与 v1.x 一致。
+    return os.path.join(workspace_root(), "08_gui", "config.yaml")
 
 
 def presets_path() -> str:
-    return os.path.join(gui_dir(), "presets.yaml")
+    return os.path.join(workspace_root(), "08_gui", "presets.yaml")
 
 
 def logs_dir() -> str:
-    path = os.path.join(project_root(), "logs")
+    path = os.path.join(workspace_root(), "logs")
     os.makedirs(path, exist_ok=True)
     return path
 

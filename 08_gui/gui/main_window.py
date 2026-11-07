@@ -390,6 +390,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def _fill_about_menu(self, menu, with_shortcut=False):
         """「关于」菜单：系统信息 + 名词解释。"""
         menu.clear()
+        imp = QtGui.QAction("导入旧版项目…", menu)
+        imp.setToolTip("把 v1.x 老版本目录里做到一半的项目迁入 v2.0："
+                       "参数、预设、轨迹与检查点一并迁移，后台启动即续跑")
+        imp.triggered.connect(self.import_legacy_dialog)
+        menu.addAction(imp)
+        menu.addSeparator()
         about = QtGui.QAction(f"关于{APP_NAME}…", menu)
         about.setToolTip(f"查看{APP_NAME}的系统名称、标语和版本号")
         about.triggered.connect(self.show_about)
@@ -566,6 +572,69 @@ class MainWindow(QtWidgets.QMainWindow):
         """打开「名词解释」：按主题浏览或搜索系统专业术语。"""
         dlg = GlossaryDialog(self)
         dlg.exec()
+
+    # ---------------------------------------------------------- 旧版项目导入
+    def import_legacy_dialog(self):
+        """v1.x 老项目导入：选目录 → 确认 → 后台跑 legacy_import.py 并流式回显。"""
+        src = QtWidgets.QFileDialog.getExistingDirectory(
+            self, "选择 v1.x 旧版项目文件夹（含 04_md 的那个）")
+        if not src:
+            return
+        if not os.path.isdir(os.path.join(src, "04_md", "run_meta.json")):
+            QtWidgets.QMessageBox.warning(
+                self, "不是旧版项目",
+                "所选文件夹里没有 04_md/run_meta.json——\n"
+                "它看起来不是肽省心 v1.x 的项目目录。")
+            return
+        ws = runtime.workspace_root()
+        if os.path.isfile(os.path.join(ws, "04_md", "run_meta.json")):
+            # 当前工作区已有项目：导到默认的新工作区，不覆盖现有数据
+            ws = runtime._default_workspace()
+        if QtWidgets.QMessageBox.question(
+                self, "导入旧版项目",
+                "将把旧项目数据复制到：\n%s\n\n"
+                "（原目录原样保留，不删任何文件；参数、预设、轨迹与检查点一并迁移）\n\n继续？"
+                % ws) != QtWidgets.QMessageBox.Yes:
+            return
+        self._start_legacy_import(src, ws)
+
+    def _start_legacy_import(self, src, dst):
+        proc = getattr(self, "_import_proc", None)
+        if proc is not None and proc.state() != QtCore.QProcess.NotRunning:
+            QtWidgets.QMessageBox.information(self, "导入进行中",
+                                              "上一次导入还没有结束，请等它完成。")
+            return
+        try:
+            py = runtime.python_or_error()
+        except RuntimeError as ex:
+            QtWidgets.QMessageBox.critical(self, "没有计算环境", str(ex))
+            return
+        self.goto("p7")
+        self.monitor.append_log("[导入] 旧项目：%s" % src)
+        self.monitor.append_log("[导入] 目标工作区：%s（原目录保留）" % dst)
+        p = QtCore.QProcess(self)
+        self._import_proc = p
+        p.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+
+        def _echo():
+            text = bytes(p.readAllStandardOutput()).decode("utf-8", "replace")
+            for ln in text.splitlines():
+                if ln.strip():
+                    self.monitor.append_log("[导入]   " + ln.strip())
+        p.readyReadStandardOutput.connect(_echo)
+
+        def _done(code, _status):
+            self.monitor.append_log(
+                "[导入] %s" % ("完成 ✓（点「开始运行」即从检查点续跑）"
+                               if code == 0 else "失败（退出码 %d）" % code))
+            if code == 0:
+                QtWidgets.QMessageBox.information(
+                    self, "导入完成",
+                    "旧项目已迁入新工作区：\n%s\n\n"
+                    "点「开始运行」即可从检查点续跑。" % dst)
+        p.finished.connect(_done)
+        p.start(py, [os.path.join(runtime.install_root(), "tools",
+                                  "legacy_import.py"), src, "--dst", dst])
 
     # ---------------------------------------------------------- 预设管理
     def _edit_bar_widget(self):

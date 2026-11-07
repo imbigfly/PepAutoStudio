@@ -28,8 +28,12 @@ def code_root():
     """产品代码层根目录（tools/ 的上一层）。
 
     源码布局 = 仓库根；安装布局 = 安装目录（runtime/、tools/、gui/ 的父目录）。
+    注意是三层 dirname：__file__（tools/mdplatform/__init__.py）→ mdplatform →
+    tools → 代码根。少一层会得到 tools/，开发模式下靠工作区兜底掩盖、
+    换到导入工作区/安装布局立刻坏——这是 E2E 导入测试抓出来的。
     """
-    return os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    return os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.realpath(__file__))))
 
 
 def runtime_root(root=None):
