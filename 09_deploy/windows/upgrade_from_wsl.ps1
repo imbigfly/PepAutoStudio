@@ -86,11 +86,16 @@ $wspace = "$env:USERPROFILE\Documents\PepEase"
 
 # ---- 4) 迁移老项目并启动 ----
 if ($oldUnc) {
-    Banner "第 4/4 步：迁移老项目（含做到一半的任务）"
-    & "$envDir\python.exe" "$InstallDir\tools\legacy_import.py" $oldUnc --dst $wspace
-    if ($LASTEXITCODE -ne 0) {
-        Warn "自动迁移没成功。可以稍后在界面里点「关于 → 导入旧版项目…」手动选："
-        Warn "  $oldUnc"
+    if (Test-Path "$wspace\04_md\run_meta.json") {
+        # 幂等：之前已经导入过（例如先跑了一遍升级、后来又补装 GPU 再跑一遍）
+        Banner "第 4/4 步：跳过迁移（工作区已有项目，数据不动）"
+    } else {
+        Banner "第 4/4 步：迁移老项目（含做到一半的任务）"
+        & "$envDir\python.exe" "$InstallDir\tools\legacy_import.py" $oldUnc --dst $wspace
+        if ($LASTEXITCODE -ne 0) {
+            Warn "自动迁移没成功。可以稍后在界面里点「关于 → 导入旧版项目…」手动选："
+            Warn "  $oldUnc"
+        }
     }
 } else {
     Banner "第 4/4 步：跳过迁移（没有发现老项目）"

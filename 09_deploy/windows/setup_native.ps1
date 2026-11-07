@@ -85,14 +85,22 @@ Info "安装 PySide6 / psutil（pip）…"
 & "$envDir\python.exe" -m pip install -q -i https://pypi.tuna.tsinghua.edu.cn/simple PySide6 psutil
 if ($LASTEXITCODE -ne 0) { Fail "PySide6/psutil 安装失败" }
 
-# ---- 3.5) 可选：随包的 Windows CUDA GROMACS 自动入位 ----
-# 交付包里带 gmx_cuda\ 目录（bin.CUDA_AVX2_256 布局）时，直接放进环境，
-# gmx.py 检测到 NVIDIA 驱动会自动优先选用（无 N 卡不受影响）。
+# ---- 3.5) GPU 加速：两个来源自动入位（有则启用，无则纯 CPU，不影响部署）----
+# 来源 A：交付包随带的 gmx_cuda\（开发机编译好随包分发）
 if (Test-Path "$RepoDir\gmx_cuda") {
     Info "随包 CUDA GROMACS 入位 → $envDir\"
     $dst = "$envDir\bin.CUDA_AVX2_256"
     if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
     Copy-Item "$RepoDir\gmx_cuda" $dst -Recurse -Force
+}
+# 来源 B：本机刚编译的（编译GPU加速.cmd 的产物，build_gromacs_win.ps1 默认输出）
+$built = Get-ChildItem "$RepoDir\build_gmx\gromacs-*-cuda-win64-*" -Directory `
+    -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+if ($built -and (Test-Path (Join-Path $built.FullName "bin\gmx.exe"))) {
+    Info "检测到本机编译的 CUDA GROMACS（$($built.Name)）→ 入位"
+    $dst = "$envDir\bin.CUDA_AVX2_256"
+    if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
+    Copy-Item (Join-Path $built.FullName "bin") $dst -Recurse -Force
 }
 
 # ---- 4) 代码载荷 ----
