@@ -1,4 +1,4 @@
-; 由 tools/mdconfig.py 于 2026-11-07 15:31:03 按 config.yaml 渲染，请勿手工修改
+; 由 tools/mdconfig.py 于 2026-11-07 16:02:50 按 config.yaml 渲染，请勿手工修改
 integrator          = steep
 emtol               = 1000.0
 emstep              = 0.01

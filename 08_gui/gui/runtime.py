@@ -93,6 +93,80 @@ def project_root() -> str:
     return _user_root()
 
 
+# ---------------------------------------------------------------- v2.0 双层定位
+# 产品分两层：安装目录（只读：代码 + runtime）与用户工作区（读写：数据）。
+# 源码开发布局下两层重合（都在仓库根，04_md/daemon.sh 等标记齐全）；
+# 安装布局（P5 离线安装器交付）下工作区独立，默认在 Documents/PepEase。
+
+def install_root() -> str:
+    """产品代码层根（= project_root：源码布局是仓库根，安装布局是安装目录）。"""
+    return project_root()
+
+
+def _default_workspace() -> str:
+    home = os.path.expanduser("~")
+    if sys.platform == "darwin":
+        return os.path.join(home, "Documents", "PepEase")
+    if sys.platform.startswith("win"):
+        base = os.environ.get("USERPROFILE") or home
+        return os.path.join(base, "Documents", "PepEase")
+    # Linux：优先 xdg-user-dir，退回 ~/Documents
+    docs = os.path.join(home, "Documents")
+    try:
+        import subprocess as _sp
+        out = _sp.run(["xdg-user-dir", "DOCUMENTS"], capture_output=True,
+                      text=True, timeout=5).stdout.strip()
+        if out and os.path.isdir(out):
+            docs = out
+    except Exception:
+        pass
+    return os.path.join(docs, "PepEase")
+
+
+def _workspace_pref_path() -> str:
+    return os.path.join(_user_root(), "workspace.json")
+
+
+def _saved_workspace() -> str:
+    try:
+        import json
+        with open(_workspace_pref_path(), encoding="utf-8") as f:
+            d = json.load(f) or {}
+        ws = str(d.get("workspace") or "").strip()
+        return ws if ws else ""
+    except Exception:
+        return ""
+
+
+def save_workspace(path: str) -> None:
+    """把用户选择的工作区写进用户数据目录（不在安装目录里，安装目录可能只读）。"""
+    import json
+    os.makedirs(_user_root(), exist_ok=True)
+    tmp = _workspace_pref_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"workspace": os.path.realpath(os.path.expanduser(path))}, f,
+                  ensure_ascii=False)
+    os.replace(tmp, _workspace_pref_path())
+
+
+def workspace_root() -> str:
+    """用户工作区根（数据层）。
+
+    解析链：PEPEASE_WORKSPACE 环境变量 > 已保存偏好（workspace.json）
+    > 源码开发布局（project_root 标记齐全 → 工作区=代码目录，与 v1.x 行为一致）
+    > 默认 Documents/PepEase（安装布局首启，尚未初始化时）。
+    """
+    ws = os.environ.get("PEPEASE_WORKSPACE", "").strip()
+    if ws:
+        return os.path.realpath(os.path.expanduser(ws))
+    pref = _saved_workspace()
+    if pref:
+        return os.path.realpath(os.path.expanduser(pref))
+    if not is_frozen() and _looks_like_root(project_root()):
+        return project_root()
+    return _default_workspace()
+
+
 def gui_dir() -> str:
     return os.path.join(project_root(), "08_gui")
 

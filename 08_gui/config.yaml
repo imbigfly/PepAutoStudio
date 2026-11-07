@@ -1,6 +1,7 @@
 # 肽省心 分子模拟配置  (由图形界面生成)
 project.name: ITIM2_MD
-project.workdir: /Users/dafei/ITIM2_MD
+# 工作目录由界面启动时自动写入（v2.0 起不再保存机器相关绝对路径）
+project.workdir: ''
 project.resume: true
 seq.sequence: TVYSEIRKVDP
 seq.first_resid: 700

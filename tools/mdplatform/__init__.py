@@ -19,6 +19,57 @@ MACOS, LINUX, WINDOWS = "macos", "linux", "windows"
 SYSTEM_CN = {MACOS: "macOS", LINUX: "Linux / WSL2", WINDOWS: "Windows"}
 
 
+# ---------------------------------------------------------------- 代码层/运行时定位
+# v2.0 起产品分「安装目录（只读：代码+runtime）」与「用户工作区（数据）」两层。
+# 源码开发布局下两层重合（都在仓库根）；安装布局下 runtime 在安装目录的
+# runtime/ 子目录。引擎侧一律经这里的解析器取代码层路径，不要拿工作区根拼。
+
+def code_root():
+    """产品代码层根目录（tools/ 的上一层）。
+
+    源码布局 = 仓库根；安装布局 = 安装目录（runtime/、tools/、gui/ 的父目录）。
+    """
+    return os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def runtime_root(root=None):
+    """运行时根目录：runtime/envs/md 优先（安装布局），01_setup 回退（源码布局）。
+
+    root 参数是用户工作区根，仅用于最后兜底：v1.x 旧工作区把 conda 环境
+    放在工作区里（<root>/01_setup/envs/md），老项目导入后仍能就地找到。
+    """
+    code = code_root()
+    for base in (os.path.join(code, "runtime"), os.path.join(code, "01_setup")):
+        if os.path.isdir(os.path.join(base, "envs", "md")):
+            return base
+    if root:
+        legacy = os.path.join(root, "01_setup")
+        if os.path.isdir(os.path.join(legacy, "envs", "md")):
+            return legacy
+    return os.path.join(code, "01_setup")
+
+
+def env_dir(root=None):
+    """conda 环境目录（envs/md）。"""
+    return os.path.join(runtime_root(root), "envs", "md")
+
+
+def mamba_prefix(root=None):
+    """MAMBA_ROOT_PREFIX（conda 包缓存根）。"""
+    return os.path.join(runtime_root(root), "mamba")
+
+
+def micromamba_bin(root=None):
+    """项目自带 micromamba 可执行文件（可能不存在，调用方需判空）。"""
+    p = os.path.join(runtime_root(root), "bin", "micromamba")
+    return p if os.path.isfile(p) else None
+
+
+def fflib():
+    """项目自带力场库（amber99sb-ildn-idp.ff 所在目录），供 GMXLIB 用。"""
+    return os.path.join(code_root(), "tools", "forcefields")
+
+
 def system_kind():
     s = platform.system().lower()
     if s == "darwin":

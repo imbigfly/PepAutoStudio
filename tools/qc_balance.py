@@ -20,7 +20,8 @@ PICKS = [("Temperature", "温度"), ("Pressure", "压强"), ("Density", "密度"
 
 def env_for(root):
     e = dict(os.environ)
-    e["MAMBA_ROOT_PREFIX"] = os.path.join(root, "01_setup", "mamba")
+    from mdplatform import mamba_prefix
+    e["MAMBA_ROOT_PREFIX"] = mamba_prefix(root)
     return gmxpick.env_with_gmx(root, e)
 
 

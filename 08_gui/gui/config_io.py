@@ -344,7 +344,7 @@ def validate(cfg: dict):
             if not p:
                 add("warn", f.key, "「工作目录」为空，将使用当前目录")
             else:
-                projroot = runtime.project_root()
+                projroot = runtime.workspace_root()
                 if os.path.realpath(p) != projroot:
                     add("info", f.key,
                         f"「工作目录」配置为 {p}，与本项目实际位置 {projroot} 不一致；"
@@ -709,4 +709,9 @@ def load(path: str) -> dict:
     # 页面会显示该项，校验区也会提示用户改选 AlphaFold/上传结构。
     if legacy_structure:
         base["structure.source"] = "伸展链（仅诊断对照）"
+    # v2.0：工作目录是"自动字段"，config.yaml 不再保存机器相关绝对路径
+    # （空值合法）。载入时立刻落到当前工作区根，后续所有相对路径解析
+    # （structure.path 等）和校验都有确定基准，不会退化为相对 CWD。
+    if not str(base.get("project.workdir") or "").strip():
+        base["project.workdir"] = runtime.workspace_root()
     return base

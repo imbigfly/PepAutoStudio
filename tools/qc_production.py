@@ -29,7 +29,8 @@ from qc_balance import parse_energy_menu  # noqa: E402
 
 def _env(root: str) -> dict:
     e = dict(os.environ)
-    e["MAMBA_ROOT_PREFIX"] = os.path.join(root, "01_setup", "mamba")
+    from mdplatform import mamba_prefix
+    e["MAMBA_ROOT_PREFIX"] = mamba_prefix(root)
     return gmxpick.env_with_gmx(root, e)
 
 

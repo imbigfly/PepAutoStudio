@@ -9,7 +9,7 @@
 #     analysis.json   -> 分析出图（tools/mdanalysis.py / gui.engine）
 #   本文件里只有下面标了【生效】的变量会被脚本读取；
 #   其余变量仅供人工查看，**改了不会改变模拟结果**。要改参数请在界面里改。
-# 生成时间: 2026-11-07 15:31:03
+# 生成时间: 2026-11-07 16:02:50
 # ============================================================
 
 # ---- 体系/EM 指纹（快照；判断重建用的是 run_meta.json 里的同名键）----
@@ -17,7 +17,7 @@ SYSTEM_SIG=b1f5a0c223674ecf
 EM_SIG=2272a5f47bc42710
 
 # ---- 【生效】源配置（build_system.sh / make_figures.sh 读它）----
-CONFIG_YAML='/Users/dafei/ITIM2_MD/08_gui/config.yaml'
+CONFIG_YAML='08_gui/config.yaml'
 
 # ---- 项目 / 序列（快照）----
 SEQ='TVYSEIRKVDP'

@@ -72,9 +72,11 @@ def env_for(root):
     platform.machine() 自己挑，稳定。
     """
     e = dict(os.environ)
-    e["MAMBA_ROOT_PREFIX"] = os.path.join(root, "01_setup", "mamba")
+    from mdplatform import mamba_prefix
+    e["MAMBA_ROOT_PREFIX"] = mamba_prefix(root)
     e = gmxpick.env_with_gmx(root, e)
-    fflib = os.path.join(root, "tools", "forcefields")
+    from mdplatform import fflib
+    fflib = fflib()
     if os.path.isdir(fflib):
         old = e.get("GMXLIB")
         e["GMXLIB"] = fflib + ((":" + old) if old else "")
@@ -87,8 +89,9 @@ def gmx(root):
 
 
 def mamba(root, *cmd):
-    return [os.path.join(root, "01_setup", "bin", "micromamba"), "run", "-p",
-            os.path.join(root, "01_setup", "envs", "md")] + list(cmd)
+    from mdplatform import micromamba_bin, env_dir
+    mb = micromamba_bin(root) or "micromamba"
+    return [mb, "run", "-p", env_dir(root)] + list(cmd)
 
 
 def find_runs(root):

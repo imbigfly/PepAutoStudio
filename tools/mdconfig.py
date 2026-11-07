@@ -39,6 +39,33 @@ except Exception:                                    # pragma: no cover
 # 体系/EM 指纹统一由 tools/signatures.py 提供，保证与 build_system 完全一致。
 sys.path.insert(0, _HERE)                            # noqa: E402
 from signatures import system_signature, em_signature   # noqa: E402
+
+
+def rel_under_root(p, root):
+    """把绝对路径转成相对工作区根的 POSIX 风格相对路径；不在根下则原样返回。
+
+    v2.0 起 run_meta.json / config.sh 里一律存相对路径：工作区可以整体
+    拷走、改名、搬家（v1.x 写死绝对路径，换机器后生成物全部失效）。
+    """
+    try:
+        rp = os.path.realpath(p)
+    except Exception:
+        return p
+    r = os.path.realpath(root)
+    if rp == r:
+        return "."
+    if rp.startswith(r + os.sep):
+        return os.path.relpath(rp, r).replace(os.sep, "/")
+    return rp
+
+
+def resolve_under_root(p, root):
+    """rel_under_root 的逆操作：相对路径按工作区根解析成绝对路径。"""
+    if not p:
+        return p
+    if os.path.isabs(p):
+        return p
+    return os.path.join(root, *p.split("/"))
 import conditions as condmod                          # noqa: E402
 
 
@@ -337,7 +364,7 @@ def main():
         f"EM_SIG={em_sig}",
         "",
         "# ---- 【生效】源配置（build_system.sh / make_figures.sh 读它）----",
-        f"CONFIG_YAML={_sh(os.path.abspath(a.config))}",
+        f"CONFIG_YAML={_sh(rel_under_root(a.config, root))}",
         "",
         "# ---- 项目 / 序列（快照）----",
         f"SEQ={_sh(eng['seq']['sequence'])}",
@@ -466,7 +493,7 @@ def main():
             "seed_base": seed_base, "manual_seed": 1 if manual_seed else 0,
             "nvt_ps": float(eng["equil"]["nvt_time"]),
             "npt_ps": float(eng["equil"]["npt_time"]),
-            "config_yaml": os.path.abspath(a.config),
+            "config_yaml": rel_under_root(a.config, root),
             "runtime": rt,
             "conditions": meta_conds,
             "condition_schema": 3,
@@ -477,7 +504,12 @@ def main():
     try:
         with open(os.path.join(root, "02_structure", "structure_source.json"),
                   encoding="utf-8") as f:
-            meta["structure_record"] = json.load(f)
+            rec = json.load(f) or {}
+        # v1.x 的记录里是绝对路径；统一转成相对工作区根的相对路径存进 run_meta
+        for k in ("source_path", "output_path"):
+            if isinstance(rec.get(k), str):
+                rec[k] = rel_under_root(rec[k], root)
+        meta["structure_record"] = rec
     except Exception:
         meta["structure_record"] = {}
     with open(os.path.join(md, "run_meta.json"), "w", encoding="utf-8") as f:

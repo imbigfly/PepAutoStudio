@@ -111,6 +111,10 @@ def main():
         for k in loaded:
             if k in ("pressure_conditions", "dist_pairs"):
                 continue
+            if k == "project.workdir":
+                # v2.0：锁定/自动字段，主窗口启动时按 workspace_root() 重写，
+                # config.yaml 里不再保存机器相关绝对路径（允许为空）。
+                continue
             a, b = loaded[k], collected.get(k)
             if isinstance(a, float) and isinstance(b, (int, float)):
                 if abs(a - b) > max(abs(a) * 1e-9, 1e-12):

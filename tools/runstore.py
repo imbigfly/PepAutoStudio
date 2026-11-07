@@ -134,6 +134,8 @@ def git_info(root):
 def environment_info(root):
     """记录解释器、GROMACS 与环境锁；锁缺失时留空，不伪造版本。"""
     candidates = [
+        os.path.join(os.path.dirname(HERE), "runtime", "envs", "md",
+                     "conda-meta", "history"),  # 安装布局：runtime 在代码层
         os.path.join(root, "01_setup", "envs", "md", "conda-meta", "history"),
         os.path.join(root, "01_setup", "environment.yml"),
         os.path.join(root, "01_setup", "environment.yaml"),

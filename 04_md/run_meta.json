@@ -56,7 +56,7 @@
   "manual_seed": 0,
   "nvt_ps": 50.0,
   "npt_ps": 50.0,
-  "config_yaml": "/Users/dafei/ITIM2_MD/08_gui/config.yaml",
+  "config_yaml": "08_gui/config.yaml",
   "runtime": {
     "device": "自动（有 GPU 就用）",
     "gpu_id": 0,
@@ -93,8 +93,8 @@
   "force_scan": false,
   "structure_record": {
     "source_type": "alphafold",
-    "source_path": "/Users/dafei/ITIM2_MD/02_structure/ITIM2_from_AF.pdb",
-    "output_path": "/Users/dafei/ITIM2_MD/02_structure/peptide.pdb",
+    "source_path": "02_structure/ITIM2_from_AF.pdb",
+    "output_path": "02_structure/peptide.pdb",
     "sha256": "b803a633ff68ca84ae8273baa9f1cfd8408b5642217e6c14520c4423434a4b38",
     "sequence": "TVYSEIRKVDP",
     "first_resid": 700,

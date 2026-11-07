@@ -34,8 +34,13 @@ GPU_MDRUN_FLAGS = ["-nb", "gpu", "-pme", "gpu", "-pmefft", "gpu",
 
 
 def env_root(root):
-    """项目里 GROMACS 环境目录。"""
-    return os.path.join(root, "01_setup", "envs", "md")
+    """GROMACS 环境目录。
+
+    解析链：安装布局 <代码根>/runtime/envs/md → 源码布局 <代码根>/01_setup/envs/md
+    → v1.x 旧工作区 <工作区>/01_setup/envs/md（老项目导入后就地可跑）。
+    """
+    from . import env_dir          # 局部导入避免循环依赖
+    return env_dir(root)
 
 
 def simd_dir(root):

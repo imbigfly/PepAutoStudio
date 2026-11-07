@@ -26,8 +26,8 @@ def find_gmx(root=None):
     p = os.environ.get("ITIM2_GMX")
     if p:
         return p
-    if root:
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(root)), "tools"))
+    _code = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    sys.path.insert(0, os.path.join(_code, "tools"))
     try:
         import gmxpick
         return gmxpick.gmx_bin(root)
@@ -136,7 +136,8 @@ class Pipeline:
 
     # ---- 1. 结构准备 ----
     def prepare_structure(self):
-        tools = os.path.join(self.root, "tools")
+        tools = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__)))), "tools")
         if tools not in sys.path:
             sys.path.insert(0, tools)
         try:

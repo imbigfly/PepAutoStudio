@@ -47,11 +47,13 @@ class BuildError(Exception):
 class Gmx:
     def __init__(self, root, nthreads=4):
         self.root = root
-        self.r = os.path.join(root, "01_setup")
+        from mdplatform import runtime_root
+        self.r = runtime_root(root)
         self.env = dict(os.environ)
         self.env["MAMBA_ROOT_PREFIX"] = os.path.join(self.r, "mamba")
         self.env = gmxpick.env_with_gmx(root, self.env)
-        fflib = os.path.join(root, "tools", "forcefields")
+        from mdplatform import fflib
+        fflib = fflib()
         if os.path.isdir(fflib):
             old = self.env.get("GMXLIB")
             self.env["GMXLIB"] = fflib + ((":" + old) if old else "")

@@ -66,7 +66,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setWindowTitle(_title)
         self.resize(1280, 860)
 
-        root = runtime.project_root()
+        root = runtime.workspace_root()
         self.current_cfg_path = runtime.config_path()
         # 启动时必须载入已有的 config.yaml。
         # 否则界面会显示"出厂默认值"，而点「开始运行」又会把当前界面值写回 config.yaml，
@@ -990,7 +990,7 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.critical(self, "导入失败", str(e)); return
         # 迁移友好：在别人机器上导出的配置，工作目录在本机多半不存在，
         # 直接自动改回本机项目根目录，免得跑到一半才发现路径错了。
-        root = runtime.project_root()
+        root = runtime.workspace_root()
         wd = str(self.cfg.get("project.workdir") or "").strip()
         if not os.path.isdir(wd):
             self.cfg["project.workdir"] = root
@@ -1025,7 +1025,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---------------------------------------------------------- 运行
     def _md_root(self):
-        return runtime.project_root()
+        return runtime.workspace_root()
 
     def _build_task_rows(self):
         """按 run_meta.json 重建监控页任务表（rep 外层、条件内层，与 status 输出一致）"""

@@ -195,11 +195,13 @@ class Ctx(object):
             except Exception:
                 pass
         self.env = dict(os.environ)
-        self.env["MAMBA_ROOT_PREFIX"] = os.path.join(self.root, "01_setup", "mamba")
+        from mdplatform import mamba_prefix
+        self.env["MAMBA_ROOT_PREFIX"] = mamba_prefix(self.root)
         self.env = gmxmod.env_with_gmx(self.root, self.env, self.profile.gmx_path)
         # 项目自带力场（amber99sb-ildn-idp.ff）不在每个 GROMACS 环境里；
         # 用 GMXLIB 指向 tools/forcefields，grompp 才能解析相对 include。
-        fflib = os.path.join(self.root, "tools", "forcefields")
+        from mdplatform import fflib
+        fflib = fflib()
         if os.path.isdir(fflib):
             old = self.env.get("GMXLIB")
             self.env["GMXLIB"] = fflib + ((":" + old) if old else "")
