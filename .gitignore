@@ -54,3 +54,10 @@ _upgrade_backup_*/
 
 # ---------- 7. 本地代理/IDE 状态 ----------
 .zcode/
+
+# v2.0 安装器构建产物
+build/installer/
+build_gmx/
+09_deploy/dist/
+09_deploy/PepEase.app/
+09_deploy/*.dmg

@@ -9,10 +9,11 @@ from functools import lru_cache
 
 
 PROGRAM_MARKERS = (
+    # v2.0：代码载荷标记。04_md/daemon.sh 不再算代码标记——安装布局下
+    # 04_md/ 是工作区数据，安装目录里没有它（v1.x 代码=工作区才有）。
     os.path.join("08_gui", "gui", "schema.py"),
     os.path.join("08_gui", "app.py"),
     os.path.join("tools", "mdconfig.py"),
-    os.path.join("04_md", "daemon.sh"),
 )
 
 
@@ -262,4 +263,42 @@ def bootstrap() -> str:
         project_root.cache_clear()
         root = project_root()
     os.environ["ITIM2_ROOT"] = root
+    # 工作区交给引擎（tools/cli.py 的 resolve_root 认它）
+    os.environ["PEPEASE_WORKSPACE"] = ensure_workspace()
     return root
+
+
+def ensure_workspace() -> str:
+    """保证用户工作区存在且可启动（v2.0 安装/导入布局首启时初始化）。
+
+    - 建 02-07 / 04_md/mdp / logs 目录骨架；
+    - 工作区没有 config.yaml/presets.yaml 时，从安装载荷复制模板
+      （config.yaml 的 workdir 是自动字段，载入时按 workspace_root 填写）；
+    - 源码开发布局下工作区=代码目录，全部已存在 → 纯 no-op。
+    """
+    ws = workspace_root()
+    os.makedirs(ws, exist_ok=True)
+    for rel in ("02_structure", "03_system", "04_md", "04_md/mdp",
+                "05_analysis", "05_analysis/scripts", "06_figures",
+                "07_report", "logs", "08_gui"):
+        os.makedirs(os.path.join(ws, *rel.split("/")), exist_ok=True)
+    for name in ("config.yaml", "presets.yaml"):
+        dst = os.path.join(ws, "08_gui", name)
+        if os.path.exists(dst):
+            continue
+        for cand_dir in (os.path.join(source_root(), "08_gui"),):
+            src = os.path.join(cand_dir, name)
+            if os.path.isfile(src):
+                try:
+                    shutil.copy2(src, dst)
+                except OSError:
+                    pass
+                break
+    if not os.path.exists(os.path.join(ws, "08_gui", "presets.yaml")):
+        p = os.path.join(ws, "08_gui", "presets.yaml")
+        try:
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("version: 1\npresets: []\n")
+        except OSError:
+            pass
+    return ws
