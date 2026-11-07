@@ -64,7 +64,9 @@ $envDir = "$InstallDir\runtime\envs\md"
 $env:MAMBA_ROOT_PREFIX = "$InstallDir\runtime\mamba"
 if (-not (Test-Path "$envDir\python.exe")) {
     Info "创建 conda 环境（要下约 2-3 GB，视网速 10-40 分钟）…"
-    $pkgs = @("python=3.11", "gromacs", "mdanalysis", "mdtraj", "dssp",
+    # GROMACS 钉死 2026.3：与老版本（WSL 里）同版本，检查点才能跨系统续跑；
+    # 也与本机编译的 CUDA 版 GROMACS 2026.3 一致。
+    $pkgs = @("python=3.11", "gromacs=2026.3", "mdanalysis", "mdtraj", "dssp",
               "matplotlib", "numpy", "scipy", "pandas", "pyyaml", "openpyxl")
     & $mb create -y -p $envDir -c https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud/conda-forge @pkgs
     if ($LASTEXITCODE -ne 0) {

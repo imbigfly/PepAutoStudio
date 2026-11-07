@@ -92,38 +92,20 @@ if tr -d '\r' < "$PAYLOAD/一键升级.cmd" | LC_ALL=C grep -q '[^ -~]'; then
 fi
 rm -f "$BUILD/.cmd_body"
 
-# GPU 加速第 1 步：在客户机编译 CUDA 版 GROMACS（要求 VS2022 + CUDA Toolkit，
-# 脚本会自己检查并给出下载指引）。编译产物 build_gmx\ 会被「一键升级.cmd」
-# 自动检测并启用——所以顺序是：先编译，后一键升级。
-cat > "$BUILD/.cmd_gpu" <<'CMD'
-@echo off
-cd /d %~dp0
-echo ============================================================
-echo  STEP 1/2: build CUDA GROMACS (GPU). Requirements:
-echo    1) Visual Studio 2022 Community + "Desktop development with C++"
-echo    2) NVIDIA CUDA Toolkit 12.8  (https://developer.nvidia.com/cuda-downloads)
-echo  Downloads ~10 GB. Takes 20-60 minutes. Do NOT close this window.
-echo ============================================================
-powershell -ExecutionPolicy Bypass -File "09_deploy\windows\build_gromacs_win.ps1" -OutDir "%~dp0build_gmx"
-echo.
-echo ===== Build finished. Now double-click the OTHER cmd file (step 2/2). =====
-pause
-CMD
-to_crlf "$BUILD/.cmd_gpu" > "$PAYLOAD/编译GPU加速-第1步.cmd"
-rm -f "$BUILD/.cmd_gpu"
 
 # 升级说明（中文，BOM+CRLF 供记事本/PowerShell 5.1）
 {
     printf '\xEF\xBB\xBF'
     printf '肽省心 v%s 客户升级包\r\n\r\n' "$VERSION"
     printf '【您只需要做一件事】\r\n'
-    printf '  双击「一键升级.cmd」，然后等它跑完（10-40 分钟，中途别关黑窗口）。\r\n'
-    printf '  结束后软件会自动打开，之前做到一半的任务会自动接着算。\r\n\r\n'
-    printf '【要用 GPU 加速（可选）】\r\n'
-    printf '  顺序是：先双击「编译GPU加速-第1步.cmd」（需要先装 Visual Studio\r\n'
-    printf '  2022 社区版和 CUDA Toolkit 12.8，装好后它会自己检查），编译完\r\n'
-    printf '  再双击「一键升级.cmd」——升级脚本会自动装上 GPU 版，任务直接\r\n'
-    printf '  用 GPU 算。不装也能用，软件自动用 CPU 跑。\r\n\r\n'
+    printf '  双击「一键升级.cmd」→ 弹出授权窗口点一次【是】→ 等待跑完\r\n'
+    printf '  （全程约 1-2 小时，会自动下载安装一切需要的东西，中途别关黑窗口）。\r\n'
+    printf '  结束后软件自动打开，之前做到一半的任务自动用 GPU 接着算。\r\n\r\n'
+    printf '【说明】\r\n'
+    printf '  - 需要电脑联网（脚本自动下载约 12GB 的组件，不需要手动装任何东西）\r\n'
+    printf '  - 有 NVIDIA 显卡：自动编译 GPU 加速版；没有：自动用 CPU，功能一样\r\n'
+    printf '  - 中途断网/失败：重新双击「一键升级.cmd」，接着上次进度继续\r\n'
+    printf '  - 老版本原样保留，数据全部自动复制，不会丢\r\n\r\n'
     printf '【前提】\r\n'
     printf '  电脑能上网（要下载运行环境，约 2-3 GB）。\r\n'
     printf '  电脑里装着老版本（WSL 里），且没有正在计算的任务也没关系，脚本会自动停。\r\n\r\n'

@@ -1,14 +1,14 @@
 # =====================================================================
 # upgrade_from_wsl.ps1 —— 老机器（WSL 老版本 + 做到一半的任务）一键升级 v2.0
 #
-# 一条命令搞定四件事：
-#   1. 自动找到 WSL 里的老版本，优雅停机（写出检查点，任务可续）
-#   2. 部署 v2.0 原生环境（conda + GROMACS + 界面，全自动）
-#   3. 自动把老项目（含做到一半的轨迹和检查点）迁移到新工作区
-#   4. 启动新界面
+# 一条命令搞定五件事（全程零手动前置条件，缺什么自动装什么）：
+#   1. GPU 加速：检测到 N 卡就自动装编译组件并编译 CUDA 版 GROMACS
+#   2. 自动找到 WSL 里的老版本，优雅停机（写出检查点，任务可续）
+#   3. 部署 v2.0 原生环境（conda + GROMACS + 界面，全自动）
+#   4. 自动把老项目（含做到一半的轨迹和检查点）迁移到新工作区
+#   5. 启动新界面
 #
-# 用法（普通 PowerShell，不需要管理员）：
-#   powershell -ExecutionPolicy Bypass -File 09_deploy\windows\upgrade_from_wsl.ps1
+# 客户只需：双击「一键升级.cmd」→ 授权框点一次「是」→ 等待（约 1-2 小时）
 # =====================================================================
 param(
     [string]$RepoDir = "",
@@ -23,6 +23,26 @@ function Info($m)   { Write-Host "  $m" -ForegroundColor Cyan }
 function Ok($m)     { Write-Host "  [完成] $m" -ForegroundColor Green }
 function Warn($m)   { Write-Host "  [注意] $m" -ForegroundColor Yellow }
 
+# ---- 管理员提权（GPU 组件静默安装需要；只弹一次授权框）----
+$elevated = $false
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($identity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Host "即将弹出系统授权窗口（用户账户控制），请点【是】——只需这一次。" -ForegroundColor White
+    try {
+        $relaunchArgs = @("-ExecutionPolicy", "Bypass", "-File", $PSCommandPath,
+                          "-RepoDir", $RepoDir, "-InstallDir", $InstallDir)
+        if ($Distro) { $relaunchArgs += @("-Distro", $Distro) }
+        if ($OldPath) { $relaunchArgs += @("-OldPath", $OldPath) }
+        Start-Process powershell -Verb RunAs -ArgumentList $relaunchArgs -Wait
+        exit 0
+    } catch {
+        Warn "没有拿到管理员权限 → 跳过 GPU 编译组件安装，改用 CPU 模式继续"
+    }
+} else {
+    $elevated = $true
+}
+
 # ---- 0) 定位仓库 ----
 if (-not $RepoDir) {
     $RepoDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
@@ -34,8 +54,39 @@ if (-not (Test-Path (Join-Path $RepoDir "tools\mdconfig.py"))) {
 Write-Host "肽省心 v2.0 一键升级（老版本在 WSL 里的机器专用）" -ForegroundColor White
 Write-Host "仓库：$RepoDir"
 
-# ---- 1) 找到 WSL 里的老版本 ----
-Banner "第 1/4 步：找到老版本"
+# ---- 1) GPU 加速（全自动：缺编译组件就静默装，然后编译）----
+Banner "第 1/6 步：GPU 加速准备"
+$hasNvidia = $false
+try {
+    $gpus = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue
+    $hasNvidia = [bool]($gpus | Where-Object { $_.Name -match "NVIDIA" })
+} catch { }
+if (-not $hasNvidia) {
+    Info "未检测到 NVIDIA 显卡 → 使用 CPU 模式（不影响任何功能）"
+} elseif (Test-Path "$InstallDir\runtime\envs\md\bin.CUDA_AVX2_256\gmx.exe") {
+    Ok "GPU 版 GROMACS 已在环境中，跳过编译"
+} else {
+    $builtGmx = Get-ChildItem "$RepoDir\build_gmx\gromacs-*-cuda-win64-*\bin\gmx.exe" `
+        -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($builtGmx) {
+        Ok "已编译过 CUDA 版 GROMACS（部署时会自动装上），跳过编译"
+    } else {
+        Info "检测到 NVIDIA 显卡 → 自动准备 GPU 编译环境并编译（首次约 30-60 分钟）…"
+        try {
+            & powershell -ExecutionPolicy Bypass `
+                -File (Join-Path $PSScriptRoot "build_gromacs_win.ps1") `
+                -OutDir (Join-Path $RepoDir "build_gmx")
+            if ($LASTEXITCODE -ne 0) { throw "退出码 $LASTEXITCODE" }
+            Ok "CUDA 版 GROMACS 编译完成"
+        } catch {
+            Warn "GPU 编译失败（$($_.Exception.Message)）→ 先用 CPU 继续升级；"
+            Warn "  之后随时重跑本脚本即可补上 GPU（编译产物会被自动启用）"
+        }
+    }
+}
+
+# ---- 2) 找到 WSL 里的老版本 ----
+Banner "第 2/6 步：找到老版本"
 $wslOk = $false
 try {
     $raw = & wsl.exe -l -q 2>$null
@@ -68,13 +119,13 @@ if ($wslOk -and $OldPath) {
 
 # ---- 2) 优雅停机（写出检查点）----
 if ($oldUnc) {
-    Banner "第 2/4 步：停掉老任务（自动写出检查点，之后可续跑）"
+    Banner "第 3/6 步：停掉老任务（自动写出检查点，之后可续跑）"
     & wsl.exe -d $Distro -- bash -lc "cd ~/ITIM2_MD && bash 04_md/status.sh; bash 04_md/stop.sh; echo; echo '--- 停机后状态 ---'; bash 04_md/status.sh"
     Ok "老任务已停止（原目录原样保留，随时可以重来）"
 }
 
 # ---- 3) 部署 v2.0 原生环境 ----
-Banner "第 3/4 步：部署 v2.0（下载约 2-3 GB，10-40 分钟，喝杯茶）"
+Banner "第 4/6 步：部署 v2.0（下载约 2-3 GB，10-40 分钟，喝杯茶）"
 & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "setup_native.ps1") `
     -RepoDir $RepoDir -InstallDir $InstallDir
 if ($LASTEXITCODE -ne 0) {
@@ -88,9 +139,9 @@ $wspace = "$env:USERPROFILE\Documents\PepEase"
 if ($oldUnc) {
     if (Test-Path "$wspace\04_md\run_meta.json") {
         # 幂等：之前已经导入过（例如先跑了一遍升级、后来又补装 GPU 再跑一遍）
-        Banner "第 4/4 步：跳过迁移（工作区已有项目，数据不动）"
+        Banner "第 5/6 步：跳过迁移（工作区已有项目，数据不动）"
     } else {
-        Banner "第 4/4 步：迁移老项目（含做到一半的任务）"
+        Banner "第 5/6 步：迁移老项目（含做到一半的任务）"
         & "$envDir\python.exe" "$InstallDir\tools\legacy_import.py" $oldUnc --dst $wspace
         if ($LASTEXITCODE -ne 0) {
             Warn "自动迁移没成功。可以稍后在界面里点「关于 → 导入旧版项目…」手动选："
@@ -98,11 +149,11 @@ if ($oldUnc) {
         }
     }
 } else {
-    Banner "第 4/4 步：跳过迁移（没有发现老项目）"
+    Banner "第 5/6 步：跳过迁移（没有发现老项目）"
 }
 
 # ---- 启动新界面 ----
-Banner "启动肽省心"
+Banner "第 6/6 步：启动肽省心"
 Start-Process "$envDir\pythonw.exe" -ArgumentList "-X utf8 `"$InstallDir\08_gui\app.py`"" `
     -WorkingDirectory $InstallDir
 Start-Sleep -Seconds 3
@@ -122,3 +173,9 @@ if ($oldUnc) {
 }
 Write-Host "  老任务已从检查点接续：界面里能看到进度在涨"
 Write-Host "  要 GPU 加速：跑 09_deploy\build_gromacs_win.ps1（说明见脚本头注释）"
+
+# 收尾：提权窗口跑完别闪退，让客户看到结果
+if ($elevated) {
+    Write-Host ""
+    Read-Host "全部结束。按回车键关闭本窗口"
+}
