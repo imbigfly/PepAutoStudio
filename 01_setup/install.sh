@@ -80,6 +80,12 @@ else
     matplotlib numpy scipy pandas seaborn pyqt=5 pyyaml
 fi
 
+# 2.4) GUI 绑定 PySide6（v2.0，LGPL）。pip 安装：Qt6 插件自带在
+# site-packages 内，避免与 conda 的 Qt5（pyqt，供 pymol 使用）插件目录互相覆盖。
+echo "== 安装 PySide6（GUI 绑定，pip）=="
+"$HERE/envs/md/bin/python" -m pip install --no-input "PySide6>=6.6" \
+  || echo "⚠ PySide6 安装失败：图形界面将无法启动；可重跑本脚本或手动 pip install PySide6"
+
 # 2.5) 安装项目自带的 IDP 力场（amber99sb-ildn + TIP4P-D）
 if [ -f "$HERE/install_forcefields.sh" ]; then
   echo "== 安装 IDP 力场（amber99sb-ildn + TIP4P-D）=="

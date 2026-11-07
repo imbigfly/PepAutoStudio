@@ -145,7 +145,7 @@ def environment_info(root):
             locks.append({"path": os.path.relpath(p, root), "sha256": sha256(p),
                           "size": os.path.getsize(p)})
     versions = {}
-    for name in ("numpy", "pandas", "scipy", "mdtraj", "PyQt5", "yaml"):
+    for name in ("numpy", "pandas", "scipy", "mdtraj", "PySide6", "yaml"):
         try:
             mod = __import__(name)
             versions[name] = str(getattr(mod, "__version__", "") or "")

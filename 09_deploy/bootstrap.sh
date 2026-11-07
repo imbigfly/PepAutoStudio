@@ -276,6 +276,15 @@ fi
 echo
 echo "✓ 环境创建完成"
 
+# v2.0：GUI 绑定 PySide6（LGPL）。走 pip 而不是 conda：pip 轮子把 Qt6 插件
+# 自带在 site-packages 里，避免与 conda 的 Qt5（pyqt，供 pymol 使用）在
+# $PREFIX/plugins 下同名插件互相覆盖。失败不阻止部署，verify.sh 会报出。
+echo "· 安装 PySide6（GUI 绑定，pip）…"
+if ! "$ENV_PREFIX/bin/python" -m pip install --no-input "PySide6>=6.6"; then
+  echo "  ! PySide6 安装失败：图形界面将无法启动。可重跑本脚本或手动安装：" >&2
+  echo "    $ENV_PREFIX/bin/python -m pip install PySide6" >&2
+fi
+
 # v1.1 可选依赖：openpyxl 已随主环境安装；这里补齐 APBS 独立环境（Linux）
 # 并做一次存在性检查。失败不阻止部署，报告会明确标注 APBS 未运行。
 if [ -x "$SETUP/install_extras.sh" ]; then

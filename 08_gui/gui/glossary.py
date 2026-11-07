@@ -9,7 +9,7 @@ import html
 import re
 import unicodedata
 
-from PyQt5 import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .titlefix import safe_title
 from .theme import scaled_qss
@@ -1088,7 +1088,7 @@ class GlossaryDialog(QtWidgets.QDialog):
         fl.addWidget(btns)
         lay.addWidget(footer)
 
-        self._shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Ctrl+F"), self)
+        self._shortcut = QtGui.QShortcut(QtGui.QKeySequence("Ctrl+F"), self)
         self._shortcut.activated.connect(self._focus_search)
         self._refresh()
         self.search.setFocus()

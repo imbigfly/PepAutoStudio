@@ -8,8 +8,8 @@
 """
 import os
 
-from PyQt5 import QtCore, QtGui, QtWidgets
-from PyQt5.QtCore import Qt
+from .qt_compat import QtCore, QtGui, QtWidgets
+from .qt_compat import Qt
 from .theme import scaled_qss
 from . import schema, results
 from .config_io import estimate
@@ -19,8 +19,8 @@ from .widgets import (Card, ParamRow, AdvancedGroup, EditableTable,
 
 class ParamPage(QtWidgets.QWidget):
     """通用参数页：按 schema 自动渲染卡片 + 参数行（含 ⓘ 提示）"""
-    changed = QtCore.pyqtSignal()
-    step_nav = QtCore.pyqtSignal(str)
+    changed = QtCore.Signal()
+    step_nav = QtCore.Signal(str)
 
     def __init__(self, page: schema.Page, values: dict, parent=None):
         super().__init__(parent)
@@ -170,7 +170,7 @@ class ProductionPage(ParamPage):
 
     def _show_condition_kinds(self, key):
         if key == "kind":
-            ConditionKindsDialog(self.window()).exec_()
+            ConditionKindsDialog(self.window()).exec()
 
     def _load_force_preset(self):
         from conditions import force_scan_conditions
@@ -260,11 +260,11 @@ class AnalysisPage(ParamPage):
 # 第 7 页  运行监控
 # =====================================================================
 class MonitorPage(QtWidgets.QWidget):
-    start_clicked = QtCore.pyqtSignal()
-    stop_clicked = QtCore.pyqtSignal()
-    pause_clicked = QtCore.pyqtSignal()
-    qc_clicked = QtCore.pyqtSignal()
-    build_clicked = QtCore.pyqtSignal()
+    start_clicked = QtCore.Signal()
+    stop_clicked = QtCore.Signal()
+    pause_clicked = QtCore.Signal()
+    qc_clicked = QtCore.Signal()
+    build_clicked = QtCore.Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -280,7 +280,9 @@ class MonitorPage(QtWidgets.QWidget):
         bar = QtWidgets.QFrame()
         bl = QtWidgets.QHBoxLayout(bar)
         bl.setContentsMargins(0, 0, 0, 2)
-        bl.setSpacing(8)
+        # 间距 8→6：Qt6 的按钮最小宽度（QSS padding + 字体度量）比 Qt5 宽约 8px，
+        # 5 个按钮挤在 1024×720@130% 时会横向溢出 8px；间距收紧 2px 视觉无感。
+        bl.setSpacing(6)
         self.btn_run = QtWidgets.QPushButton("▶  开始运行")
         self.btn_run.setObjectName("Primary")
         self.btn_pause = QtWidgets.QPushButton("‖  暂停")
@@ -434,17 +436,17 @@ class MonitorPage(QtWidgets.QWidget):
 # 第 8 页  结果与报告
 # =====================================================================
 class ResultPage(QtWidgets.QWidget):
-    export_csv = QtCore.pyqtSignal()
-    export_fig = QtCore.pyqtSignal()
-    export_report = QtCore.pyqtSignal()
-    export_excel = QtCore.pyqtSignal()
-    export_md = QtCore.pyqtSignal()
-    export_zip = QtCore.pyqtSignal()
-    batch_changed = QtCore.pyqtSignal(str)
-    archive_batch = QtCore.pyqtSignal()
-    new_batch = QtCore.pyqtSignal()
-    run_analysis = QtCore.pyqtSignal()
-    refresh_clicked = QtCore.pyqtSignal()
+    export_csv = QtCore.Signal()
+    export_fig = QtCore.Signal()
+    export_report = QtCore.Signal()
+    export_excel = QtCore.Signal()
+    export_md = QtCore.Signal()
+    export_zip = QtCore.Signal()
+    batch_changed = QtCore.Signal(str)
+    archive_batch = QtCore.Signal()
+    new_batch = QtCore.Signal()
+    run_analysis = QtCore.Signal()
+    refresh_clicked = QtCore.Signal()
 
     SS_ROWS = ["α-螺旋 (H)", "3(10)-螺旋 (G)", "π-螺旋 (I)", "β-折叠 (E)",
                "β-桥 (B)", "转角 (T)", "弯曲 (S)", "卷曲 (C)"]
@@ -684,7 +686,7 @@ class ResultPage(QtWidgets.QWidget):
                           ("完整结果包 (.zip)", self.export_zip),
                           ("结构标注图 (.png)", self.export_fig),
                           ("距离时间序列 (.csv)", self.export_csv)]:
-            act = QtWidgets.QAction(text, menu)
+            act = QtGui.QAction(text, menu)
             act.triggered.connect(lambda _c=False, s=sig: s.emit())
             menu.addAction(act)
         self.btn_export.setMenu(menu)

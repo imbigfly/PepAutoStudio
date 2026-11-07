@@ -1,0 +1,47 @@
+[project]
+# 「肽省心 (PepEase)」—— 多肽分子模拟全流程工作台
+#
+# 说明：本产品不以 pip 包形态分发（runtime 由 micromamba/conda-pack 提供，
+# 见 09_deploy/），这份 pyproject.toml 的作用是：
+#   1. 声明 Python 侧依赖的"唯一真源"，conda 环境与离线安装器据此对齐；
+#   2. 供 IDE / 类型检查 / 未来工具链识别项目结构。
+# GROMACS、PyMOL、DSSP 等 conda 侧二进制依赖见 01_setup/environment.txt
+# 与 09_deploy/bootstrap.sh 的包清单，不在此重复。
+name = "pepease"
+version = "2.0.0"
+description = "多肽分子模拟全流程工作台：从序列到可交付的分子模拟报告"
+requires-python = ">=3.9"
+license = { text = "LGPL-3.0-or-later" }
+
+dependencies = [
+    # GUI（v2.0 起 PySide6，LGPL；PyQt5 已弃用——conda 环境里保留 pyqt 仅为
+    # pymol-open-source 的运行时依赖，产品代码一律经 gui.qt_compat 引 PySide6）
+    "PySide6>=6.6",
+    # 绘图
+    "matplotlib>=3.5",          # backend_qtagg 自 3.5 起可用
+    # 数据
+    "pandas",
+    "numpy",
+    "scipy",
+    "PyYAML",
+    "openpyxl",                 # Excel 导出
+    # 分析
+    "MDAnalysis",
+    "mdtraj",                   # 兜底 DSSP（mdtraj.compute_dssp）
+    # 跨平台进程管理（v2.0：后台托管/暂停/停止统一走 psutil）
+    "psutil>=5.9",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pyinstaller>=6.0",         # 微型启动器 PepEase.exe / .app 打包
+]
+
+[tool.setuptools]
+# 源码树直跑（PYTHONPATH=08_gui + 根目录 tools/），不构建 wheel；
+# 仅声明包位置供工具识别。
+packages = []
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"

@@ -2,8 +2,8 @@
 """主窗口"""
 import copy
 import os, sys, json, time, traceback
-from PyQt5 import QtCore, QtGui, QtWidgets
-from PyQt5.QtCore import Qt, QProcess
+from .qt_compat import QtCore, QtGui, QtWidgets
+from .qt_compat import Qt, QProcess
 
 from . import schema, config_io, md_bridge, exporters, results, build_stamp, paths, preset_store, runtime
 from . import ui_settings
@@ -98,7 +98,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.menuBar().setVisible(False)
             for key, slot in [("Ctrl+R", self.start_run), ("Ctrl+P", self.pause_run),
                               ("F1", self.show_glossary)]:
-                sc = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
+                sc = QtGui.QShortcut(QtGui.QKeySequence(key), self)
                 sc.activated.connect(slot)
 
         root_w = QtWidgets.QWidget(); root_w.setObjectName("Root")
@@ -174,6 +174,11 @@ class MainWindow(QtWidgets.QMainWindow):
         rv.addWidget(self.edit_bar)
 
         self.stack = QtWidgets.QStackedWidget()
+        # PySide6 生命周期：removeWidget 之后 QScrollArea 的包装器一旦被 GC，
+        # shiboken 会删掉无父级的 C++ 对象，级联销毁里面的页面（PyQt5 只泄漏
+        # 不删除，所以 v1.x 没暴露）。所有 _scroll 产物统一登记保活，
+        # _rebuild_pages 反复重建也不会把 monitor/result 连带删掉。
+        self._page_scrolls = []
         self.pages = build_pages(self.cfg)
         self._wire_pages()
         for pid, _ in NAV[:len(schema.ALL_PAGES)]:
@@ -226,7 +231,7 @@ class MainWindow(QtWidgets.QMainWindow):
         presets = preset_store.list_presets()
         for i, p in enumerate(presets[:9], start=1):
             tag = "内置" if p.builtin else "我的"
-            act = QtWidgets.QAction(f"[{tag}] {p.name}", menu)
+            act = QtGui.QAction(f"[{tag}] {p.name}", menu)
             act.setToolTip(p.description or p.mode_label)
             act.setStatusTip(p.description or p.mode_label)
             if with_shortcut:
@@ -235,10 +240,10 @@ class MainWindow(QtWidgets.QMainWindow):
             act.triggered.connect(lambda _c=False, n=p.name: self.apply_preset(n))
             menu.addAction(act)
         menu.addSeparator()
-        a = QtWidgets.QAction("保存当前参数为预设…", menu)
+        a = QtGui.QAction("保存当前参数为预设…", menu)
         a.triggered.connect(self.save_current_preset)
         menu.addAction(a)
-        a = QtWidgets.QAction("管理预设…", menu)
+        a = QtGui.QAction("管理预设…", menu)
         a.triggered.connect(self.open_preset_manager)
         menu.addAction(a)
 
@@ -260,7 +265,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         if not sys.platform.startswith("darwin"):
             for i, p in enumerate(preset_store.list_presets()[:9], start=1):
-                sc = QtWidgets.QShortcut(QtGui.QKeySequence(f"Ctrl+{i}"), self)
+                sc = QtGui.QShortcut(QtGui.QKeySequence(f"Ctrl+{i}"), self)
                 sc.activated.connect(lambda n=p.name: self.apply_preset(n))
                 self._preset_shortcuts.append(sc)
 
@@ -274,7 +279,7 @@ class MainWindow(QtWidgets.QMainWindow):
             ("暂停 / 继续", self.pause_run, "Ctrl+P"),
             ("停止", self.stop_run, ""),
         ]:
-            a = QtWidgets.QAction(text, m2)
+            a = QtGui.QAction(text, m2)
             if key:
                 a.setShortcut(QtGui.QKeySequence(key))
             a.triggered.connect(lambda _c=False, f=slot: f())
@@ -295,13 +300,13 @@ class MainWindow(QtWidgets.QMainWindow):
         menu.clear()
         if not hasattr(self, "_font_actions"):
             self._font_actions = {}
-        group = QtWidgets.QActionGroup(menu)
+        group = QtGui.QActionGroup(menu)
         group.setExclusive(True)
         cur = theme.current_font_scale()
 
         fs = menu.addMenu("字体大小")
         for label, scale in theme.FONT_SCALE_PRESETS:
-            a = QtWidgets.QAction(label, fs)
+            a = QtGui.QAction(label, fs)
             a.setCheckable(True)
             a.setChecked(abs(scale - cur) < 1e-6)
             a.triggered.connect(
@@ -310,12 +315,12 @@ class MainWindow(QtWidgets.QMainWindow):
             fs.addAction(a)
             self._font_actions.setdefault(round(scale, 2), []).append(a)
         fs.addSeparator()
-        a_custom = QtWidgets.QAction("自定义…", fs)
+        a_custom = QtGui.QAction("自定义…", fs)
         a_custom.triggered.connect(self.show_settings)
         fs.addAction(a_custom)
 
         menu.addSeparator()
-        a_open = QtWidgets.QAction("界面设置…", menu)
+        a_open = QtGui.QAction("界面设置…", menu)
         a_open.setToolTip("调整界面字体大小，布局随字号自适应")
         a_open.triggered.connect(self.show_settings)
         menu.addAction(a_open)
@@ -333,7 +338,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def show_settings(self):
         """打开「界面设置」弹窗：滑动选字号，应用后立即生效并记住。"""
         dlg = SettingsDialog(self, current_scale=theme.current_font_scale())
-        if dlg.exec_() and abs(dlg.result_scale - theme.current_font_scale()) > 1e-6:
+        if dlg.exec() and abs(dlg.result_scale - theme.current_font_scale()) > 1e-6:
             self._defer_apply_scale(dlg.result_scale)
 
     def apply_font_scale(self, scale, save=True):
@@ -385,12 +390,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def _fill_about_menu(self, menu, with_shortcut=False):
         """「关于」菜单：系统信息 + 名词解释。"""
         menu.clear()
-        about = QtWidgets.QAction(f"关于{APP_NAME}…", menu)
+        about = QtGui.QAction(f"关于{APP_NAME}…", menu)
         about.setToolTip(f"查看{APP_NAME}的系统名称、标语和版本号")
         about.triggered.connect(self.show_about)
         menu.addAction(about)
         menu.addSeparator()
-        glossary = QtWidgets.QAction("名词解释…", menu)
+        glossary = QtGui.QAction("名词解释…", menu)
         glossary.setToolTip("查看系统专业术语的通俗解释")
         if with_shortcut:
             glossary.setShortcut(QtGui.QKeySequence("F1"))
@@ -431,7 +436,7 @@ class MainWindow(QtWidgets.QMainWindow):
         cmenu = QtWidgets.QMenu(cfg_btn)
         for text, slot in [("导入 config.yaml…", self.import_cfg),
                            ("导出 config.yaml…", self.export_cfg)]:
-            a = QtWidgets.QAction(text, cmenu)
+            a = QtGui.QAction(text, cmenu)
             a.triggered.connect(lambda _c=False, f=slot: f())
             cmenu.addAction(a)
         cfg_btn.setMenu(cmenu)
@@ -550,17 +555,17 @@ class MainWindow(QtWidgets.QMainWindow):
             res = config_io.validate(self.collect())
         dlg = ValidationDialog(res, self)
         dlg.rerun.connect(lambda: (self._refresh_validation(), dlg.accept()))
-        dlg.exec_()
+        dlg.exec()
 
     def show_about(self):
         """打开「关于」：系统名称、标语与版本号。"""
         dlg = AboutDialog(self)
-        dlg.exec_()
+        dlg.exec()
 
     def show_glossary(self):
         """打开「名词解释」：按主题浏览或搜索系统专业术语。"""
         dlg = GlossaryDialog(self)
-        dlg.exec_()
+        dlg.exec()
 
     # ---------------------------------------------------------- 预设管理
     def _edit_bar_widget(self):
@@ -703,7 +708,7 @@ class MainWindow(QtWidgets.QMainWindow):
         default = preset_store.unique_name(
             "我的预设_" + time.strftime("%Y%m%d_%H%M"), set(preset_store.all_names()))
         dlg = PresetNameDialog(self, "保存当前参数为预设", default, "")
-        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+        if dlg.exec() != QtWidgets.QDialog.Accepted:
             return
         name, desc = dlg.values()
         existing = preset_store.get(name)
@@ -733,7 +738,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def open_preset_manager(self):
         dlg = PresetManagerDialog(self, self.collect())
-        dlg.exec_()
+        dlg.exec()
         self._rebuild_preset_menus()
         if dlg.result_action == "apply" and dlg.result_name:
             self.apply_preset(dlg.result_name)
@@ -749,7 +754,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 name + " 副本", set(preset_store.all_names()))
             dlg = PresetNameDialog(
                 self, "内置预设只读，先复制一份", default, preset.description)
-            if dlg.exec_() != QtWidgets.QDialog.Accepted:
+            if dlg.exec() != QtWidgets.QDialog.Accepted:
                 return
             new_name, _desc = dlg.values()
             try:
@@ -802,7 +807,7 @@ class MainWindow(QtWidgets.QMainWindow):
         default = preset_store.unique_name(
             old + " 副本", set(preset_store.all_names()))
         dlg = PresetNameDialog(self, "另存为预设", default, "")
-        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+        if dlg.exec() != QtWidgets.QDialog.Accepted:
             return
         name, desc = dlg.values()
         try:
@@ -846,7 +851,7 @@ class MainWindow(QtWidgets.QMainWindow):
         b_discard = box.addButton("不保存直接运行", QtWidgets.QMessageBox.ActionRole)
         box.addButton("取消", QtWidgets.QMessageBox.RejectRole)
         box.setDefaultButton(b_save)
-        box.exec_()
+        box.exec()
         clicked = box.clickedButton()
         if clicked is b_save:
             return "save"
@@ -869,6 +874,7 @@ class MainWindow(QtWidgets.QMainWindow):
         il.addWidget(w)
         il.addStretch(1)
         sc.setWidget(inner)
+        self._page_scrolls.append(sc)   # 见 __init__ 里 _page_scrolls 的说明
         return sc
 
     def _switch(self, row):
@@ -1545,7 +1551,7 @@ class MainWindow(QtWidgets.QMainWindow):
         box.setCheckBox(force_box)
         btn_go = box.addButton("开始重建", QtWidgets.QMessageBox.YesRole)
         box.addButton("取消", QtWidgets.QMessageBox.RejectRole)
-        box.exec_()
+        box.exec()
         clicked = box.clickedButton()
         if clicked is not btn_go:
             self.monitor.append_log("[体系] 已取消，未做任何改动。")
@@ -1584,7 +1590,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     else QtWidgets.QMessageBox.Warning)
         box.setText("平衡正常 ✓" if ok else "有项目超出合理范围 ⚠")
         box.setInformativeText("\n\n".join(lines) or "（没有可判断的项目）")
-        box.exec_()
+        box.exec()
 
     def _generic_done(self, code, _status=None):
         tag = getattr(self, "_ana_tag", "任务")
@@ -1891,10 +1897,11 @@ def _log_gui_error(text):
 def install_excepthook():
     """把槽函数里没接住的异常变成"看得见的报错"，而不是让整个界面凭空消失。
 
-    PyQt5 的默认行为是：槽里抛出未捕获异常 → 打印 traceback → 调 qFatal() → abort。
-    用户看到的只有系统弹的"「肽省心」意外退出"，没有任何线索。
-    实测：只要 sys.excepthook 被换成非默认实现，PyQt5 就不再 abort，所以这里
-    既写日志又弹中文提示框（弹框延后到事件循环空闲时，避免在深递归的残余栈上开窗口）。
+    PyQt5（v1.x）时代：槽里抛出未捕获异常 → 打印 traceback → 调 qFatal() → abort，
+    用户只看到"「肽省心」意外退出"。PySide6（v2.0 起）默认不再 abort，但异常
+    只打印到 stderr——双击启动的用户照样什么都看不见。所以这里仍然接管
+    sys.excepthook：既写日志又弹中文提示框（弹框延后到事件循环空闲时，
+    避免在深递归的残余栈上开窗口）。
     """
     def hook(exc_type, exc, tb):
         text = "".join(traceback.format_exception(exc_type, exc, tb))
@@ -1962,4 +1969,4 @@ def run():
     if _icon:
         app.setWindowIcon(QtGui.QIcon(_icon))
     w = MainWindow(); w.show()
-    sys.exit(app.exec_())
+    sys.exit(app.exec())

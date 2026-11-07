@@ -33,8 +33,9 @@ def check(name, ok, detail=""):
 
 
 def main():
-    from PyQt5 import QtWidgets, QtCore
-    from PyQt5.QtWidgets import QPushButton, QToolButton
+    from gui import qt_compat
+    from gui.qt_compat import QtWidgets, QtCore
+    from gui.qt_compat import QPushButton, QToolButton
     from gui import schema, config_io, md_bridge, exporters
     from gui.widgets import FieldEditor
     from gui.main_window import MainWindow
@@ -136,12 +137,12 @@ def main():
     n_btn = 0
     for b in w.findChildren(QPushButton):
         n_btn += 1
-        if b.receivers(b.clicked) == 0:
+        if qt_compat.receiver_count(b, b.clicked) == 0:
             dead.append(b.text())
     for b in w.findChildren(QToolButton):
         if b.objectName() in ("InfoIcon", "AdvToggle"):
             n_btn += 1
-            if b.receivers(b.clicked) == 0:
+            if qt_compat.receiver_count(b, b.clicked) == 0:
                 dead.append(b.text())
     check(f"{n_btn} 个按钮/图标全部接线", not dead, "；".join(dead[:6]))
     ms = [x for x in w.findChildren(QToolButton) if x.objectName() == "MultiSelect"]

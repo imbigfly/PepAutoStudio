@@ -56,7 +56,7 @@ $PY - <<'PYEOF'
 import sys
 mods = [("MDAnalysis","MDAnalysis"), ("mdtraj","mdtraj"), ("numpy","numpy"),
         ("scipy","scipy"), ("pandas","pandas"), ("matplotlib","matplotlib"),
-        ("yaml","PyYAML"), ("PyQt5.QtWidgets","PyQt5"), ("pymol","PyMOL")]
+        ("yaml","PyYAML"), ("PySide6.QtWidgets","PySide6"), ("pymol","PyMOL")]
 bad = 0
 for imp, name in mods:
     try:
@@ -179,10 +179,10 @@ if [ "$HEADLESS" = "1" ]; then
   info "当前是无图形界面的环境（集群/SSH），跳过 GUI 检查。"
   info "这类机器用命令行模式即可：cd 08_gui && ./run_engine.sh config.yaml"
 else
-info "离屏构建一次 GUI（验证 PyQt5 / Qt 插件是否完好）…"
-if ( cd "$ROOT/08_gui" && QT_QPA_PLATFORM=offscreen "$PY" -c "
+info "离屏构建一次 GUI（验证 PySide6 / Qt 插件是否完好）…"
+if ( cd "$ROOT/08_gui" && QT_QPA_PLATFORM=offscreen QT_API=pyside6 "$PY" -c "
 import sys; sys.path.insert(0,'.')
-from PyQt5 import QtWidgets
+from PySide6 import QtWidgets
 from gui.theme import QSS
 from gui.main_window import MainWindow
 app = QtWidgets.QApplication([]); app.setStyleSheet(QSS)

@@ -85,7 +85,7 @@ def install():
     if _INSTALLED or not _LINUX:
         return
     _INSTALLED = True
-    from PyQt5.QtWidgets import QDialog, QFileDialog, QMessageBox
+    from .qt_compat import QDialog, QFileDialog, QMessageBox
     for name in ("information", "warning", "critical", "question", "about", "aboutQt"):
         _patch_static(QMessageBox, name)
     for name in ("getOpenFileName", "getOpenFileNames", "getSaveFileName",

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """可复用控件：ⓘ 提示图标、参数行、卡片、可增删表格、校验面板"""
-from PyQt5 import QtCore, QtGui, QtWidgets
-from PyQt5.QtCore import Qt
+from .qt_compat import QtCore, QtGui, QtWidgets
+from .qt_compat import Qt
 from . import schema, APP_NAME, APP_CATEGORY, APP_SLOGAN, __version__
 from .theme import LEVEL_COLOR, scaled_px, scaled_qss, scaled_row_px
 from .titlefix import safe_title
@@ -381,7 +381,7 @@ class InfoIcon(QtWidgets.QToolButton):
 
     def _show(self):
         dlg = InfoDialog(self.field, self.window())
-        dlg.exec_()
+        dlg.exec()
 
 
 class ConditionKindsDialog(QtWidgets.QDialog):
@@ -450,7 +450,7 @@ class ConditionKindsDialog(QtWidgets.QDialog):
 # 参数编辑器
 # =====================================================================
 class FieldEditor(QtWidgets.QWidget):
-    changed = QtCore.pyqtSignal()
+    changed = QtCore.Signal()
 
     def __init__(self, field: schema.Field, value=None, parent=None):
         super().__init__(parent)
@@ -512,7 +512,7 @@ class FieldEditor(QtWidgets.QWidget):
             self._checks = []
             cur = _as_list(v)
             for opt in (field.options or []):
-                act = QtWidgets.QAction(opt, menu)
+                act = QtGui.QAction(opt, menu)
                 act.setCheckable(True)
                 act.setChecked(opt in cur)
                 act.toggled.connect(self._multi_text)
@@ -707,6 +707,9 @@ class ParamRow(QtWidgets.QWidget):
         desc.setWordWrap(True)
         # 说明列不设最小宽度：字号放大、窗口偏窄时优先压缩说明（可换行），
         # 换来 1024×720 在 150% 字号下整行仍不出现横向滚动。
+        # Qt6 的 wordwrap QLabel minimumSizeHint 比 Qt5 大了几像素（33-49px），
+        # 光"不设"压不住，必须显式放开下限，否则 130% 字号下 p5 溢出 8px。
+        desc.setMinimumWidth(1)
         desc.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         lay.addWidget(desc, 0, 3)
         self._head = head
@@ -814,8 +817,8 @@ class AdvancedGroup(QtWidgets.QWidget):
 # 可增删表格
 # =====================================================================
 class EditableTable(QtWidgets.QWidget):
-    changed = QtCore.pyqtSignal()
-    header_clicked = QtCore.pyqtSignal(str)
+    changed = QtCore.Signal()
+    header_clicked = QtCore.Signal(str)
 
     def __init__(self, columns, rows=None, parent=None,
                  stretch_last=None, enable_map=None, kind_col=0):
@@ -831,6 +834,11 @@ class EditableTable(QtWidgets.QWidget):
         v.setSpacing(10)
 
         self.table = QtWidgets.QTableWidget(0, len(columns))
+        # Qt6 把"各列显式宽度之和"计进最小尺寸提示：恒力 7 列在 130% 字号下
+        # 会把整页顶出 8px 横向滚动（Qt5 不会）。列多时让表格自己出内部横向
+        # 滚动条即可，"页面级无横向滚动"的产品承诺不受影响。
+        self.table.setMinimumWidth(1)
+        self.setMinimumWidth(1)
         self.table.setHorizontalHeaderLabels([c[1] for c in columns])
         self._header_info = {}
         self.table.horizontalHeader().sectionClicked.connect(self._header_clicked)
@@ -1110,7 +1118,7 @@ class ValidationBadge(QtWidgets.QPushButton):
 class ValidationDialog(QtWidgets.QDialog):
     """参数校验明细：按 错误 / 提醒 / 提示 分组，附所属参数名。"""
 
-    rerun = QtCore.pyqtSignal()
+    rerun = QtCore.Signal()
 
     def __init__(self, results, parent=None):
         super().__init__(parent)

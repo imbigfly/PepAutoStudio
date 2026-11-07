@@ -10,8 +10,8 @@ import os
 import sys
 
 import pandas as pd
-from PyQt5 import QtWidgets, QtCore
-from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
+from .qt_compat import QtWidgets, QtCore
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 
 from . import schema
@@ -349,7 +349,7 @@ class ChartPanel(QtWidgets.QWidget):
 
     # ---------------------------------------------------------- 导出
     def export_all_clicked(self):
-        from PyQt5.QtWidgets import QFileDialog, QMessageBox
+        from .qt_compat import QFileDialog, QMessageBox
         d = QFileDialog.getExistingDirectory(self, "选择曲线图输出目录",
                                              self.data_dir or ".")
         if not d:
@@ -359,7 +359,7 @@ class ChartPanel(QtWidgets.QWidget):
                                 f"共 {len(made)} 张：\n\n" + "\n".join(made))
 
     def save_png(self):
-        from PyQt5.QtWidgets import QFileDialog
+        from .qt_compat import QFileDialog
         name = self.combo.currentText().replace(" ", "_").replace("（", "(").replace("）", ")")
         default = os.path.join(self.data_dir or ".", f"曲线_{name}.png")
         p, _ = QFileDialog.getSaveFileName(self, "保存曲线图", default, "PNG (*.png)")

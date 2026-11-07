@@ -134,7 +134,7 @@ _FONT_DIR = os.path.join(runtime.assets_dir(), "fonts")
 def load_bundled_fonts():
     """把 assets/fonts 里的字体注册到 Qt，返回注册到的字体族名。"""
     try:
-        from PyQt5.QtGui import QFontDatabase
+        from .qt_compat import QFontDatabase
     except Exception:
         return []
     fams = []
@@ -165,12 +165,12 @@ def resolve_ui_font_family(loaded=None):
     """
     import sys as _sys
     try:
-        from PyQt5.QtGui import QFontDatabase
+        from .qt_compat import QFontDatabase
     except Exception:
         return "Noto Sans CJK SC" if not _sys.platform.startswith(("darwin", "win")) else (
             "PingFang SC" if _sys.platform.startswith("darwin") else "Microsoft YaHei")
 
-    available = set(QFontDatabase().families())
+    available = set(QFontDatabase.families())
     if loaded:
         available.update(loaded)
 
@@ -220,11 +220,13 @@ def _platform_default_font():
 def font_supports_chinese(family):
     """检查指定字体族是否真的包含常用汉字字形。"""
     try:
-        from PyQt5.QtGui import QFont, QFontMetrics
+        from .qt_compat import QFont, QFontMetrics
     except Exception:
         return False
     fm = QFontMetrics(QFont(family))
-    return all(fm.inFont(ch) for ch in "肽省心分子模拟报告")
+    # 必须走 inFontUcs4(ord(ch))：PySide6 对 str 字符的隐式转换有 bug
+    # （如 U+7701「省」inFont() 误报 False，但字形明明存在、advance 正常）。
+    return all(fm.inFontUcs4(ord(ch)) for ch in "肽省心分子模拟报告")
 
 
 def qss_for(family=None, scale=None):
@@ -334,7 +336,7 @@ def apply_ui_font(app, scale=None):
     scale 不传时保持当前缩放（模块级 _SCALE）；run() 启动时会把
     ui_settings 里保存的缩放先 set_font_scale() 再调到这里。
     """
-    from PyQt5.QtGui import QFont
+    from .qt_compat import QFont
     if scale is not None:
         set_font_scale(scale)
     loaded = load_bundled_fonts()

@@ -217,8 +217,8 @@ def md_to_html(text):
 
 # ------------------------------------------------------------------ 打开文件
 def open_path(path):
-    from PyQt5.QtCore import QUrl
-    from PyQt5.QtGui import QDesktopServices
+    from .qt_compat import QUrl
+    from .qt_compat import QDesktopServices
     return QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(path)))
 
 

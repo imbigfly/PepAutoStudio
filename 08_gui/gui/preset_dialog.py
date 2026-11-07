@@ -8,8 +8,8 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
-from PyQt5 import QtCore, QtGui, QtWidgets
-from PyQt5.QtCore import Qt
+from .qt_compat import QtCore, QtGui, QtWidgets
+from .qt_compat import Qt
 
 from . import config_io, preset_store, schema
 from .theme import scaled_qss
@@ -587,7 +587,7 @@ class PresetManagerDialog(QtWidgets.QDialog):
             return
         suggested = preset_store.unique_name(p.name + " 副本", set(preset_store.all_names()))
         dlg = PresetNameDialog(self, "复制预设", suggested, p.description)
-        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+        if dlg.exec() != QtWidgets.QDialog.Accepted:
             return
         name, desc = dlg.values()
         try:
@@ -638,7 +638,7 @@ class PresetManagerDialog(QtWidgets.QDialog):
     def _new(self):
         default = "我的预设_" + time.strftime("%Y%m%d_%H%M")
         dlg = PresetNameDialog(self, "新建预设（当前参数）", default, "")
-        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+        if dlg.exec() != QtWidgets.QDialog.Accepted:
             return
         name, desc = dlg.values()
         try:
@@ -687,7 +687,7 @@ class PresetManagerDialog(QtWidgets.QDialog):
             b_rename = box.addButton("另存为…", QtWidgets.QMessageBox.AcceptRole)
             b_skip = box.addButton("跳过", QtWidgets.QMessageBox.RejectRole)
             box.addButton("取消", QtWidgets.QMessageBox.DestructiveRole)
-            box.exec_()
+            box.exec()
             clicked = box.clickedButton()
             if clicked is b_rename:
                 return "rename"
@@ -698,7 +698,7 @@ class PresetManagerDialog(QtWidgets.QDialog):
         b_over = box.addButton("覆盖", QtWidgets.QMessageBox.AcceptRole)
         b_rename = box.addButton("另存为…", QtWidgets.QMessageBox.ActionRole)
         b_skip = box.addButton("跳过", QtWidgets.QMessageBox.RejectRole)
-        box.exec_()
+        box.exec()
         clicked = box.clickedButton()
         if clicked is b_over:
             return "overwrite"
@@ -716,7 +716,7 @@ class PresetManagerDialog(QtWidgets.QDialog):
         b_one = box.addButton("导出所选", QtWidgets.QMessageBox.AcceptRole)
         b_all = box.addButton("导出全部", QtWidgets.QMessageBox.ActionRole)
         box.addButton("取消", QtWidgets.QMessageBox.RejectRole)
-        box.exec_()
+        box.exec()
         names = None
         if box.clickedButton() is b_one:
             names = [p.name]

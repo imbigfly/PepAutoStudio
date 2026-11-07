@@ -125,7 +125,8 @@ def grab(widget, name):
 
 
 def main():
-    from PyQt5 import QtWidgets, QtCore, QtGui
+    from gui import qt_compat
+    from gui.qt_compat import QtWidgets, QtCore, QtGui
     from gui.theme import apply_ui_font, font_supports_chinese
     from gui import schema, config_io, md_bridge, exporters, results, report as report_mod
     from gui.main_window import MainWindow, NAV
@@ -156,7 +157,7 @@ def main():
     STATE["env"] = {
         "platform": sys.platform,
         "ui_font": ui_font,
-        "qt": QtCore.QT_VERSION_STR,
+        "qt": qt_compat.qt_version(),
         "python": sys.version.split()[0],
         "config": cfg_path,
         "version": __import__("gui").__version__,
@@ -202,7 +203,7 @@ def main():
                    and win.lbl_status_right.text().startswith("v"),
                    win.lbl_status_proj.text()))
     check("顶部有参数校验徽标（可点击）",
-          lambda: (win.val_badge.receivers(win.val_badge.clicked) > 0
+          lambda: (qt_compat.receiver_count(win.val_badge, win.val_badge.clicked) > 0
                    or win.val_badge.isVisible(), win.val_badge.text()))
     check("顶部操作栏按钮齐全（预设/配置/开始）",
           lambda: (win.preset_btn.menu() is not None
@@ -291,7 +292,7 @@ def main():
             if b.objectName() in ("qt_msgbox_buttonbox",):
                 continue
             try:
-                wired = b.receivers(b.clicked) > 0
+                wired = qt_compat.receiver_count(b, b.clicked) > 0
             except RuntimeError:
                 # Qt 内部创建的按钮不归 Python 管，跳过。
                 continue
@@ -508,7 +509,7 @@ def main():
         class FakeNameDialog:
             def __init__(self, *a, **k):
                 self._v = ("快速测试 测试副本", "复制后编辑")
-            def exec_(self):
+            def exec(self):
                 return QtWidgets.QDialog.Accepted
             def values(self):
                 return self._v
@@ -860,7 +861,7 @@ def main():
         label_ok = item is not None and "类型" in item.text() and "ⓘ" in item.text()
         tip_ok = item is not None and bool(item.toolTip())
         opened = []
-        with patched(ConditionKindsDialog, "exec_",
+        with patched(ConditionKindsDialog, "exec",
                      lambda self: opened.append(self) or 0):
             pt.table.horizontalHeader().sectionClicked.emit(0)
         if not opened:

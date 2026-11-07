@@ -2,7 +2,7 @@
 """渲染界面各页完整内容为 PNG"""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from PyQt5 import QtWidgets, QtCore
+from gui.qt_compat import QtWidgets, QtCore
 from gui.theme import apply_ui_font
 from gui.main_window import MainWindow, NAV
 from gui.widgets import InfoDialog
@@ -37,4 +37,4 @@ def grab():
     app.quit()
 
 QtCore.QTimer.singleShot(800, grab)
-app.exec_()
+app.exec()
