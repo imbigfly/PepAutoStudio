@@ -12,6 +12,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
 
 from . import config_io, preset_store, schema
+from .theme import scaled_qss
 
 _KIND_CN = {"hydrostatic": "静水压", "semiisotropic": "单轴", "constant_force": "恒力"}
 
@@ -444,7 +445,7 @@ class PresetManagerDialog(QtWidgets.QDialog):
         readonly = (f"<p style='color:#b45309'><b>只读：</b>{_esc(p.readonly_reason)}</p>"
                     if p.readonly_reason else "")
         desc = _esc(p.description).replace("\n", "<br>") or "（没有说明）"
-        self.summary.setHtml(f"""
+        self.summary.setHtml(scaled_qss(f"""
         <div style="font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;color:#334155;line-height:1.75">
           <h2 style="margin:0 0 4px 0;color:#0f172a;font-size:22px">{_esc(p.name)}</h2>
           <p style="margin:0 0 14px 0;color:#94a3b8">
@@ -459,7 +460,7 @@ class PresetManagerDialog(QtWidgets.QDialog):
             <tr><td style="color:#64748b">校验</td><td>{'；'.join(status)}</td></tr>
           </table>
           {extra_warn}{readonly}
-        </div>""")
+        </div>"""))
 
         self._fill_param_tables()
         self._fill_conditions(resolved)

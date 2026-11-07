@@ -3,7 +3,7 @@
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
 from . import schema, APP_NAME, APP_CATEGORY, APP_SLOGAN, __version__
-from .theme import LEVEL_COLOR
+from .theme import LEVEL_COLOR, scaled_px, scaled_qss, scaled_row_px
 from .titlefix import safe_title
 
 
@@ -17,9 +17,10 @@ class NavItemDelegate(QtWidgets.QStyledItemDelegate):
     SECTION_HEIGHT = 34
 
     def sizeHint(self, option, index):
+        # 行高随界面字体缩放（设置里改字号时与 QSS 保持同一比例）
         if index.data(Qt.UserRole) is None:
-            return QtCore.QSize(0, self.SECTION_HEIGHT)
-        return QtCore.QSize(0, self.ROW_HEIGHT)
+            return QtCore.QSize(0, scaled_px(self.SECTION_HEIGHT))
+        return QtCore.QSize(0, scaled_px(self.ROW_HEIGHT))
 
     def paint(self, painter, option, index):
         painter.save()
@@ -71,7 +72,7 @@ class NavItemDelegate(QtWidgets.QStyledItemDelegate):
         title = parts[1] if len(parts) == 2 and parts[0].isdigit() else text
 
         number_font = QtGui.QFont(option.font)
-        number_font.setPixelSize(11)
+        number_font.setPixelSize(scaled_px(11))
         number_font.setBold(True)
         painter.setFont(number_font)
         painter.setPen(number_color)
@@ -82,7 +83,7 @@ class NavItemDelegate(QtWidgets.QStyledItemDelegate):
         text_width = max(10.0, row.right() - label_x - 10)
 
         title_font = QtGui.QFont(option.font)
-        title_font.setPixelSize(13)
+        title_font.setPixelSize(scaled_px(13))
         title_font.setWeight(QtGui.QFont.DemiBold if selected else QtGui.QFont.Normal)
         painter.setFont(title_font)
         painter.setPen(QtGui.QColor("#1d4ed8") if selected else QtGui.QColor("#334155"))
@@ -95,7 +96,7 @@ class NavItemDelegate(QtWidgets.QStyledItemDelegate):
                 Qt.AlignLeft | Qt.AlignVCenter, title_text)
 
             subtitle_font = QtGui.QFont(option.font)
-            subtitle_font.setPixelSize(10)
+            subtitle_font.setPixelSize(scaled_px(10))
             painter.setFont(subtitle_font)
             painter.setPen(QtGui.QColor("#5b7fc7") if selected else QtGui.QColor("#94a3b8"))
             subtitle_fm = QtGui.QFontMetrics(subtitle_font)
@@ -112,7 +113,7 @@ class NavItemDelegate(QtWidgets.QStyledItemDelegate):
 
     def _paint_section(self, painter, rect, text):
         font = QtGui.QFont(painter.font())
-        font.setPixelSize(10)
+        font.setPixelSize(scaled_px(10))
         font.setBold(True)
         font.setLetterSpacing(QtGui.QFont.AbsoluteSpacing, 1.1)
         painter.setFont(font)
@@ -144,15 +145,15 @@ class InfoDialog(QtWidgets.QDialog):
     def __init__(self, field: schema.Field, parent=None):
         super().__init__(parent)
         self.setWindowTitle(safe_title(f"参数说明 · {field.label}"))
-        self.setMinimumWidth(460)
-        self.setStyleSheet("""
+        self.setMinimumWidth(scaled_px(460))
+        self.setStyleSheet(scaled_qss("""
             QDialog { background:#ffffff; }
             QLabel#T  { font-size:16px; font-weight:700; color:#0f172a; }
             QLabel#K  { font-size:11.5px; font-weight:700; color:#2563eb; padding-top:10px; }
             QLabel#V  { font-size:13px;   color:#334155; line-height:1.7; }
             QLabel#KV { font-size:13px;   color:#334155; }
             QLabel#Sec{ font-size:11.5px; color:#94a3b8; }
-        """)
+        """))
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(4)
@@ -195,7 +196,7 @@ class InfoDialog(QtWidgets.QDialog):
         btns.button(QtWidgets.QDialogButtonBox.Ok).setText("知道了")
         btns.accepted.connect(self.accept)
         lay.addWidget(btns)
-        self.setMinimumWidth(540)
+        self.setMinimumWidth(scaled_px(540))
         self.adjustSize()
 
 
@@ -205,8 +206,8 @@ class AboutDialog(QtWidgets.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle(safe_title(f"关于 {APP_NAME}"))
-        self.setFixedWidth(460)
-        self.setStyleSheet("""
+        self.setFixedWidth(scaled_px(460))
+        self.setStyleSheet(scaled_qss("""
             QDialog { background:#ffffff; }
             QLabel#AboutMark  { background:#2563eb; color:#ffffff; border-radius:14px;
                                 font-size:24px; font-weight:700; }
@@ -217,7 +218,7 @@ class AboutDialog(QtWidgets.QDialog):
                                 padding:12px 14px; }
             QLabel#AboutKey   { font-size:12px; color:#94a3b8; }
             QLabel#AboutVer   { font-size:13px; color:#334155; font-weight:600; }
-        """)
+        """))
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(24, 22, 24, 18)
@@ -268,6 +269,102 @@ class AboutDialog(QtWidgets.QDialog):
         btns.button(QtWidgets.QDialogButtonBox.Ok).setText("知道了")
         btns.accepted.connect(self.accept)
         lay.addWidget(btns)
+
+
+class SettingsDialog(QtWidgets.QDialog):
+    """「设置」弹窗：调整界面字体大小，滑动实时预览，确定后由主窗口应用。"""
+
+    def __init__(self, parent=None, current_scale=1.0):
+        super().__init__(parent)
+        from .theme import BASE_FONT_PX, SCALE_MAX, SCALE_MIN, clamp_font_scale
+        self.setWindowTitle(safe_title(f"{APP_NAME} · 界面设置"))
+        self.setFixedWidth(scaled_px(430))
+        self.setStyleSheet(scaled_qss("""
+            QDialog { background:#ffffff; }
+            QLabel#DlgTitle { font-size:16px; font-weight:700; color:#0f172a; }
+            QLabel#DlgSub   { font-size:12px; color:#94a3b8; }
+            QLabel#ScaleValue { font-size:15px; font-weight:700; color:#2563eb; }
+            QLabel#ScaleCalc { font-size:12px; color:#64748b; }
+        """))
+        self.result_scale = clamp_font_scale(current_scale)
+
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(24, 20, 24, 16)
+        lay.setSpacing(12)
+
+        title = QtWidgets.QLabel("界面设置")
+        title.setObjectName("DlgTitle")
+        lay.addWidget(title)
+        sub = QtWidgets.QLabel(
+            "调整整个界面的字体大小，布局随字号自适应；\n"
+            "设置会记住，下次打开仍是所选大小。")
+        sub.setObjectName("DlgSub")
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(10)
+        cap = QtWidgets.QLabel("字体大小")
+        row.addWidget(cap)
+        self.slider = QtWidgets.QSlider(Qt.Horizontal)
+        self.slider.setRange(int(SCALE_MIN * 100), int(SCALE_MAX * 100))
+        self.slider.setSingleStep(5)
+        self.slider.setPageStep(10)
+        self.slider.setTickPosition(QtWidgets.QSlider.TicksBelow)
+        self.slider.setTickInterval(5)
+        self.slider.setValue(int(round(self.result_scale * 100)))
+        row.addWidget(self.slider, 1)
+        self.val = QtWidgets.QLabel("")
+        self.val.setObjectName("ScaleValue")
+        self.val.setMinimumWidth(52)
+        self.val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        row.addWidget(self.val)
+        lay.addLayout(row)
+
+        self.calc = QtWidgets.QLabel("")
+        self.calc.setObjectName("ScaleCalc")
+        lay.addWidget(self.calc)
+
+        self.preview = QtWidgets.QLabel(
+            "预览：序列 TVYSEIRKVDP　生产 100 ns　✓ 参数检查通过")
+        self.preview.setWordWrap(True)
+        self.preview.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.preview.setMinimumHeight(scaled_px(64))
+        lay.addWidget(self.preview)
+
+        bottom = QtWidgets.QHBoxLayout()
+        btn_restore = QtWidgets.QPushButton("恢复标准")
+        btn_restore.clicked.connect(lambda: self.slider.setValue(100))
+        bottom.addWidget(btn_restore)
+        bottom.addStretch(1)
+        btns = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        btns.button(QtWidgets.QDialogButtonBox.Ok).setText("应用")
+        btns.button(QtWidgets.QDialogButtonBox.Cancel).setText("取消")
+        btns.accepted.connect(self._accept)
+        btns.rejected.connect(self.reject)
+        bottom.addWidget(btns)
+        lay.addLayout(bottom)
+
+        self.slider.valueChanged.connect(self._sync)
+        self._sync()
+
+    def _sync(self):
+        from .theme import BASE_FONT_PX
+        v = self.slider.value()
+        s = v / 100.0
+        self.val.setText("%d%%" % v)
+        self.calc.setText("基准字号 %dpx → %.1fpx；界面间距与控件同步放大"
+                          % (BASE_FONT_PX, BASE_FONT_PX * s))
+        self.preview.setStyleSheet(
+            "QLabel { font-size:%.1fpx; color:#0f172a; background:#f8fafc;"
+            "border:1px dashed #dbe3ec; border-radius:10px; padding:12px; }"
+            % (BASE_FONT_PX * s))
+
+    def _accept(self):
+        from .theme import clamp_font_scale
+        self.result_scale = clamp_font_scale(self.slider.value() / 100.0)
+        self.accept()
 
 
 class InfoIcon(QtWidgets.QToolButton):
@@ -331,7 +428,8 @@ class ConditionKindsDialog(QtWidgets.QDialog):
                   <p style="margin:3px 0;"><b>适合用来：</b>{item['use']}</p>
                   <p style="margin:3px 0; color:#92400e;"><b>注意：</b>{item['caution']}</p>
                 </div>""")
-        return f"""
+        # HTML 里的 px 字号随界面缩放（设置→字体大小）
+        return scaled_qss(f"""
             <html><head><style>
               body {{ color:#334155; font-size:13px; line-height:1.55; }}
               h2 {{ color:#0f172a; font-size:20px; margin:0 0 6px 0; }}
@@ -345,7 +443,7 @@ class ConditionKindsDialog(QtWidgets.QDialog):
                 <b>怎么读表：</b>程序只读取当前“类型”对应的列；灰色列这一行不用填。
                 同一组比较里不要把三种条件混着相减。
               </p>
-            </body></html>"""
+            </body></html>""")
 
 
 # =====================================================================
@@ -432,13 +530,13 @@ class FieldEditor(QtWidgets.QWidget):
                 self.w.setProperty("readOnly", "true")
                 tag = QtWidgets.QLabel("▪ 自动")
                 tag.setObjectName("GroupNote")
-                tag.setFixedWidth(64)
+                tag.setFixedWidth(scaled_px(64))
                 tag.setAlignment(QtCore.Qt.AlignCenter)
                 tag.setToolTip("此项由项目位置自动决定，不能单独修改。")
                 lay.addWidget(self.w, 1); lay.addWidget(tag)
             else:
                 btn = QtWidgets.QPushButton("选择…")
-                btn.setFixedWidth(64)
+                btn.setFixedWidth(scaled_px(64))
                 if field.path_mode == "file":
                     btn.clicked.connect(self._pick_file)
                 else:
@@ -573,7 +671,8 @@ def _as_list(v):
 class ParamRow(QtWidgets.QWidget):
     """一行参数。左上角标签 + ⓘ，中间编辑器，右侧一句人话说明。
 
-    说明文字允许换行，最小宽度 200px，窗口变窄时优先压缩说明而不是把内容裁掉。
+    说明文字允许换行且不设最小宽度：字号放大或窗口变窄时优先压缩说明，
+    而不是把内容裁掉或出现横向滚动。
     """
 
     def __init__(self, field: schema.Field, value=None, parent=None):
@@ -596,19 +695,30 @@ class ParamRow(QtWidgets.QWidget):
         ic = InfoIcon(field)
         hl.addWidget(ic, 0, Qt.AlignTop)
         hl.addStretch(1)
-        head.setFixedWidth(176)
+        head.setFixedWidth(scaled_row_px(176))
         lay.addWidget(head, 0, 0, Qt.AlignTop)
 
         self.editor = FieldEditor(field, value)
-        self.editor.setFixedWidth(244)
+        self.editor.setFixedWidth(scaled_row_px(244))
         lay.addWidget(self.editor, 0, 2, Qt.AlignTop)
 
         desc = QtWidgets.QLabel(field.desc)
         desc.setObjectName("ParamDesc")
         desc.setWordWrap(True)
-        desc.setMinimumWidth(190)
+        # 说明列不设最小宽度：字号放大、窗口偏窄时优先压缩说明（可换行），
+        # 换来 1024×720 在 150% 字号下整行仍不出现横向滚动。
         desc.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         lay.addWidget(desc, 0, 3)
+        self._head = head
+        self._desc = desc
+
+    def apply_scale(self):
+        """界面字体缩放后重设本行固定宽度（设置里改字号时由主窗口逐行调用）。"""
+        try:
+            self._head.setFixedWidth(scaled_row_px(176))
+            self.editor.setFixedWidth(scaled_row_px(244))
+        except RuntimeError:
+            pass
 
     def value(self):
         return self.editor.value()
@@ -639,7 +749,9 @@ class Card(QtWidgets.QFrame):
             if note:
                 n = QtWidgets.QLabel(note)
                 n.setObjectName("CardNote")
-                n.setWordWrap(False)
+                # 必须换行：注释往往是一整句，字号放大后不换行会把
+                # 卡片最小宽撑到超出窗口（设置→字体大小 的自适应依赖这里）。
+                n.setWordWrap(True)
                 h.addWidget(n)
             h.addStretch(1)
             self.v.addLayout(h)
@@ -811,7 +923,7 @@ class EditableTable(QtWidgets.QWidget):
 
     def _sync_min_height(self):
         n = self.table.rowCount()
-        self.table.setMinimumHeight(min(max(3, n), 8) * 36 + 48)
+        self.table.setMinimumHeight(min(max(3, n), 8) * scaled_px(36) + scaled_px(48))
 
     def _row_kind(self, r):
         w = self.table.cellWidget(r, self.kind_col)
@@ -926,6 +1038,8 @@ class StatTile(QtWidgets.QFrame):
         v.setSpacing(3)
         self.lb = QtWidgets.QLabel(label)
         self.lb.setObjectName("StatLabel")
+        # 换行：标题文字随字号变宽，不换行会把四个数字块撑出窗口
+        self.lb.setWordWrap(True)
         self.val = QtWidgets.QLabel(value)
         self.val.setObjectName("StatValue")
         self.sub = QtWidgets.QLabel(sub)

@@ -7,8 +7,10 @@ Qt 的样式表不支持用 CSS 的 border 三角来画下拉箭头，
 再把路径替换进 QSS 模板。
 """
 import os
+import re
 import struct
 import tempfile
+import threading
 import zlib
 
 from . import runtime
@@ -225,14 +227,116 @@ def font_supports_chinese(family):
     return all(fm.inFont(ch) for ch in "肽省心分子模拟报告")
 
 
-def qss_for(family=None):
-    """生成绑定到指定字体族的 QSS。"""
-    return QSS_TEMPLATE.replace("__UI_FONT__", family or _platform_default_font())
+def qss_for(family=None, scale=None):
+    """生成绑定到指定字体族的 QSS；scale 为界面字体缩放系数。"""
+    return _scale_qss_px(
+        QSS_TEMPLATE.replace("__UI_FONT__", family or _platform_default_font()),
+        current_font_scale() if scale is None else scale)
 
 
-def apply_ui_font(app):
-    """注册随包字体、解析中文字体、应用 QSS；返回最终字体族名。"""
+# ---------------------------------------------------------------- 字体缩放
+# 设置里的「字体大小」= 把 QSS 里所有 px 尺寸（字号/内边距/圆角/控件高度）
+# 按同一系数缩放，界面比例保持不变、整体变大变小。图标尺寸除外
+# （down-arrow/spin 箭头绑定的是按原始尺寸生成的 PNG，缩放会糊）。
+SCALE_MIN, SCALE_MAX = 0.85, 1.5
+FONT_SCALE_PRESETS = [
+    ("小（90%）", 0.90),
+    ("标准（100%）", 1.00),
+    ("大（115%）", 1.15),
+    ("特大（130%）", 1.30),
+    ("超大（150%）", 1.50),
+]
+BASE_FONT_PX = 13          # QSS 里 QWidget 的基准字号
+
+_SCALE = 1.0
+_SCALE_LOCK = threading.Lock()
+_PX_RE = re.compile(r"(\d+(?:\.\d+)?)px")
+_PROP_RE = re.compile(r"\s*(-?[a-z-]+)\s*:")
+# 内边距/外边距用阻尼系数（字号增量的一半）：文本本身已按字号放大，
+# padding 不必线性放大，否则按钮条/导出按钮排在 1024 宽的窗口会放不下。
+_DAMP_PROPS = ("padding", "margin")
+
+
+def clamp_font_scale(v):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return 1.0
+    return max(SCALE_MIN, min(SCALE_MAX, v))
+
+
+def set_font_scale(scale):
+    """记录当前缩放系数（立即影响 qss_for / scaled_px）。"""
+    global _SCALE
+    with _SCALE_LOCK:
+        _SCALE = clamp_font_scale(scale)
+    return _SCALE
+
+
+def current_font_scale():
+    return _SCALE
+
+
+def scaled_px(n, scale=None):
+    """Python 侧固定尺寸（侧栏宽、行高…）按同一系数缩放，与 QSS 保持一致。"""
+    s = current_font_scale() if scale is None else scale
+    return max(1, int(round(float(n) * s)))
+
+
+def scaled_row_px(n, scale=None):
+    """参数行内部固定宽度的「阻尼」缩放。
+
+    侧栏/导航可以跟着字号全量放大，但参数行必须保证 1024×720 窗口在
+    最大字号（150%）下仍无横向滚动：说明列会先被压缩，行内标签列与
+    编辑器列只放大字号增量的一半（1.0→1.0，1.3→1.15，1.5→1.25）。
+    """
+    s = current_font_scale() if scale is None else scale
+    return max(1, int(round(float(n) * (1.0 + (s - 1.0) * 0.5))))
+
+
+def _fmt_px(v):
+    v = round(v, 2)
+    return ("%d" % int(v)) if v == int(v) else ("%g" % v)
+
+
+def _scale_qss_px(qss, scale):
+    scale = clamp_font_scale(scale)
+    if scale == 1.0:
+        return qss
+    damp = 1.0 + (scale - 1.0) * 0.5
+    out = []
+    for line in qss.splitlines():
+        if "image:" in line:      # 图标尺寸绑定 PNG 原始大小，不缩放
+            out.append(line)
+            continue
+        m = _PROP_RE.match(line)
+        factor = damp if (m and any(
+            m.group(1).startswith(p) for p in _DAMP_PROPS)) else scale
+        out.append(_PX_RE.sub(
+            lambda mm, f=factor: _fmt_px(float(mm.group(1)) * f) + "px", line))
+    return "\n".join(out)
+
+
+def scaled_qss(text):
+    """把【控件级内联样式 / 富文本 HTML】里的 px 尺寸按当前字体缩放。
+
+    全局 QSS 走 qss_for() 缩放；但弹窗内联样式表、导航委托的像素字号、
+    QTextBrowser 里的 HTML（名词解释/报告预览/预设预览）都是写死 px 的，
+    不接进来就会出现"放大后有的字还是小"。弹窗在打开时构造，
+    用当时的缩放系数即可；常驻控件由主窗口在切换字号时重设。
+    """
+    return _scale_qss_px(text, current_font_scale())
+
+
+def apply_ui_font(app, scale=None):
+    """注册随包字体、解析中文字体、应用 QSS；返回最终字体族名。
+
+    scale 不传时保持当前缩放（模块级 _SCALE）；run() 启动时会把
+    ui_settings 里保存的缩放先 set_font_scale() 再调到这里。
+    """
     from PyQt5.QtGui import QFont
+    if scale is not None:
+        set_font_scale(scale)
     loaded = load_bundled_fonts()
     family = resolve_ui_font_family(loaded)
     app.setFont(QFont(family))

@@ -54,6 +54,7 @@ tar $TAR_XATTR -cf - -C "$ROOT" \
   --exclude='08_gui/presets.yaml' \
   --exclude='08_gui/presets.yaml.bak' \
   --exclude='08_gui/presets.yaml.bad-*' \
+  --exclude='08_gui/ui_settings.json' \
   --exclude='08_gui/*.app' \
   --exclude='08_gui/build' \
   --exclude='08_gui/shots' \

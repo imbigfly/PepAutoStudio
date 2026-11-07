@@ -1,5 +1,5 @@
 肽省心（PepEase）—— 迁移包清单
-打包时间 : 2026-11-06 23:01:17 CST
+打包时间 : 2026-11-07 13:53:13 CST
 来源机器 : Darwin arm64  (15.7.4)
 是否含环境: 否
 
@@ -23,7 +23,7 @@
   tools
 
 在目标机器上：
-  1) tar -xzf ITIM2_MD_portable_20261106.tar.gz
+  1) tar -xzf ITIM2_MD_portable_20261107.tar.gz
   2) cd ITIM2_MD && bash 09_deploy/bootstrap.sh
   3) cd 08_gui && ./run_gui.sh
 
@@ -33,7 +33,7 @@
 
 如果是 Windows 手工做（等效于上面自动流程）：
   0) 项目务必放在 WSL 的 ext4 里（~/ITIM2_MD），不要放 /mnt/c（IO 慢 10 倍以上）
-     tar -xzf ITIM2_MD_portable_20261106.tar.gz -C ~ && cd ~/ITIM2_MD
+     tar -xzf ITIM2_MD_portable_20261107.tar.gz -C ~ && cd ~/ITIM2_MD
   1) 先确认 WSL 里 nvidia-smi 能看到显卡；再 bash 09_deploy/bootstrap.sh
   2) cd 08_gui && ./run_gui.sh
   3)（可选）Windows 桌面快捷方式：

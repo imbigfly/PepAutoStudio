@@ -6,10 +6,13 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt, QProcess
 
 from . import schema, config_io, md_bridge, exporters, results, build_stamp, paths, preset_store, runtime
+from . import ui_settings
 from . import __version__, APP_NAME, APP_NAME_EN, APP_SLOGAN
-from .widgets import (AboutDialog, ValidationBadge, ValidationDialog, summarize,
+from .widgets import (AboutDialog, AdvancedGroup, SettingsDialog, ValidationBadge,
+                      ValidationDialog, summarize,
                       NavItemDelegate, NAV_SUBTITLE_ROLE)
 from .glossary import GlossaryDialog
+from . import theme
 from .theme import apply_ui_font, font_supports_chinese
 from .pages import build_pages, MonitorPage, ResultPage
 from . import report as report_mod
@@ -108,7 +111,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         # ---------------- 左侧：品牌 + 步骤导航 ----------------
         side = QtWidgets.QFrame(); side.setObjectName("Sidebar")
-        side.setFixedWidth(232)
+        side.setFixedWidth(theme.scaled_px(232))
+        self.side = side          # 字体缩放时重设宽度
         sv = QtWidgets.QVBoxLayout(side)
         sv.setContentsMargins(0, 0, 0, 0); sv.setSpacing(0)
 
@@ -118,10 +122,12 @@ class MainWindow(QtWidgets.QMainWindow):
         mark = QtWidgets.QLabel("肽")
         mark.setFixedSize(40, 40)
         mark.setAlignment(Qt.AlignCenter)
-        mark.setStyleSheet(
+        self._brand_mark_style = (
             "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
             "stop:0 #4f8ef7, stop:1 #1d4ed8);color:#ffffff;border-radius:12px;"
             "font-size:18px;font-weight:700;")
+        mark.setStyleSheet(theme.scaled_qss(self._brand_mark_style))
+        self._brand_mark_widget = mark
         bl.addWidget(mark)
         bx = QtWidgets.QVBoxLayout(); bx.setSpacing(2)
         bn = QtWidgets.QLabel(APP_NAME); bn.setObjectName("BrandName")
@@ -150,7 +156,7 @@ class MainWindow(QtWidgets.QMainWindow):
         fl = QtWidgets.QVBoxLayout(foot)
         fl.setContentsMargins(16, 12, 16, 14); fl.setSpacing(8)
         self.status_badge = ValidationBadge(compact=True)
-        self.status_badge.setFixedHeight(28)
+        self.status_badge.setFixedHeight(theme.scaled_px(28))
         self.status_badge.clicked.connect(self.show_validation)
         fl.addWidget(self.status_badge)
         self.lbl_side_note = QtWidgets.QLabel("参数只在本机保存")
@@ -273,10 +279,108 @@ class MainWindow(QtWidgets.QMainWindow):
                 a.setShortcut(QtGui.QKeySequence(key))
             a.triggered.connect(lambda _c=False, f=slot: f())
             m2.addAction(a)
+        self.settings_menu = mb.addMenu("设置")
+        self._fill_settings_menu(self.settings_menu)
         self.about_menu = mb.addMenu("关于")
         self._fill_about_menu(
             self.about_menu, with_shortcut=sys.platform.startswith("darwin"))
         return mb
+
+    def _fill_settings_menu(self, menu):
+        """「设置」菜单：字体大小预设（单选）+ 自定义。
+
+        macOS 菜单栏和 Windows/Linux 顶部按钮各有一份，_font_actions
+        收集全部入口的动作，apply_font_scale 时一起同步勾选。
+        """
+        menu.clear()
+        if not hasattr(self, "_font_actions"):
+            self._font_actions = {}
+        group = QtWidgets.QActionGroup(menu)
+        group.setExclusive(True)
+        cur = theme.current_font_scale()
+
+        fs = menu.addMenu("字体大小")
+        for label, scale in theme.FONT_SCALE_PRESETS:
+            a = QtWidgets.QAction(label, fs)
+            a.setCheckable(True)
+            a.setChecked(abs(scale - cur) < 1e-6)
+            a.triggered.connect(
+                lambda _c=False, s=scale: self._defer_apply_scale(s))
+            group.addAction(a)
+            fs.addAction(a)
+            self._font_actions.setdefault(round(scale, 2), []).append(a)
+        fs.addSeparator()
+        a_custom = QtWidgets.QAction("自定义…", fs)
+        a_custom.triggered.connect(self.show_settings)
+        fs.addAction(a_custom)
+
+        menu.addSeparator()
+        a_open = QtWidgets.QAction("界面设置…", menu)
+        a_open.setToolTip("调整界面字体大小，布局随字号自适应")
+        a_open.triggered.connect(self.show_settings)
+        menu.addAction(a_open)
+        return menu
+
+    def _defer_apply_scale(self, scale):
+        """菜单/弹窗触发时延迟一拍再改全局样式表。
+
+        QMenu 动作的槽里同步调 QApplication.setStyleSheet()，菜单还在
+        关闭/销毁过程中样式重刷会连带重绘原生控件，存在段崩溃风险
+        （用户实测崩溃过一次）。推迟到事件循环下一拍，菜单已完全关闭。
+        """
+        QtCore.QTimer.singleShot(0, lambda: self.apply_font_scale(scale))
+
+    def show_settings(self):
+        """打开「界面设置」弹窗：滑动选字号，应用后立即生效并记住。"""
+        dlg = SettingsDialog(self, current_scale=theme.current_font_scale())
+        if dlg.exec_() and abs(dlg.result_scale - theme.current_font_scale()) > 1e-6:
+            self._defer_apply_scale(dlg.result_scale)
+
+    def apply_font_scale(self, scale, save=True):
+        """应用界面字体缩放：QSS 全量缩放 + Python 侧固定尺寸同步重设。
+
+        Qt 的 setStyleSheet 会重新排版全部控件，所以布局（自适应）不需要
+        手工重算；这里只负责那些用 setFixedWidth/setFixedHeight 写死的尺寸。
+        """
+        scale = theme.set_font_scale(scale)
+        if save:
+            ui_settings.set_font_scale(scale)
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(theme.qss_for(app.font().family()))
+        # Python 侧固定尺寸
+        self.side.setFixedWidth(theme.scaled_px(232))
+        self.status_badge.setFixedHeight(theme.scaled_px(28))
+        if getattr(self, "_statusbar", None) is not None:
+            self._statusbar.setFixedHeight(theme.scaled_px(26))
+        self._build_nav()
+        # 参数行（含高级折叠组里的行）
+        for page in list(self.pages.values()) + [self.monitor, self.result]:
+            for r in getattr(page, "rows", []) or []:
+                if isinstance(r, AdvancedGroup):
+                    for x in r.rows:
+                        if hasattr(x, "apply_scale"):
+                            x.apply_scale()
+                elif hasattr(r, "apply_scale"):
+                    r.apply_scale()
+        # 常驻的内联样式（品牌标 / 预设编辑条）随新字号重设
+        if getattr(self, "_brand_mark_style", None):
+            self._brand_mark_widget.setStyleSheet(
+                theme.scaled_qss(self._brand_mark_style))
+        if getattr(self, "_editbar_style", None) and getattr(self, "edit_bar", None):
+            self.edit_bar.setStyleSheet(theme.scaled_qss(self._editbar_style))
+        # 图表面板
+        charts_panel = getattr(self.result, "charts", None)
+        if charts_panel is not None and hasattr(charts_panel, "apply_scale"):
+            charts_panel.apply_scale()
+        # 同步菜单勾选状态（菜单栏 + 顶部按钮两份入口）
+        for s, acts in getattr(self, "_font_actions", {}).items():
+            for act in acts:
+                act.setChecked(abs(s - scale) < 1e-6)
+        self.monitor.append_log(
+            "[设置] 界面字体缩放：%d%%（下次打开仍是该大小）"
+            % round(scale * 100))
+        return scale
 
     def _fill_about_menu(self, menu, with_shortcut=False):
         """「关于」菜单：系统信息 + 名词解释。"""
@@ -333,8 +437,20 @@ class MainWindow(QtWidgets.QMainWindow):
         cfg_btn.setMenu(cmenu)
         h.addWidget(cfg_btn)
 
-        # Windows / Linux 不显示传统菜单栏，单独给「关于」一个入口。
+        # Windows / Linux 不显示传统菜单栏，单独给「设置 / 关于」入口。
         if not sys.platform.startswith("darwin"):
+            self.settings_btn = QtWidgets.QToolButton()
+            self.settings_btn.setObjectName("Preset")
+            self.settings_btn.setText("设置  ▾")
+            self.settings_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+            self.settings_btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
+            self.settings_btn.setCursor(QtCore.Qt.PointingHandCursor)
+            self.settings_btn.setToolTip("界面设置：字体大小")
+            self.settings_menu_toolbar = QtWidgets.QMenu(self.settings_btn)
+            self._fill_settings_menu(self.settings_menu_toolbar)
+            self.settings_btn.setMenu(self.settings_menu_toolbar)
+            h.addWidget(self.settings_btn)
+
             self.about_btn = QtWidgets.QToolButton()
             self.about_btn.setObjectName("Preset")
             self.about_btn.setText("关于  ▾")
@@ -359,6 +475,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _build_nav(self):
         """左侧导航：分「参数配置 / 运行与结果」两组，用不可选中的小标题分隔。"""
+        cur = self.nav.currentRow() if hasattr(self, "nav") else -1
         self.nav.clear()
         self._nav_index = {}
         added = {"cfg": False, "run": False}
@@ -366,8 +483,9 @@ class MainWindow(QtWidgets.QMainWindow):
         def header(text):
             it = QtWidgets.QListWidgetItem(text)
             it.setFlags(Qt.NoItemFlags)
-            it.setSizeHint(QtCore.QSize(0, 34))
-            f = it.font(); f.setBold(True); f.setPointSizeF(9.0)
+            it.setSizeHint(QtCore.QSize(0, theme.scaled_px(34)))
+            f = it.font(); f.setBold(True)
+            f.setPixelSize(theme.scaled_px(12))
             it.setFont(f)
             it.setForeground(QtGui.QColor("#94a3b8"))
             self.nav.addItem(it)
@@ -380,10 +498,14 @@ class MainWindow(QtWidgets.QMainWindow):
             it = QtWidgets.QListWidgetItem(label)
             it.setData(Qt.UserRole, idx)
             it.setData(NAV_SUBTITLE_ROLE, NAV_SUBTITLES.get(pid, ""))
-            it.setSizeHint(QtCore.QSize(0, 52))
+            it.setSizeHint(QtCore.QSize(0, theme.scaled_px(52)))
             self.nav.addItem(it)
             self._nav_index[pid] = self.nav.count() - 1
-        self.nav.setCurrentRow(self._nav_index.get("p1", 0))
+        # 重建（字体缩放后）保持当前页不变；首次构建落到第一页
+        if 0 <= cur < self.nav.count():
+            self.nav.setCurrentRow(cur)
+        else:
+            self.nav.setCurrentRow(self._nav_index.get("p1", 0))
 
     def _build_statusbar(self):
         sb = self.statusBar()
@@ -394,7 +516,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lbl_status_right = QtWidgets.QLabel("v" + __version__)
         self.lbl_status_right.setObjectName("StatusText")
         sb.addPermanentWidget(self.lbl_status_right)
-        sb.setFixedHeight(26)
+        sb.setFixedHeight(theme.scaled_px(26))
+        self._statusbar = sb       # 字体缩放时重设高度
 
     def _wire_pages(self):
         """参数页底部的「上一步 / 下一步」直接切页；编辑预设时标记未保存。"""
@@ -444,9 +567,10 @@ class MainWindow(QtWidgets.QMainWindow):
         """编辑预设时出现在顶部操作栏下方的细条。"""
         bar = QtWidgets.QFrame()
         bar.setObjectName("PresetEditBar")
-        bar.setStyleSheet(
+        self._editbar_style = (
             "QFrame#PresetEditBar { background:#eff6ff; border-bottom:1px solid #dbeafe; }"
             "QLabel#PresetEditLabel { color:#1e40af; font-size:12.5px; font-weight:600; }")
+        bar.setStyleSheet(theme.scaled_qss(self._editbar_style))
         bar.setVisible(False)
         h = QtWidgets.QHBoxLayout(bar)
         h.setContentsMargins(26, 7, 20, 7)
@@ -737,8 +861,10 @@ class MainWindow(QtWidgets.QMainWindow):
         sc.setFrameShape(QtWidgets.QFrame.NoFrame)
         sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QtWidgets.QWidget()
+        # 左右 26px：字号放大（设置→字体大小）时给条件表等宽内容留出余量，
+        # 保证 1024×720 在 150% 字号下也不出现横向滚动。
         il = QtWidgets.QVBoxLayout(inner)
-        il.setContentsMargins(30, 24, 30, 30)
+        il.setContentsMargins(26, 22, 26, 26)
         il.setSpacing(0)
         il.addWidget(w)
         il.addStretch(1)
@@ -1823,6 +1949,8 @@ def app_icon_path():
 def run():
     install_excepthook()
     app = QtWidgets.QApplication(sys.argv)
+    # 启动前先恢复上次保存的界面字体缩放（设置 → 字体大小）
+    theme.set_font_scale(ui_settings.get_font_scale())
     family = apply_ui_font(app)   # 必须在 QApplication 之后、创建窗口之前
     if not font_supports_chinese(family):
         print("[font] 当前字体缺少中文字形：%s" % family, file=sys.stderr)

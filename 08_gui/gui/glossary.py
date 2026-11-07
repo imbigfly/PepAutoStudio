@@ -12,6 +12,7 @@ import unicodedata
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .titlefix import safe_title
+from .theme import scaled_qss
 
 
 CATEGORY_ORDER = [
@@ -987,7 +988,7 @@ class GlossaryDialog(QtWidgets.QDialog):
         self.setWindowTitle(safe_title("名词解释"))
         self.resize(980, 720)
         self.setMinimumSize(820, 580)
-        self.setStyleSheet("""
+        self.setStyleSheet(scaled_qss("""
             QDialog#GlossaryDialog { background:#ffffff; }
             QLabel#GlossaryTitle { font-size:22px; font-weight:700; color:#0f172a; }
             QLabel#GlossarySub { font-size:12.5px; color:#64748b; }
@@ -1007,7 +1008,7 @@ class GlossaryDialog(QtWidgets.QDialog):
             QFrame#GlossaryFooter { background:#f8fafc; border:1px solid #e8ecf1;
                                     border-radius:10px; }
             QLabel#GlossaryHint { font-size:11.5px; color:#94a3b8; }
-        """)
+        """))
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(22, 18, 22, 14)
@@ -1133,7 +1134,7 @@ class GlossaryDialog(QtWidgets.QDialog):
 
     @staticmethod
     def _empty_html():
-        return (
+        return scaled_qss(
             "<div style='padding:34px 26px; color:#94a3b8; font-size:13px;'>"
             "<div style='font-size:18px; color:#64748b; font-weight:600; margin-bottom:8px;'>"
             "没有找到匹配的术语</div>"
@@ -1159,7 +1160,7 @@ class GlossaryDialog(QtWidgets.QDialog):
                 % (_paragraph(title), _paragraph(text))
             )
 
-        return (
+        return scaled_qss(
             "<div style='padding:20px 22px 26px 22px;'>"
             "<div style='font-size:24px; font-weight:700; color:#0f172a; line-height:1.25;'>%s</div>"
             "<div style='font-size:13px; color:#64748b; margin-top:3px;'>%s</div>"

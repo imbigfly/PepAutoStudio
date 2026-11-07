@@ -10,6 +10,7 @@ import os
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
+from .theme import scaled_qss
 from . import schema, results
 from .config_io import estimate
 from .widgets import (Card, ParamRow, AdvancedGroup, EditableTable,
@@ -302,6 +303,10 @@ class MonitorPage(QtWidgets.QWidget):
         bl.addStretch(1)
         self.lbl_batch = QtWidgets.QLabel("批次：当前工作区")
         self.lbl_batch.setObjectName("GroupNote")
+        # 字号放大/窗口偏窄时优先压缩本标签，保证一排按钮不把页面撑出横向滚动
+        self.lbl_batch.setMinimumWidth(0)
+        self.lbl_batch.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                                     QtWidgets.QSizePolicy.Preferred)
         bl.addWidget(self.lbl_batch)
         v.addWidget(bar)
 
@@ -477,6 +482,10 @@ class ResultPage(QtWidgets.QWidget):
         bar.addStretch(1)
         self.lbl_batch = QtWidgets.QLabel("当前工作区（实时结果）")
         self.lbl_batch.setObjectName("GroupNote")
+        # 与监控页同款：字号放大时优先压缩本标签，避免批次行撑出横向滚动
+        self.lbl_batch.setMinimumWidth(0)
+        self.lbl_batch.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                                     QtWidgets.QSizePolicy.Preferred)
         bar.addWidget(self.lbl_batch)
         v.addLayout(bar)
 
@@ -490,7 +499,8 @@ class ResultPage(QtWidgets.QWidget):
         self.lbl_data.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
                                     QtWidgets.QSizePolicy.Preferred)
         bar2.addWidget(self.lbl_data, 1)
-        self.btn_analyze = QtWidgets.QPushButton("▶  一键收尾（分析 + 报告）")
+        self.btn_analyze = QtWidgets.QPushButton("▶  一键收尾")
+        self.btn_analyze.setToolTip("运行分析并生成报告：轨迹 → 数据/曲线/14 章报告，全部自动完成")
         self.btn_analyze.setObjectName("Primary")
         self.btn_analyze.clicked.connect(self.run_analysis)
         bar2.addWidget(self.btn_analyze)
@@ -629,6 +639,10 @@ class ResultPage(QtWidgets.QWidget):
         hf.addStretch(1)
         self.lbl_hint = QtWidgets.QLabel("双击某一行也能直接打开")
         self.lbl_hint.setObjectName("GroupNote")
+        # 字号放大时优先压缩本提示，保证四个按钮在 1024 宽窗口内放得下
+        self.lbl_hint.setMinimumWidth(0)
+        self.lbl_hint.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                                    QtWidgets.QSizePolicy.Preferred)
         hf.addWidget(self.lbl_hint)
         card_f.v.addLayout(hf)
         lf.addWidget(card_f)
@@ -784,10 +798,10 @@ class ResultPage(QtWidgets.QWidget):
         except OSError as e:
             self.report_view.setHtml(f"<p style='color:#b91c1c'>读取失败：{e}</p>")
             return
-        self.report_view.setHtml(
+        self.report_view.setHtml(scaled_qss(
             "<style>body{font-size:13px;color:#334155;line-height:1.75}"
             "h1{font-size:20px}h2{font-size:16px}h3{font-size:14px}"
-            "td,th{font-size:12.5px} th{background:#f8fafc}</style>"
+            "td,th{font-size:12.5px} th{background:#f8fafc}</style>")
             + results.md_to_html(txt))
 
     def open_current_report(self):

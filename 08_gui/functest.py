@@ -135,11 +135,13 @@ def main():
     from gui import APP_NAME, APP_SLOGAN, __version__
     from gui import charts as charts_mod
     from gui import preset_store
+    from gui import ui_settings
     from gui.preset_dialog import PresetManagerDialog
     from gui import main_window as main_window_mod
 
     preset_tmp = tempfile.mkdtemp(prefix="itim2_presets_")
     preset_store.set_store_path(os.path.join(preset_tmp, "presets.yaml"))
+    ui_settings.set_settings_path(os.path.join(preset_tmp, "ui_settings.json"))
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
     ui_font = apply_ui_font(app)
@@ -1223,6 +1225,115 @@ def main():
         files = sorted(os.listdir(SHOTS))
         return (len(files) >= 12, f"{len(files)} 张截图")
     check("8 页 + 4 个结果标签页截图已生成", shots_ok)
+
+    # =================================================================
+    section("N. 设置与字体缩放", "设置菜单、字体大小应用、持久化与布局自适应")
+    from gui.theme import current_font_scale, scaled_px, BASE_FONT_PX
+
+    def settings_entries():
+        acts = getattr(win, "_font_actions", {})
+        n_preset = sum(len(v) for v in acts.values())
+        n_expected = len(main_window_mod.theme.FONT_SCALE_PRESETS)
+        if sys.platform.startswith("darwin"):
+            # macOS：菜单栏一份入口
+            ok = n_preset == n_expected and win.settings_menu is not None
+            detail = f"{n_preset} 个字号动作（菜单栏入口）"
+        else:
+            # Windows/Linux：菜单栏（隐藏）+ 顶部按钮，两份入口各一套
+            ok = (n_preset == n_expected * 2 and win.settings_menu is not None
+                  and getattr(win, "settings_btn", None) is not None)
+            detail = f"{n_preset} 个字号动作（菜单栏+顶部按钮两份入口）"
+        return (ok, detail)
+    check("设置入口存在（菜单栏 / 顶部按钮）", settings_entries)
+
+    def apply_115():
+        win.apply_font_scale(1.15)
+        app.processEvents(); QtCore.QThread.msleep(150)
+        qss = app.styleSheet()
+        want_px = round(BASE_FONT_PX * 1.15, 2)
+        ok_qss = f"font-size: {want_px:g}px" in qss
+        return (abs(current_font_scale() - 1.15) < 1e-6
+                and ok_qss
+                and win.side.width() == scaled_px(232)
+                and ui_settings.get_font_scale() == 1.15,
+                f"基准字号 {want_px:g}px · 侧栏 {win.side.width()}px · 已保存 1.15")
+    check("应用「大 115%」：QSS/固定尺寸/持久化同步", apply_115)
+
+    def new_window_picks_saved():
+        win2 = MainWindow()
+        win2.resize(1280, 860); win2.show()
+        app.processEvents(); QtCore.QThread.msleep(200)
+        w = win2.side.width()
+        nav_h = win2.nav.item(1).sizeHint().height()
+        win2.close()
+        return (w == scaled_px(232, 1.15) and nav_h == scaled_px(52, 1.15),
+                f"新窗口侧栏 {w}px · 导航行高 {nav_h}px（按保存的 115%）")
+    check("新开窗口按已保存字号自适应", new_window_picks_saved)
+
+    def overflow_at_130():
+        win.apply_font_scale(1.3)
+        win.resize(1024, 720)
+        for _ in range(3):
+            app.processEvents(); QtCore.QThread.msleep(80)
+        bad = []
+        for pid, _label in NAV:
+            win.goto(pid)
+            app.processEvents(); QtCore.QThread.msleep(60)
+            sc = win.stack.currentWidget()
+            if isinstance(sc, QtWidgets.QScrollArea):
+                m = sc.horizontalScrollBar().maximum()
+                if m > 0:
+                    bad.append(f"{pid}:{m}px")
+        return (not bad, "130% 字号下 8 页均无横向滚动" if not bad
+                else "溢出：" + "、".join(bad))
+    check("特大字号（130%）1024×720 布局自适应", overflow_at_130)
+
+    def proportional_everywhere():
+        """整体放大：内联样式/导航/品牌/图表文字都要等比，不许有落下的。"""
+        from gui.widgets import AboutDialog, SettingsDialog  # noqa: F401
+        from gui.glossary import GlossaryDialog
+        want = lambda base: f"{round(base * 1.3, 2):g}px"
+        about = AboutDialog()
+        about_ok = want(24) in about.styleSheet()      # 弹窗标题 24px → 31.2px
+        about.close()
+        brand_ok = want(18) in win._brand_mark_widget.styleSheet()
+        editbar_ok = want(12.5) in win.edit_bar.styleSheet()
+        glo = GlossaryDialog()
+        glo_ok = want(22) in glo.styleSheet()          # 名词解释标题 22px → 28.6px
+        glo.close()
+        mpl_ok = charts_mod.matplotlib.rcParams["font.size"] == scaled_px(10)
+        nav_px = win.nav.item(0).font().pixelSize()    # 分组小标题 12px → 15.6px
+        nav_ok = nav_px == scaled_px(12)
+        detail = (f"About {'✓' if about_ok else '✗'} · 品牌 {'✓' if brand_ok else '✗'}"
+                  f" · 编辑条 {'✓' if editbar_ok else '✗'} · 名词解释 {'✓' if glo_ok else '✗'}"
+                  f" · 图表字号 {charts_mod.matplotlib.rcParams['font.size']}"
+                  f" · 导航标题 {nav_px}px")
+        return (about_ok and brand_ok and editbar_ok and glo_ok
+                and mpl_ok and nav_ok, detail)
+    check("130% 下弹窗/导航/品牌/图表全部等比放大", proportional_everywhere)
+
+    def settings_dialog_apply():
+        from gui.widgets import SettingsDialog
+        dlg = SettingsDialog(win, current_scale=current_font_scale())
+        dlg.slider.setValue(125)
+        dlg._accept()
+        ok_val = abs(dlg.result_scale - 1.25) < 1e-6
+        win.apply_font_scale(dlg.result_scale)
+        app.processEvents(); QtCore.QThread.msleep(120)
+        return (ok_val and abs(current_font_scale() - 1.25) < 1e-6
+                and ui_settings.get_font_scale() == 1.25,
+                f"对话框应用 125% · 侧栏 {win.side.width()}px")
+    check("「界面设置」弹窗自定义字号生效", settings_dialog_apply)
+
+    def restore_std():
+        win.apply_font_scale(1.0)
+        win.resize(1360, 900)
+        app.processEvents(); QtCore.QThread.msleep(150)
+        return (abs(current_font_scale() - 1.0) < 1e-6
+                and win.side.width() == 232
+                and ui_settings.get_font_scale() == 1.0,
+                f"恢复 {win.side.width()}px 侧栏 · 设置回 1.0")
+    check("恢复标准（100%）后一切复原", restore_std)
 
     # ---------------- 汇总 ----------------
     checks = [c for s in STATE["sections"] for c in s["checks"]]

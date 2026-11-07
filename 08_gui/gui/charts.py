@@ -7,6 +7,7 @@
 """
 import glob
 import os
+import sys
 
 import pandas as pd
 from PyQt5 import QtWidgets, QtCore
@@ -14,11 +15,51 @@ from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 
 from . import schema
+from . import runtime
+from .theme import current_font_scale as current_scale, scaled_px
 
-# matplotlib 默认字体不含中文，指定一个 macOS 常见中文字体，避免方框
 import matplotlib
-matplotlib.rcParams["font.sans-serif"] = ["PingFang SC", "Heiti SC", "Arial Unicode MS",
-                                          "Hiragino Sans GB", "STHeiti", "DejaVu Sans"]
+from matplotlib import font_manager
+
+
+def _register_bundled_cjk_font():
+    """把随包的 Noto Sans CJK SC 注册进 matplotlib，返回字体族名（失败返回 None）。
+
+    matplotlib 默认的 DejaVu Sans 不含汉字。macOS 靠系统苹方还能撑住；
+    Linux/WSL 往往一个中文字体都没有，每个汉字都会报
+    "Glyph ... missing from font(s) DejaVu Sans"，图上全是方框。
+    界面（Qt）已经用 theme.load_bundled_fonts() 注册了 assets/fonts 里的
+    Noto Sans CJK SC（SIL OFL 授权，可随程序分发），这里对 matplotlib 做同样的事，
+    让曲线图的中文不再依赖系统装了什么字体。
+    """
+    try:
+        font_dir = os.path.join(runtime.assets_dir(), "fonts")
+        if not os.path.isdir(font_dir):
+            return None
+        for name in sorted(os.listdir(font_dir)):
+            if name.lower().endswith((".otf", ".ttf", ".ttc")):
+                font_manager.fontManager.addfont(os.path.join(font_dir, name))
+        path = os.path.join(font_dir, "NotoSansCJKsc-Regular.otf")
+        if not os.path.exists(path):
+            return None
+        return str(font_manager.FontProperties(fname=path).get_name())
+    except Exception:
+        return None
+
+
+_BUNDLED_CJK = _register_bundled_cjk_font()
+
+# 各平台系统中文字体作后备；随包字体注册成功时排最前，保证跨平台表现一致。
+if sys.platform.startswith("darwin"):
+    _SYSTEM_CJK = ["PingFang SC", "Heiti SC", "Arial Unicode MS",
+                   "Hiragino Sans GB", "STHeiti"]
+elif sys.platform.startswith("win"):
+    _SYSTEM_CJK = ["Microsoft YaHei", "SimHei"]
+else:
+    _SYSTEM_CJK = ["Noto Sans CJK SC", "Noto Sans SC", "WenQuanYi Zen Hei",
+                   "WenQuanYi Micro Hei", "Droid Sans Fallback"]
+matplotlib.rcParams["font.sans-serif"] = (
+    ([_BUNDLED_CJK] if _BUNDLED_CJK else []) + _SYSTEM_CJK + ["DejaVu Sans"])
 matplotlib.rcParams["axes.unicode_minus"] = False
 
 SS_ORDER = [("H", "α-螺旋"), ("G", "3(10)-螺旋"), ("I", "π-螺旋"), ("E", "β-折叠"),
@@ -46,8 +87,8 @@ class ChartPanel(QtWidgets.QWidget):
         self.combo.setMinimumContentsLength(14)
         self.combo.setSizeAdjustPolicy(
             QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.combo.setMinimumWidth(176)
-        self.combo.setMaximumWidth(300)
+        self.combo.setMinimumWidth(scaled_px(176))
+        self.combo.setMaximumWidth(scaled_px(300))
         self.combo.currentIndexChanged.connect(lambda *_: self.redraw())
         self.btn_png = QtWidgets.QPushButton("保存 PNG")
         self.btn_png.setToolTip("把当前显示的曲线图保存为 PNG")
@@ -69,9 +110,37 @@ class ChartPanel(QtWidgets.QWidget):
         self.fig = Figure(figsize=(7.2, 3.0), dpi=100)
         self.fig.subplots_adjust(left=0.10, right=0.97, top=0.90, bottom=0.16)
         self.canvas = FigureCanvas(self.fig)
-        self.canvas.setMinimumHeight(300)
+        self.canvas.setMinimumHeight(self._canvas_h())
         v.addWidget(self.canvas, 1)
+        self._apply_mpl_font_scale()
         self.redraw()
+
+    def _canvas_h(self):
+        return scaled_px(300)
+
+    def apply_scale(self):
+        """界面字体缩放后重设本面板（由主窗口调用）。
+
+        matplotlib 有自己的一套字体系统，不吃 Qt 的 QSS：
+        这里把 rcParams 的字号按同一系数重设并强制重绘，
+        曲线图的标题/轴标签/刻度/图例才会跟界面一起放大。
+        """
+        self._apply_mpl_font_scale()
+        self.combo.setMinimumWidth(scaled_px(176))
+        self.combo.setMaximumWidth(scaled_px(300))
+        self.canvas.setMinimumHeight(self._canvas_h())
+        self.redraw()
+
+    @staticmethod
+    def _apply_mpl_font_scale():
+        matplotlib.rcParams.update({
+            "font.size": scaled_px(10),
+            "axes.titlesize": scaled_px(11),
+            "axes.labelsize": scaled_px(10),
+            "xtick.labelsize": scaled_px(9),
+            "ytick.labelsize": scaled_px(9),
+            "legend.fontsize": scaled_px(9),
+        })
 
     # ---------------------------------------------------------- 数据
     def refresh(self, data_dir, tags):
@@ -98,7 +167,8 @@ class ChartPanel(QtWidgets.QWidget):
         tags = [t for t in self.tags]
         if not tags:
             ax.text(0.5, 0.5, "尚无分析数据", ha="center", va="center",
-                    transform=ax.transAxes, color="#9ca3af", fontsize=13)
+                    transform=ax.transAxes, color="#9ca3af",
+                    fontsize=scaled_px(13))
             ax.set_axis_off()
             self.lbl.setText("先运行分析（轨迹 → 数据），这里就会出现曲线")
             self.canvas.draw()
@@ -112,7 +182,8 @@ class ChartPanel(QtWidgets.QWidget):
             self.lbl.setText(f"{len(tags)} 条轨迹：" + "、".join(tags))
         except Exception as ex:
             ax.text(0.5, 0.5, f"绘图失败：{ex}", ha="center", va="center",
-                    transform=ax.transAxes, color="#b91c1c", fontsize=10, wrap=True)
+                    transform=ax.transAxes, color="#b91c1c",
+                    fontsize=scaled_px(10), wrap=True)
             self.lbl.setText("")
         self.canvas.draw()
 
