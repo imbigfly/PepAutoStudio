@@ -1,0 +1,89 @@
+# =====================================================================
+# 肽省心 v2.0 跨平台测试矩阵（GitLab CI）
+#
+# 三平台跑同一套回归：selftest（数据层 57 项）+ functest offscreen（界面 92 项）
+# + 引擎 CLI 冒烟。Windows 作业需要自建 GitLab Runner（tag: windows）；
+# GROMACS CUDA 构建流水线见 .github/workflows/gromacs-win-build.yml
+# （或任意 Windows 机器手动跑 09_deploy/build_gromacs_win.ps1）。
+# =====================================================================
+stages: [test]
+
+default:
+  interruptible: true
+
+.linux-test:
+  stage: test
+  image: ubuntu:22.04
+  variables:
+    QT_QPA_PLATFORM: "offscreen"
+    QT_API: "pyside6"
+    PYTHONUTF8: "1"
+    DEBIAN_FRONTEND: "noninteractive"
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq bzip2 curl libgl1 libegl1 libxkbcommon0 libdbus-1-3
+    # 项目自带 micromamba 的获取逻辑与 bootstrap.sh 一致（清华镜像 → 官方回退）
+    - curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xvj -C /tmp bin/micromamba
+    - export MAMBA_ROOT_PREFIX="$CI_PROJECT_DIR/.mamba"
+    - /tmp/bin/micromamba create -y -p "$CI_PROJECT_DIR/.env" -c conda-forge
+        python=3.11 gromacs mdanalysis mdtraj dssp matplotlib numpy scipy pandas
+        pyyaml openpyxl
+    - "$CI_PROJECT_DIR/.env/bin/python -m pip install -q pyside6 psutil"
+  script:
+    - export PATH="$CI_PROJECT_DIR/.env/bin:$PATH"
+    - export PYTHONPATH="$CI_PROJECT_DIR/08_gui"
+    # 数据层
+    - python 08_gui/selftest.py
+    # 界面全功能（离屏）
+    - python 08_gui/functest.py
+    # 引擎 CLI 冒烟（工作区根自动解析）
+    - python tools/cli.py --root "$CI_PROJECT_DIR" daemon status
+  cache:
+    key: conda-md-linux
+    paths: [.mamba/pkgs]
+
+linux-test:
+  extends: .linux-test
+
+# Windows 原生测试：需要自建 Runner（PowerShell 执行器，tag: windows）。
+# 首次跑会装 conda 环境（联网），之后有 cache 会快很多。
+windows-test:
+  stage: test
+  tags: [windows]
+  allow_failure: true            # Runner 未就绪时不阻塞流水线
+  variables:
+    QT_QPA_PLATFORM: "offscreen"
+    QT_API: "pyside6"
+    PYTHONUTF8: "1"
+  script:
+    - If (-not (Test-Path "$CI_PROJECT_DIR\.env")) {
+        curl -Ls -o micromamba.tar.bz2 https://micro.mamba.pm/api/micromamba/win-64/latest;
+        tar -xjf micromamba.tar.bz2 -C $env:TEMP;
+        & "$env:TEMP\Library\bin\micromamba.exe" create -y -p "$CI_PROJECT_DIR\.env" -c conda-forge
+          python=3.11 gromacs mdanalysis mdtraj matplotlib numpy scipy pandas pyyaml openpyxl;
+        & "$CI_PROJECT_DIR\.env\python.exe" -m pip install pyside6 psutil }
+    - $env:PATH = "$CI_PROJECT_DIR\.env;$CI_PROJECT_DIR\.env\Library\bin;$env:PATH"
+    - & "$CI_PROJECT_DIR\.env\python.exe" 08_gui/selftest.py
+    - & "$CI_PROJECT_DIR\.env\python.exe" 08_gui/functest.py
+    - & "$CI_PROJECT_DIR\.env\python.exe" tools/cli.py --root $CI_PROJECT_DIR daemon status
+
+# macOS 测试：需要 macOS Runner（tag: macos）。
+macos-test:
+  stage: test
+  tags: [macos]
+  allow_failure: true
+  variables:
+    QT_QPA_PLATFORM: "offscreen"
+    QT_API: "pyside6"
+    PYTHONUTF8: "1"
+  script:
+    - curl -Ls https://micro.mamba.pm/api/micromamba/osx-arm64/latest | tar -xvj -C /tmp bin/micromamba
+    - export MAMBA_ROOT_PREFIX="$CI_PROJECT_DIR/.mamba"
+    - /tmp/bin/micromamba create -y -p "$CI_PROJECT_DIR/.env" -c conda-forge
+        python=3.11 gromacs mdanalysis mdtraj dssp matplotlib numpy scipy pandas
+        pyyaml openpyxl
+    - "$CI_PROJECT_DIR/.env/bin/python -m pip install -q pyside6 psutil"
+    - export PATH="$CI_PROJECT_DIR/.env/bin:$PATH"
+    - export PYTHONPATH="$CI_PROJECT_DIR/08_gui"
+    - python 08_gui/selftest.py
+    - python 08_gui/functest.py
+    - python tools/cli.py --root "$CI_PROJECT_DIR" daemon status

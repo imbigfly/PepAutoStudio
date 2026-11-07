@@ -43,14 +43,53 @@ def env_root(root):
     return env_dir(root)
 
 
+def _exe_candidates(name):
+    """一个 SIMD 目录里的可执行文件候选名（Windows 原生构建产 .exe）。"""
+    return ([name + ".exe", name] if os.name == "nt" else [name, name + ".exe"])
+
+
+_GPU_CACHE = None
+
+
+def nvidia_present_cached():
+    """便宜的 NVIDIA 探测（带缓存）：只为挑 CUDA 构建，不做完整 GPU 校验。
+
+    has_gpu() 才是权威校验（gmx -version 的 CUDA 支持 + nvidia-smi 复核）；
+    这里只回答"这台机器有没有 NVIDIA 驱动在"，足够决定要不要优先选
+    bin.CUDA_* 目录。CUDA 构建在无 GPU 机器上也能跑 CPU（自动回退）。
+    """
+    global _GPU_CACHE
+    if _GPU_CACHE is None:
+        _GPU_CACHE = nvidia_smi_exe() is not None
+    return _GPU_CACHE
+
+
+def _pick_in_dir(base, subdir_name):
+    """在 bin.<subdir> 里挑可执行的 gmx；没有返回 None。"""
+    d = os.path.join(base, "bin." + subdir_name)
+    if not os.path.isdir(d):
+        return None
+    for exe in _exe_candidates("gmx"):
+        p = os.path.join(d, exe)
+        if os.access(p, os.X_OK):
+            return p
+    return None
+
+
 def simd_dir(root):
-    """返回本机该用的 SIMD 子目录名（如 ARM_NEON_ASIMD）；挑不到返回 None。"""
+    """返回本机该用的 SIMD 子目录名（如 ARM_NEON_ASIMD）；挑不到返回 None。
+
+    有 NVIDIA 驱动时优先挑 bin.CUDA_<SIMD>（v2.0 Windows 自建 CUDA 构建
+    就按这个约定放置）；同一 SIMD 名下 CUDA 目录优先、CPU 目录兜底。
+    """
     base = env_root(root)
     mach = platform.machine().lower()
     cands = _ORDER.get(mach, []) + ["AVX2_256", "AVX_256", "ARM_NEON_ASIMD", "SSE2"]
-    for name in cands:
-        if os.access(os.path.join(base, "bin." + name, "gmx"), os.X_OK):
-            return name
+    prefer_cuda = nvidia_present_cached()
+    for pass_cuda in ((True, False) if prefer_cuda else (False,)):
+        for name in cands:
+            if _pick_in_dir(base, ("CUDA_" + name) if pass_cuda else name):
+                return ("CUDA_" + name) if pass_cuda else name
     return None
 
 
@@ -67,14 +106,18 @@ def gmx_bin(root, path_override="", required=True):
     base = env_root(root)
     name = simd_dir(root)
     if name:
-        return os.path.join(base, "bin." + name, "gmx")
-    for p in sorted(glob.glob(os.path.join(base, "bin.*", "gmx"))):
+        p = _pick_in_dir(base, name)
+        if p:
+            return p
+    for p in sorted(glob.glob(os.path.join(base, "bin.*", "gmx")) + \
+                    glob.glob(os.path.join(base, "bin.*", "gmx.exe"))):
         if os.access(p, os.X_OK):
             return p
     # 有些 conda 构建只有 bin/gmx（没有 SIMD 子目录）
-    p = os.path.join(base, "bin", "gmx")
-    if os.access(p, os.X_OK):
-        return p
+    for exe in _exe_candidates("gmx"):
+        p = os.path.join(base, "bin", exe)
+        if os.access(p, os.X_OK):
+            return p
     # Windows 原生布局（conda 没有 win-64 版 gromacs，这里只是兜底）
     for p in (os.path.join(base, "Library", "bin", "gmx.exe"),
               os.path.join(base, "Scripts", "gmx.exe"),

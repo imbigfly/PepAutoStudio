@@ -1,0 +1,72 @@
+# =====================================================================
+# GROMACS Windows CUDA 构建流水线（v2.0）
+#
+# 产物 = 带 CUDA 的 Windows 原生 GROMACS（bin.CUDA_<SIMD>/ 布局），
+# 供离线安装器打进 runtime。也可以完全脱离 CI，在任意一台装了
+# VS2022 + CUDA Toolkit 的 Windows 机器上直接跑：
+#   09_deploy/build_gromacs_win.ps1
+#
+# 触发：手动（Actions 页面 Run workflow），选 GROMACS 版本与 SIMD。
+# 注意：编译不需要 GPU；GPU 验证需在真 N 卡机器上做（见脚本结尾说明）。
+# =====================================================================
+name: gromacs-win-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "GROMACS 版本（须与 v2.0 runtime 钉死的版本一致，保证检查点互通）"
+        required: true
+        default: "2026.3"
+      simd:
+        description: "SIMD 指令集"
+        required: true
+        default: "AVX2_256"
+        type: choice
+        options: ["AVX2_256", "AVX_512", "SSE2"]
+      cuda:
+        description: "CUDA Toolkit 版本（12.8 起支持 RTX 50 系）"
+        required: true
+        default: "12.8.0"
+
+jobs:
+  build-cuda:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 CUDA Toolkit
+        uses: Jimver/cuda-toolkit@v0.2.23
+        id: cuda
+        with:
+          cuda: ${{ inputs.cuda }}
+          method: network
+          noninteractive: true
+
+      - name: 启用 MSVC 环境
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: 编译 GROMACS（CUDA + ${{ inputs.simd }}）
+        shell: pwsh
+        env:
+          CUDA_PATH: ${{ steps.cuda.outputs.CUDA_PATH }}
+        run: >
+          09_deploy/build_gromacs_win.ps1
+          -Version ${{ inputs.version }}
+          -Simd ${{ inputs.simd }}
+          -OutDir "$env:GITHUB_WORKSPACE\dist"
+
+      - name: 自检（gmx -version 应显示 CUDA）
+        shell: pwsh
+        run: |
+          $gmx = "dist/gromacs-${{ inputs.version }}-cuda-win64-${{ inputs.simd }}/bin/gmx.exe"
+          & $gmx -version | Select-String "GPU support"
+          if (-not ($LASTEXITCODE -eq 0)) { exit 1 }
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: gromacs-${{ inputs.version }}-cuda-win64-${{ inputs.simd }}
+          path: dist/gromacs-${{ inputs.version }}-cuda-win64-${{ inputs.simd }}/
+          retention-days: 30
