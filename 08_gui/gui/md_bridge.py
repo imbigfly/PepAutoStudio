@@ -23,8 +23,8 @@ from . import runtime
 
 def root():
     # realpath: 项目真实目录在家目录, 桌面位置是软链接; 统一用物理路径,
-    # 保证交给 launchd 的路径不经过 macOS TCC 保护的「桌面」目录。
-    return runtime.project_root()
+    # 保证交给后台调度器的路径不经过 macOS TCC 保护的「桌面」目录。
+    return runtime.workspace_root()
 
 
 def _run(args, timeout=120):
@@ -44,25 +44,35 @@ def sync_config(config_path):
                  "--config", config_path, "--root", r])
 
 
-def _bash(script, *args):
+def _cli(*args, timeout=120):
+    """调用引擎统一入口 tools/cli.py（三平台一致，无 bash 依赖）。
+
+    v1.x 这里是 `bash 04_md/*.sh`——Windows 原生没有 bash，v2.0 全部改为
+    直接调 Python CLI；04_md 下的薄壳脚本保留为兼容层，内部同样转发。
+    """
     r = root()
-    return _run(["bash", os.path.join(r, "04_md", script), *args])
+    try:
+        py = runtime.python_or_error()
+    except RuntimeError as ex:
+        return 2, str(ex)
+    return _run([py, os.path.join(r, "tools", "cli.py"),
+                 "--root", r, *args], timeout=timeout)
 
 
 def start():
-    return _bash("daemon.sh", "start")
+    return _cli("daemon", "start")
 
 
 def stop():
-    return _bash("daemon.sh", "stop")
+    return _cli("daemon", "stop")
 
 
 def pause():
-    return _bash("pause.sh")
+    return _cli("pause")
 
 
 def resume():
-    return _bash("resume.sh")
+    return _cli("resume")
 
 
 def status():

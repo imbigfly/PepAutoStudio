@@ -1,106 +1,103 @@
 # -*- coding: utf-8 -*-
 """
-进程信号：暂停 / 继续 / 停止。
+进程信号：暂停 / 继续 / 停止（v2.0 起三平台统一走 psutil）。
 
-Unix（macOS / Linux / WSL）直接映射到 SIGSTOP / SIGCONT / SIGTERM。
-Windows 没有 SIGSTOP 这种"冻结"语义，这里如实返回"不支持"，
-由调用方降级成"停止并写检查点，下次续跑"——不要假装能暂停。
+    macOS / Linux  ->  SIGSTOP / SIGCONT / SIGTERM（psutil 底层同此）
+    Windows 原生   ->  NtSuspendProcess / NtResumeProcess / TerminateProcess
+                       （psutil.Process.suspend/resume/terminate 直接给出）
+
+v1.x 在 Windows 上只能返回"不支持暂停"；psutil 让 Windows 原生获得了与
+SIGSTOP 等价的冻结语义——进程原地冻结、内存保留、CPU 归零，配合 GROMACS
+检查点（-cpi）即可暂停/继续/优雅停止，三平台行为一致。
+
+约定（沿用 v1.x）：
+  - 按可执行文件名识别 mdrun 进程，不做命令行模糊匹配：否则任何命令行里
+    恰好含 "gmx mdrun" 字样的进程（例如你正在敲的 grep）都会被误伤。
+  - terminate 是"礼貌停止"：给 GROMACS 机会把检查点写完整，下次续跑。
 """
 import os
-import signal
-import subprocess
 
-from . import WINDOWS, system_kind
+try:
+    import psutil
+except ImportError:                                   # pragma: no cover
+    psutil = None
 
-GMX_COMM = ("gmx", "gmx_mpi", "gmx_d", "gmx_mpi_d", "gmx.exe", "gmx_mpi.exe")
+GMX_NAMES = {"gmx", "gmx_mpi", "gmx_d", "gmx_mpi_d",
+             "gmx.exe", "gmx_mpi.exe", "gmx_d.exe", "gmx_mpi_d.exe"}
+
+_STOPPED = {psutil.STATUS_STOPPED, "T"} if psutil else {"T"}
+
+
+def _require_psutil():
+    if psutil is None:
+        raise RuntimeError("缺少 psutil（跨平台进程管理依赖）。"
+                           "请安装：python -m pip install psutil")
 
 
 def mdrun_procs():
     """正在跑的 mdrun 进程 -> [(pid, stat)]。
 
-    stat 首字母 'T' = 处于 SIGSTOP 冻结（即"暂停"状态）。
-
-    按可执行文件名判断，不拿命令行做模糊匹配：否则任何命令行里恰好含
-    "gmx mdrun" 字样的进程（例如你正在敲的 `pgrep -fl "gmx mdrun"`）
-    都会被误判成"有计算在跑"。
+    stat 首字母 'T' = 处于冻结（即"暂停"状态）；POSIX 上是 SIGSTOP，
+    Windows 上是 NtSuspendProcess，psutil 统一报告为 STATUS_STOPPED。
     """
-    if system_kind() == WINDOWS:
-        return _windows_procs()
-    try:
-        out = subprocess.run(["ps", "-Ao", "pid=,stat=,comm="],
-                             capture_output=True, text=True,
-                             encoding="utf-8", errors="replace",
-                             timeout=10).stdout
-    except Exception:
+    if psutil is None:
         return []
     res = []
-    for line in out.splitlines():
-        parts = line.split(None, 2)
-        if len(parts) < 3:
-            continue
-        pid, stat, comm = parts
-        if os.path.basename(comm.strip()) in GMX_COMM:
-            res.append((pid.strip(), stat.strip()))
+    for p in psutil.process_iter(attrs=["pid", "name", "status"]):
+        info = p.info or {}
+        name = os.path.basename(str(info.get("name") or "")).lower()
+        if name in GMX_NAMES:
+            st = str(info.get("status") or "")
+            res.append((str(info.get("pid")), "T" if st in _STOPPED else "R"))
     return res
 
 
-def _windows_procs():
-    """Windows 原生（我们不用，但别让状态页直接崩）。"""
-    try:
-        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq gmx.exe", "/NH"],
-                             capture_output=True, text=True,
-                             encoding="utf-8", errors="replace",
-                             timeout=15).stdout
-    except Exception:
-        return []
-    res = []
-    for line in out.splitlines():
-        cols = [c for c in line.split() if c]
-        if len(cols) >= 2 and cols[0].lower().startswith("gmx"):
-            res.append((cols[1], "R"))
-    return res
-
-
-def _send(pids, sig, verb):
-    if system_kind() == WINDOWS:
-        return [], ["Windows 原生不支持 %s（没有 SIGSTOP 语义）。"
-                    "请改用「停止 → 从检查点续跑」。" % verb]
+def _act(pids, fn, verb):
+    """对一组 pid 执行 psutil 动作，返回 (成功的 pid 列表, 失败说明列表)。"""
+    _require_psutil()
     ok, bad = [], []
     for p in pids:
         try:
-            os.kill(int(p), sig)
+            fn(psutil.Process(int(p)))
             ok.append(str(p))
-        except (ProcessLookupError, PermissionError, OSError) as ex:
+        except psutil.NoSuchProcess:
+            bad.append("%s: 进程已不存在" % p)
+        except psutil.AccessDenied:
+            bad.append("%s: 权限不足（Windows 上必要时请用管理员运行）" % p)
+        except (ValueError, TypeError) as ex:
+            bad.append("%s: %s" % (p, ex))
+        except Exception as ex:                       # pragma: no cover
             bad.append("%s: %s" % (p, ex))
     return ok, bad
 
 
 def pause(pids=None):
-    """冻结（SIGSTOP）。返回 (已暂停的 pid, 失败说明)。"""
+    """冻结 mdrun（等价 SIGSTOP）。返回 (已暂停的 pid, 失败说明)。"""
     pids = pids or [p for p, _ in mdrun_procs()]
     if not pids:
         return [], ["没有正在运行的 mdrun"]
-    return _send(pids, signal.SIGSTOP, "暂停")
+    return _act(pids, lambda proc: proc.suspend(), "暂停")
 
 
 def resume(pids=None):
-    """解冻（SIGCONT）。"""
+    """解冻 mdrun（等价 SIGCONT）。"""
     pids = pids or [p for p, _ in mdrun_procs()]
     if not pids:
         return [], ["没有找到被暂停的 mdrun"]
-    return _send(pids, signal.SIGCONT, "继续")
+    return _act(pids, lambda proc: proc.resume(), "继续")
 
 
 def terminate(pids=None):
-    """礼貌停止（SIGTERM），让 GROMACS 把检查点写完整。"""
+    """礼貌停止（等价 SIGTERM），让 GROMACS 把检查点写完整。"""
     pids = pids or [p for p, _ in mdrun_procs()]
     if not pids:
         return [], ["没有正在运行的 mdrun"]
-    return _send(pids, signal.SIGTERM, "停止")
+    return _act(pids, lambda proc: proc.terminate(), "停止")
 
 
 def kill(pids):
-    return _send(pids, signal.SIGKILL, "强制结束")
+    """强制结束。"""
+    return _act(pids, lambda proc: proc.kill(), "强制结束")
 
 
 def frozen_count():

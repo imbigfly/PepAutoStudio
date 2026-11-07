@@ -1,0 +1,150 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""pepease 引擎统一入口（v2.0）。
+
+一个命令顶替 04_md 下的一堆薄壳脚本，三平台（macOS / Linux / Windows 原生）
+行为一致，不依赖 bash：
+
+    python tools/cli.py [--root 工作区根] <命令>
+
+命令：
+    daemon start            后台启动调度（macOS=launchd，Linux/WSL=setsid，
+                            Windows=DETACHED_PROCESS；关掉界面照跑）
+    daemon stop             停止后台调度（不停止正在写的检查点之外的 gmx？——
+                            gmx 由 stop 命令礼貌终止）
+    daemon status [--json]  调度器在不在
+    run                     前台跑一次调度（调试用；平时用 daemon start）
+    status [--json]         模拟进度状态
+    pause / resume / stop   冻结 / 解冻 / 礼貌停止（写检查点，可续跑）
+    finalize                全部轨迹完成后补做：出图 -> 分析 -> 报告
+    build-system            重建模拟体系（pdb2gmx → solvate → genion → EM）
+    report                  只重新生成分析报告
+
+根目录解析：--root > ITIM2_ROOT 环境变量 > PEPEASE_WORKSPACE > 当前目录
+（须像工作区：有 04_md/）。v1.x 的 04_md/*.sh 保留为薄壳转发到这里，逐步退役。
+"""
+import json
+import os
+import subprocess
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_CODE = os.path.dirname(_HERE)                       # 代码层根（tools/ 上一层）
+
+
+def _looks_like_workspace(path):
+    return bool(path) and os.path.isdir(os.path.join(path, "04_md"))
+
+
+def resolve_root(explicit=None):
+    """工作区根解析：--root > ITIM2_ROOT > PEPEASE_WORKSPACE > 当前目录。"""
+    for cand in (explicit,
+                 os.environ.get("ITIM2_ROOT", "").strip(),
+                 os.environ.get("PEPEASE_WORKSPACE", "").strip(),
+                 os.getcwd()):
+        if cand and _looks_like_workspace(cand):
+            return os.path.realpath(cand)
+    raise SystemExit(
+        "找不到工作区根（应有 04_md/ 子目录）。\n"
+        "  用 --root 指定，或设置 ITIM2_ROOT / PEPEASE_WORKSPACE 环境变量，\n"
+        "  或在 工作区根 目录里执行本命令。")
+
+
+def _engine_py():
+    """优先用 runtime 环境的 python 跑引擎（依赖齐全）；失败用当前解释器。"""
+    try:
+        from mdplatform import env_dir
+        env = env_dir()
+        if os.name == "nt":
+            cands = [os.path.join(env, "python.exe"),
+                     os.path.join(env, "Scripts", "python.exe")]
+        else:
+            cands = [os.path.join(env, "bin", "python"),
+                     os.path.join(env, "bin", "python3")]
+        for p in cands:
+            if os.path.isfile(p) and os.access(p, os.X_OK):
+                return p
+    except Exception:
+        pass
+    return sys.executable
+
+
+def _run_mdruns(root, *args, timeout=None):
+    argv = [_engine_py(), os.path.join(_HERE, "mdruns.py"), "--root", root] \
+        + list(args)
+    return subprocess.run(argv).returncode
+
+
+def _run_status(root, json_out):
+    argv = [_engine_py(), os.path.join(_HERE, "mdstatus.py"),
+            "--root", root] + (["--json"] if json_out else [])
+    return subprocess.run(argv).returncode
+
+
+def cmd_daemon(root, action, json_out=False):
+    if action == "status":
+        from mdplatform import procman
+        mgr = procman.get_manager(root)
+        if json_out:
+            print(json.dumps({"active": mgr.is_active(), "kind": mgr.kind},
+                             ensure_ascii=False))
+        else:
+            print("运行中（%s）" % mgr.kind if mgr.is_active() else "未运行")
+        return 0
+    if action == "start":
+        return _run_mdruns(root, "start")
+    if action == "stop":
+        return _run_mdruns(root, "stop")
+    raise SystemExit("daemon 的子命令只能是 start / stop / status")
+
+
+def main():
+    ap = __import__("argparse").ArgumentParser(
+        prog="pepease", description="肽省心 引擎统一入口（跨平台，无 bash 依赖）")
+    ap.add_argument("--root", default=None, help="工作区根（默认自动解析）")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    d = sub.add_parser("daemon", help="后台调度器")
+    d.add_argument("action", choices=["start", "stop", "status"])
+    d.add_argument("--json", action="store_true")
+
+    s = sub.add_parser("status", help="模拟进度")
+    s.add_argument("--json", action="store_true")
+
+    for name, help_ in (("run", "前台跑一次调度"), ("pause", "冻结 mdrun"),
+                        ("resume", "解冻 mdrun"), ("stop", "礼貌停止（可续跑）"),
+                        ("finalize", "出图→分析→报告"),
+                        ("build-system", "重建模拟体系"),
+                        ("report", "只重新生成报告")):
+        sub.add_parser(name, help=help_)
+
+    a = ap.parse_args()
+    root = resolve_root(a.root)
+
+    if a.cmd == "daemon":
+        return cmd_daemon(root, a.action, a.json)
+    if a.cmd == "status":
+        return _run_status(root, a.json)
+    if a.cmd in ("run", "pause", "resume", "stop", "finalize"):
+        arg = {"run": ["start", "--foreground"], "finalize": ["finalize"]}.get(
+            a.cmd, [a.cmd])
+        return _run_mdruns(root, *arg)
+    if a.cmd == "build-system":
+        # build_system 需要 config.yaml（dev 布局在 08_gui/ 下，v2 工作区布局在根下）
+        for cand in (os.path.join(root, "08_gui", "config.yaml"),
+                     os.path.join(root, "config.yaml")):
+            if os.path.isfile(cand):
+                return subprocess.run([_engine_py(),
+                                       os.path.join(_HERE, "build_system.py"),
+                                       "--config", cand,
+                                       "--root", root]).returncode
+        raise SystemExit("工作区里找不到 config.yaml（08_gui/config.yaml 或 config.yaml）")
+    if a.cmd == "report":
+        return subprocess.run([_engine_py(),
+                               os.path.join(_HERE, "mdreport.py"),
+                               "--root", root]).returncode
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

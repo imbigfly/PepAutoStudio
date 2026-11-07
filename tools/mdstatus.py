@@ -1014,9 +1014,9 @@ def print_table(st):
     print("-" * 84)
     if st["engine"] == "stopped" and s["n_done"] < s["n_total"]:
         if s["total_ns_done"] > 0:
-            print("提示: 引擎已停止但仍有未完成轨迹 -> 运行  bash 04_md/daemon.sh start  续跑")
+            print("提示: 引擎已停止但仍有未完成轨迹 -> 运行  python tools/cli.py daemon start  续跑")
         else:
-            print("提示: 尚未开始 -> 运行  bash 04_md/daemon.sh start  开跑")
+            print("提示: 尚未开始 -> 运行  python tools/cli.py daemon start  开跑")
     elif st["engine"] == "paused":
         print("提示: 已暂停 -> 运行  bash 04_md/resume.sh  继续")
     elif any(t["state"] == "interrupted" for t in st["tasks"]):

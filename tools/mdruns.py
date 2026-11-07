@@ -668,11 +668,28 @@ def system_ready(ctx):
         sig(".em_sig") == str(ctx.meta.get("em_sig", ""))
 
 
+def _config_yaml_path(ctx):
+    """run_meta 里的 config.yaml 路径（v2.0 起是相对路径）→ 绝对路径。"""
+    cfg = str((ctx.meta or {}).get("config_yaml") or "08_gui/config.yaml")
+    p = cfg if os.path.isabs(cfg) else os.path.join(
+        ctx.root, *cfg.split("/"))
+    if os.path.isfile(p):
+        return p
+    for cand in (os.path.join(ctx.root, "08_gui", "config.yaml"),
+                 os.path.join(ctx.root, "config.yaml")):
+        if os.path.isfile(cand):
+            return cand
+    return p
+
+
 def ensure_system(ctx, log):
     if system_ready(ctx):
         return True
-    log("--- 体系需要构建/更新，先跑 build_system.sh ---")
-    rc = subprocess.run(["bash", os.path.join(ctx.root, "04_md", "build_system.sh")],
+    # v1.x 这里 shell 出 bash 04_md/build_system.sh；Windows 原生没有 bash，
+    # v2.0 直接调 build_system.py（env/gmx 定位都在 Ctx 里备好了）。
+    log("--- 体系需要构建/更新，开始重建体系 ---")
+    rc = subprocess.run([sys.executable, os.path.join(_HERE, "build_system.py"),
+                         "--config", _config_yaml_path(ctx), "--root", ctx.root],
                         cwd=ctx.root, env=ctx.env).returncode
     if rc != 0:
         log("【失败】体系构建未通过（退出码 %d），已中止" % rc)
@@ -703,6 +720,34 @@ def _run_stream(argv, cwd, env, log, indent="        "):
     return rc
 
 
+def _figures_step(ctx):
+    """自动出图步骤（等价 make_figures.sh，不再依赖 bash/config.sh）。
+
+    图工具/分辨率读 analysis.json 的 fig 段（mdconfig 从界面参数写进去）。
+    返回 ((argv, env_extra) 或 None, 说明文字)：不出图/未接入的工具返回
+    None 跳过，口径与 shell 版一致。
+    """
+    fig = {}
+    try:
+        with open(os.path.join(ctx.md, "analysis.json"),
+                  encoding="utf-8") as f:
+            fig = (json.load(f) or {}).get("fig") or {}
+    except Exception:
+        pass
+    tool = str(fig.get("tool") or "PyMOL")
+    if tool == "不出图":
+        return None, "界面设为「不出图」，跳过"
+    if tool != "PyMOL":
+        return None, "工具「%s」未接入自动流程（目前只实现 PyMOL），跳过" % tool
+    # gui.engine 以 -m 方式跑，需要 08_gui 在 sys.path（代码层，不是工作区）
+    from mdplatform import code_root
+    argv = [sys.executable, "-m", "gui.engine",
+            "--config", _config_yaml_path(ctx), "--root", ctx.root,
+            "--only", "figures"]
+    env = {"PYTHONPATH": os.path.join(code_root(), "08_gui")}
+    return (argv, env), ""
+
+
 def finalize(ctx, log):
     """全部生产轨迹完成后的自动收尾：出图 -> 分析 -> 报告。
 
@@ -710,25 +755,35 @@ def finalize(ctx, log):
     日志，不回滚已经完成的模拟数据；下次运行 finalize 会继续补做。
     """
     log("[auto  ] 全部轨迹完成，开始自动收尾（出图 → 分析 → 报告）…")
-    steps = [
-        ("自动出图", ["bash", os.path.join(ctx.root, "04_md", "make_figures.sh")]),
+    fig, note = _figures_step(ctx)
+    steps = []
+    if fig is None:
+        if note:
+            log("[auto  ] 自动出图：%s" % note)
+    else:
+        steps.append(("自动出图", fig[0], fig[1]))
+    steps += [
         ("自动分析", [sys.executable, os.path.join(_HERE, "mdanalysis.py"),
-                      "--root", ctx.root]),
+                      "--root", ctx.root], None),
         ("CD 实验口径", [sys.executable, os.path.join(_HERE, "cd_experiment.py"),
-                          "--root", ctx.root, "--from-run-meta"]),
+                          "--root", ctx.root, "--from-run-meta"], None),
         ("生产段 QC", [sys.executable, os.path.join(_HERE, "qc_production.py"),
-                        "--root", ctx.root]),
+                        "--root", ctx.root], None),
         ("力扫描判定", [sys.executable, os.path.join(_HERE, "forcescan.py"),
-                        "--root", ctx.root]),
+                        "--root", ctx.root], None),
         ("批次清单", [sys.executable, os.path.join(_HERE, "runstore.py"),
-                      "--root", ctx.root, "manifest"]),
+                      "--root", ctx.root, "manifest"], None),
         ("自动报告", [sys.executable, os.path.join(_HERE, "mdreport.py"),
-                      "--root", ctx.root]),
+                      "--root", ctx.root], None),
     ]
     ok_all = True
-    for title, argv in steps:
+    for title, argv, extra_env in steps:
         log("[auto  ] %s 开始…" % title)
-        rc = _run_stream(argv, ctx.root, env=ctx.env, log=log)
+        e = dict(ctx.env)
+        if extra_env:
+            for k, v in extra_env.items():
+                e[k] = v + (os.pathsep + e[k] if e.get(k) else "")
+        rc = _run_stream(argv, ctx.root, env=e, log=log)
         if rc == 0:
             log("[auto  ] %s 完成" % title)
         else:
@@ -766,6 +821,9 @@ def _scheduler_procs(root):
 
 def dispatch(root, echo=True):
     """调度主循环。"""
+    # Windows 原生：没有 caffeinate 前缀可用，调度器自己声明"工作期间勿睡眠"。
+    from mdplatform import procman as _procman
+    _procman.apply_keepawake()
     log = Log(root, echo=echo)
     ctx = Ctx(root)
     if not ctx.conds:

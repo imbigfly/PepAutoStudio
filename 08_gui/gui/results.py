@@ -9,6 +9,7 @@ import html
 import os
 import re
 import subprocess
+import sys
 import time
 
 import pandas as pd
@@ -223,9 +224,22 @@ def open_path(path):
 
 
 def reveal_path(path):
-    """在访达里定位到该文件（macOS）。"""
+    """在文件管理器里定位到该文件（macOS 访达 / Windows 资源管理器）。"""
+    p = os.path.abspath(path)
     try:
-        subprocess.Popen(["open", "-R", os.path.abspath(path)])
-        return True
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", p])
+            return True
+        if os.name == "nt":
+            # explorer /select：选中而不是只打开目录；路径必须用反斜杠
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(p)])
+            return True
+        # Linux：没有统一的"定位"接口，打开所在目录
+        if os.path.isdir(p):
+            subprocess.Popen(["xdg-open", p])
+        else:
+            subprocess.Popen(["xdg-open", os.path.dirname(p) or "/"])
+            return True
     except Exception:
-        return False
+        pass
+    return False
