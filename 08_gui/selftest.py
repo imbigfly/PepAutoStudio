@@ -200,15 +200,21 @@ def main():
     print("=" * 74)
     print("⑤ 外部依赖")
     print("=" * 74)
-    env = dict(os.environ)
-    env["MAMBA_ROOT_PREFIX"] = os.path.join(ROOT, "01_setup", "mamba")
-    mamba = os.path.join(ROOT, "01_setup", "bin", "micromamba")
-    for name, cmd in [("gmx", ["gmx", "--version"]),
-                      ("pymol", ["pymol", "-cq", "-d", "print('ok')"])]:
+    # v2.0 原生布局：GROMACS 在 env\bin.<SIMD>\，没有 conda 的 bin\gmx 包装脚本；
+    # 用产品自己的解析器定位，源码布局和安装布局都成立。
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    from mdplatform import env_dir as _env_dir
+    from mdplatform.gmx import gmx_bin as _gmx_bin, env_with_gmx as _env_with_gmx
+    env = _env_with_gmx(ROOT)
+    gmx_exe = _gmx_bin(ROOT, required=False) or "gmx"
+    pymol_exe = os.path.join(_env_dir(ROOT), "Scripts", "pymol.exe")
+    for name, exe, extra in [("gmx", gmx_exe, ["--version"]),
+                             ("pymol", pymol_exe, ["-cq", "-d", "print('ok')"])]:
         try:
-            p = subprocess.run([mamba, "run", "-p", os.path.join(ROOT, "01_setup", "envs", "md")]
-                               + cmd, capture_output=True, text=True, env=env, timeout=120)
-            check(f"{name} 可执行", p.returncode == 0)
+            p = subprocess.run([exe] + extra, capture_output=True, text=True,
+                               env=env, timeout=180)
+            check(f"{name} 可执行", p.returncode == 0,
+                  "" if p.returncode == 0 else (p.stderr or p.stdout)[-200:])
         except Exception as ex:
             check(f"{name} 可执行", False, str(ex))
     try:
@@ -421,8 +427,11 @@ def main():
     # ---- 9.4 真正跑 grompp + dump，确认 TPR 里 z 向是 1.16 ----
     try:
         system = os.path.join(ROOT, "03_system")
-        envd = os.path.join(ROOT, "01_setup", "envs", "md")
-        mamba = os.path.join(ROOT, "01_setup", "bin", "micromamba")
+        # v2.0 原生布局：GROMACS 在 env\bin.<SIMD>\，没有 conda 的 bin\gmx 包装脚本。
+        # 统一经 mdplatform 解析可执行文件与环境（源码布局/安装布局都适用）。
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        from mdplatform.gmx import gmx_bin as _gmx_bin2, env_with_gmx as _env_with_gmx2
+        gmx_exe = _gmx_bin2(ROOT, required=False) or "gmx"
         tmp = tempfile.mkdtemp(prefix="itim2_semi_tpr_")
         for fn in ("em.gro", "topol.top", "posire.itp", "posre.itp"):
             src = os.path.join(system, fn)
@@ -434,20 +443,19 @@ def main():
         mdp = condmod.apply_to_mdp(tpl, semi)
         with open(os.path.join(tmp, "test.mdp"), "w", encoding="utf-8") as f:
             f.write(mdp)
-        env = dict(os.environ)
-        env["MAMBA_ROOT_PREFIX"] = os.path.join(ROOT, "01_setup", "mamba")
-        gp = subprocess.run([mamba, "run", "-p", envd, "gmx", "grompp",
+        env = _env_with_gmx2(ROOT)
+        gp = subprocess.run([gmx_exe, "grompp",
                              "-f", "test.mdp", "-c", "em.gro", "-p", "topol.top",
                              "-o", "test.tpr", "-maxwarn", "0"],
                             cwd=tmp, capture_output=True, text=True, env=env,
-                            timeout=120)
+                            timeout=180)
         ok, detail = False, ""
         if gp.returncode != 0:
             detail = (gp.stderr or gp.stdout)[-300:]
         else:
-            dp = subprocess.run([mamba, "run", "-p", envd, "gmx", "dump",
+            dp = subprocess.run([gmx_exe, "dump",
                                  "-s", "test.tpr"], cwd=tmp, capture_output=True,
-                                text=True, env=env, timeout=120)
+                                text=True, env=env, timeout=180)
             m = re.search(r"ref-p\[\s*2\]=\{\s*([0-9.eE+-]+),\s*([0-9.eE+-]+),"
                           r"\s*([0-9.eE+-]+)\}", dp.stdout or "")
             if m:
@@ -896,8 +904,13 @@ def main():
                   " / ".join("%g" % t for t in (temps[0], temps[-1])))
             check("交换步数 2 ps / 2 fs = 1000",
                   remdmod.exchange_steps(2.0, 0.002) == 1000)
-            ok_mpi, detail = remdmod.mpi_support(
-                os.path.join(ROOT, "01_setup", "envs", "md", "bin", "gmx"))
+            sys.path.insert(0, os.path.join(ROOT, "tools"))
+            try:
+                from mdplatform.gmx import gmx_bin as _gmx_bin3
+                _gmx_for_mpi = _gmx_bin3(ROOT, required=False) or "gmx"
+            except Exception:
+                _gmx_for_mpi = "gmx"
+            ok_mpi, detail = remdmod.mpi_support(_gmx_for_mpi)
             check("MPI 能力检测给出明确结论",
                   isinstance(ok_mpi, bool) and bool(detail), detail[:70])
 
