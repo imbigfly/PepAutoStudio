@@ -24,6 +24,7 @@ param(
 $ErrorActionPreference = "Stop"
 function Info($m) { Write-Host "[GPU构建] $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "[GPU构建] [完成] $m" -ForegroundColor Green }
+function Warn($m) { Write-Host "[GPU构建] [注意] $m" -ForegroundColor Yellow }
 function Fail($m) { Write-Host "[GPU构建] [失败] $m" -ForegroundColor Red; throw $m }
 
 # ---------------------------------------------------------------- 工具函数
@@ -142,7 +143,7 @@ $cuda = Find-CudaRoot
 if ($cuda) {
     Ok "CUDA Toolkit 已就绪：$cuda"
 } else {
-    Info "未检测到 CUDA Toolkit → 自动下载并静默安装（下载约 3.3GB，安装 10-15 分钟）…"
+    Info "未检测到 CUDA Toolkit → 自动下载并静默安装（下载约 3.3GB，安装 10-20 分钟）…"
     # 官方地址规则：/cuda/<主.次.补丁>/local_installers/cuda_<主.次.补丁>_<驱动版本>_windows.exe
     # 文件名带 NVIDIA 驱动版本号，没有稳定规律 → 内置已验证的候选，逐个试。
     $cudaExe = "$env:TEMP\cuda_setup.exe"
@@ -155,20 +156,41 @@ if ($cuda) {
     } else {
         # 其他版本：按官方常见命名尝试（客户机默认走 12.8，这里是兜底）
         $cudaUrls = @(
-            "https://developer.download.nvidia.com/compute/cuda/$CudaVersion.0/local_installers/cuda_${CudaVersion}.0_windows.exe"
+            "https://developer.download.nvidia.com/compute/cuda/${CudaVersion}.0/local_installers/cuda_${CudaVersion}.0_windows.exe"
         )
     }
     Download-Any $cudaUrls $cudaExe "CUDA Toolkit 安装包" | Out-Null
-    # -s cuda_<主.次> 只装工具链（不动显卡驱动）；个别版本组件名不符时退回默认组件集
-    $code = Start-AndWait $cudaExe @("-s", "cuda_$CudaVersion") "CUDA Toolkit 安装"
-    if ($code -ne 0) {
-        Warn "按指定组件安装失败（退出码 $code），改用默认组件再试一次…"
-        $code = Start-AndWait $cudaExe @("-s") "CUDA Toolkit 安装（默认组件）"
+
+    # 静默安装的组件名是「组件_主.次」（官方文档：nvcc_12.8 cudart_12.8 …），
+    # 不是 cuda_12.8 —— 传错组件名安装器会以退出码 1 失败（客户实测）。
+    # 我们只需要编译/运行 GROMACS 的最小集合：nvcc + 运行时 + cuFFT + cuBLAS。
+    $cv = $CudaVersion
+    $sizeGB = [math]::Round((Get-Item $cudaExe).Length / 1GB, 1)
+    Info "安装包已就绪（$sizeGB GB）"
+    $attempts = @(
+        @{ Label = "工具链组件（nvcc/cudart/cufft/cublas）"
+           Args  = @("-s", "nvcc_$cv", "cudart_$cv", "cufft_$cv", "cublas_$cv") },
+        @{ Label = "默认组件集（兜底）"
+           Args  = @("-s") }
+    )
+    $installed = $false
+    foreach ($a in $attempts) {
+        if ($a.Args.Count -eq 1) {
+            Warn "兜底方式会安装全部组件（含显卡驱动，通常安全但更耗时）"
+        }
+        $code = Start-AndWait $cudaExe $a.Args ("CUDA Toolkit 安装 · " + $a.Label)
+        # 退出码仅供参考：NVIDIA 安装器个别版本成功也返回非 0，以 nvcc 是否落地为准
+        $cuda = Find-CudaRoot
+        if ($cuda) {
+            Ok "CUDA Toolkit 安装完成（退出码 $code）：$cuda"
+            $installed = $true
+            break
+        }
+        Warn "$($a.Label) 未成功（退出码 $code），尝试下一种方式…"
     }
-    if ($code -ne 0) { Fail "CUDA Toolkit 安装失败（退出码 $code）。重跑本脚本可重试。" }
-    $cuda = Find-CudaRoot
-    if (-not $cuda) { Fail "CUDA 装完仍找不到 nvcc。重跑本脚本可重试。" }
-    Ok "CUDA Toolkit 安装完成：$cuda"
+    if (-not $installed) {
+        Fail "CUDA Toolkit 安装失败（已试 $($attempts.Count) 种方式）。重跑本脚本可重试。"
+    }
 }
 $env:CUDA_PATH = $cuda
 

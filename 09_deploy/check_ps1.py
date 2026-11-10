@@ -16,6 +16,39 @@ import pathlib
 import sys
 
 
+# 本项目脚本约定的助手函数：调用了就必须在同一个文件里定义。
+# 2026-11-11 客户实测：build_gromacs_win.ps1 调用了未定义的 Warn，
+# 运行到该分支时整脚本崩掉（「无法将 Warn 项识别为 cmdlet」）。
+HELPERS = ("Info", "Ok", "Warn", "Fail", "Say", "Banner", "Pause-Exit",
+           "Test-Admin", "Download-File", "Download-Any", "Start-AndWait",
+           "Find-Msvc", "Find-CudaRoot", "Find-Cmake", "Test-AlreadyBuilt")
+
+
+def check_helpers(path, text):
+    """调用的助手函数必须已定义；顺带抓 $var.0 这类插值错误。"""
+    import re
+    errs = []
+    defined = set(re.findall(r"^\s*function\s+([A-Za-z][\w-]*)", text, re.M))
+    called = set()
+    for m in re.finditer(r"^\s*([A-Za-z][\w-]*)(?=[\s(])", text, re.M):
+        name = m.group(1)
+        if name not in HELPERS:
+            continue
+        line = text[m.start():text.find("\n", m.start())]
+        if re.match(r"^\s*function\b", line):
+            continue
+        called.add(name)
+    missing = sorted(called - defined)
+    if missing:
+        errs.append("调用未定义的助手函数：" + "、".join(missing))
+    # "$CudaVersion.0" 会被 PowerShell 当成属性访问而不是字符串拼接
+    for m in re.finditer(r'\$[A-Za-z_]\w*\.\d', text):
+        line_no = text[:m.start()].count("\n") + 1
+        errs.append("第 %d 行疑似插值错误 %r（应写成 ${变量}.数字）"
+                    % (line_no, m.group(0)))
+    return errs
+
+
 def check(path):
     raw = pathlib.Path(path).read_bytes()
     errs = []
@@ -78,6 +111,7 @@ def check(path):
         errs.append("here-string 未闭合")
     if stack:
         errs.append("未闭合括号：" + "、".join("%s@L%d" % x for x in stack[:5]))
+    errs += check_helpers(path, text)
     return errs
 
 
