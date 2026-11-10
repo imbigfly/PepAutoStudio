@@ -1,11 +1,14 @@
 # =====================================================================
-# build_gromacs_win.ps1 —— Windows CUDA 版 GROMACS 自动构建（v2.0）
+# build_gromacs_win.ps1 —— Windows 原生 GROMACS 自动构建（v2.0）
 #
-# 全自动：缺编译器就静默装 VS Build Tools，缺 CUDA Toolkit 就静默装，
-# 然后下载源码编译。调用方（upgrade_from_wsl.ps1）已处理管理员提权。
+# 全自动：缺编译器就静默装 VS Build Tools；需要 GPU 时缺 CUDA Toolkit 也静默装；
+# 需要 REMD 时缺 MS-MPI 也静默装。调用方（upgrade_from_wsl.ps1）已处理提权。
 #
-# 产物：$OutDir\gromacs-<版本>-cuda-win64-<SIMD>\bin\
-#       （setup_native.ps1 自动检测该目录并装进运行环境）
+# 四种产物（setup_native.ps1 按目录名自动装进运行环境）：
+#   gromacs-<v>-cuda-win64-<SIMD>      → bin.CUDA_<SIMD>       GPU 普通
+#   gromacs-<v>-cuda-mpi-win64-<SIMD>  → bin.MPI_CUDA_<SIMD>   GPU + REMD
+#   gromacs-<v>-cpu-win64-<SIMD>       → bin.<SIMD>            纯 CPU
+#   gromacs-<v>-cpu-mpi-win64-<SIMD>   → bin.MPI_<SIMD>        纯 CPU + REMD
 # =====================================================================
 param(
     [string]$Version = "2026.3",
@@ -17,8 +20,9 @@ param(
     [string]$CudaPath = "",
     [int]$Jobs = 0,
     # REMD（副本交换）需要 -multidir，必须外部 MPI：Windows 用 MS-MPI。
-    # 加上 -Mpi 会先自动装 MS-MPI（运行时+SDK），再编译 MPI 版 GROMACS。
-    [switch]$Mpi
+    [switch]$Mpi,
+    # 纯 CPU 构建（不装 CUDA、GMX_GPU=OFF）。无 NVIDIA 显卡的机器走这条。
+    [switch]$Cpu
 )
 
 $ErrorActionPreference = "Stop"
@@ -139,8 +143,11 @@ function Find-CudaRoot {
     }
     return $null
 }
-$cuda = Find-CudaRoot
-if ($cuda) {
+$cuda = $null
+if (-not $Cpu) { $cuda = Find-CudaRoot }
+if ($Cpu) {
+    Info "纯 CPU 构建：跳过 CUDA Toolkit"
+} elseif ($cuda) {
     Ok "CUDA Toolkit 已就绪：$cuda"
 } else {
     Info "未检测到 CUDA Toolkit → 自动下载并静默安装（下载约 3.3GB，安装 10-20 分钟）…"
@@ -192,7 +199,7 @@ if ($cuda) {
         Fail "CUDA Toolkit 安装失败（已试 $($attempts.Count) 种方式）。重跑本脚本可重试。"
     }
 }
-$env:CUDA_PATH = $cuda
+if ($cuda) { $env:CUDA_PATH = $cuda }
 
 # ---- 2.5) MS-MPI（仅 -Mpi：REMD 的 -multidir 需要外部 MPI）----
 if ($Mpi) {
@@ -289,19 +296,39 @@ $mpiTag = ""
 $mpiFlag = "OFF"
 $mpiLabel = "OFF"
 if ($Mpi) { $mpiTag = "mpi-"; $mpiFlag = "ON"; $mpiLabel = "MS-MPI" }
-$buildDir = Join-Path $work ("build-" + $mpiTag + $Simd)
+$gpuTag = "cuda"
+$gpuLabel = "CUDA"
+if ($Cpu) { $gpuTag = "cpu"; $gpuLabel = "OFF(CPU)" }
+$buildDir = Join-Path $work ("build-" + $gpuTag + "-" + $mpiTag + $Simd)
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
 # 目录命名约定（gmx.py 据此挑选）：
-#   普通构建 → gromacs-<v>-cuda-win64-<SIMD>      （部署为 bin.CUDA_<SIMD>）
-#   MPI 构建 → gromacs-<v>-cuda-mpi-win64-<SIMD>  （部署为 bin.MPI_CUDA_<SIMD>）
-$prefix = Join-Path $OutDir ("gromacs-$Version-cuda-" + $mpiTag + "win64-$Simd")
-Info "CMake 配置（GPU=CUDA, SIMD=$Simd, MPI=$mpiLabel）…"
-& $cmake -S $src -B $buildDir -G "Visual Studio 17 2022" -A x64 `
-    -DCMAKE_INSTALL_PREFIX=$prefix -DGMX_GPU=CUDA -DCUDAToolkit_ROOT=$cuda `
-    -DGMX_SIMD=$Simd -DGMX_FFT_LIBRARY=fftpack `
-    -DGMX_MPI=$mpiFlag -DGMX_DOUBLE=OFF `
-    -DGMX_BUILD_HELP=OFF -DGMX_BUILD_MANUAL=OFF -DGMX_X11=OFF `
-    -DREGRESSIONTEST_DOWNLOAD=OFF
+#   gromacs-<v>-cuda-win64-<SIMD>      → bin.CUDA_<SIMD>      （GPU 普通）
+#   gromacs-<v>-cuda-mpi-win64-<SIMD>  → bin.MPI_CUDA_<SIMD>  （GPU + REMD）
+#   gromacs-<v>-cpu-win64-<SIMD>       → bin.<SIMD>           （纯 CPU）
+#   gromacs-<v>-cpu-mpi-win64-<SIMD>   → bin.MPI_<SIMD>       （纯 CPU + REMD）
+$prefix = Join-Path $OutDir ("gromacs-$Version-" + $gpuTag + "-" + $mpiTag + "win64-$Simd")
+Info "CMake 配置（GPU=$gpuLabel, SIMD=$Simd, MPI=$mpiLabel）…"
+# 关键：PowerShell 对「-参数=$变量」形式不做变量展开（实测），
+# 必须先用双引号构造数组再 splat，否则 cmake 收到字面量 "$Simd"。
+$cmakeArgs = @(
+    "-S", $src, "-B", $buildDir,
+    "-G", "Visual Studio 17 2022", "-A", "x64",
+    "-DCMAKE_INSTALL_PREFIX=$prefix",
+    "-DGMX_SIMD=$Simd",
+    "-DGMX_FFT_LIBRARY=fftpack",
+    "-DGMX_MPI=$mpiFlag",
+    "-DGMX_DOUBLE=OFF",
+    "-DGMX_BUILD_HELP=OFF",
+    "-DGMX_BUILD_MANUAL=OFF",
+    "-DGMX_X11=OFF",
+    "-DREGRESSIONTEST_DOWNLOAD=OFF"
+)
+if ($Cpu) {
+    $cmakeArgs += "-DGMX_GPU=OFF"
+} else {
+    $cmakeArgs += @("-DGMX_GPU=CUDA", "-DCUDAToolkit_ROOT=$cuda")
+}
+& $cmake @cmakeArgs
 if ($LASTEXITCODE -ne 0) { Fail "CMake 配置失败" }
 Info "编译（$Jobs 并行，20-60 分钟，别关窗口）…"
 & $cmake --build $buildDir --config Release --parallel $Jobs
@@ -312,15 +339,17 @@ if ($LASTEXITCODE -ne 0) { Fail "安装失败" }
 
 # ---- 6) 收拢 CUDA 运行时 DLL + LGPL 声明 ----
 $binDir = Join-Path $prefix "bin"
-foreach ($pat in @("cudart64_*.dll", "cufft64_*.dll", "cublas64_*.dll", "nvml.dll")) {
-    Get-ChildItem "$cuda\bin" -Filter $pat -ErrorAction SilentlyContinue | ForEach-Object {
-        Copy-Item $_.FullName $binDir -Force
+if (-not $Cpu) {
+    foreach ($pat in @("cudart64_*.dll", "cufft64_*.dll", "cublas64_*.dll", "nvml.dll")) {
+        Get-ChildItem "$cuda\bin" -Filter $pat -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName $binDir -Force
+        }
     }
 }
 @(
-    "GROMACS $Version (CUDA build, $Simd, MPI=$mpiLabel) 由肽省心 (PepEase) 随产品分发。"
+    "GROMACS $Version (GPU=$gpuLabel, SIMD=$Simd, MPI=$mpiLabel) 由肽省心 (PepEase) 随产品分发。"
     "许可：GNU LGPL v3.0。源码：https://ftp.gromacs.org/gromacs/gromacs-$Version.tar.gz"
-    "编译配置：GMX_GPU=CUDA / GMX_SIMD=$Simd / GMX_FFT_LIBRARY=fftpack / GMX_MPI=$mpiLabel。未修改源码。"
+    "编译配置：GMX_GPU=$gpuLabel / GMX_SIMD=$Simd / GMX_FFT_LIBRARY=fftpack / GMX_MPI=$mpiLabel。未修改源码。"
 ) | Set-Content -Path (Join-Path $OutDir "THIRD_PARTY_NOTICE.txt") -Encoding UTF8
 
 $gmxName = if ($Mpi) { "gmx_mpi.exe" } else { "gmx.exe" }
@@ -336,7 +365,16 @@ if (Test-Path $gmx) {
         }
     } else {
         $vout = & $gmx -version 2>&1 | Out-String
-        if ($vout -match "CUDA") { Ok "自检通过：$gmx（含 CUDA 支持）" }
-        else { Ok "产物就绪：$gmx（-version 未见 CUDA 字样，请人工复核）" }
+        if ($Cpu) {
+            if ($vout -match "GPU support:\s*disabled|GPU support:\s*no") {
+                Ok "自检通过：$gmx（纯 CPU 构建）"
+            } else {
+                Ok "产物就绪：$gmx（请核对 -version 的 GPU support 行）"
+            }
+        } elseif ($vout -match "CUDA") {
+            Ok "自检通过：$gmx（含 CUDA 支持）"
+        } else {
+            Ok "产物就绪：$gmx（-version 未见 CUDA 字样，请人工复核）"
+        }
     }
 } else { Fail "编译完成但未找到 $gmxName：$binDir" }

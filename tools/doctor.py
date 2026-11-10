@@ -126,14 +126,29 @@ def check_optional():
 
 def check_forcefields():
     print("[4/6] 力场")
-    base = env_dir()
-    amber = glob.glob(os.path.join(base, "share", "gromacs", "top",
-                                   "amber14sb.ff"))
+    # 力场目录跟着 GROMACS 安装位置走：conda 构建在 <env>/share/gromacs/top，
+    # Windows 自建构建在 <build 目录>/share/gromacs/top（Data prefix）。
+    tops = [os.path.join(env_dir(), "share", "gromacs", "top")]
+    try:
+        from mdplatform.gmx import gmx_bin, gmx_version, env_with_gmx
+        gmx = gmx_bin(os.getcwd(), required=False)
+        if gmx:
+            rc, text = gmx_version(gmx, env=env_with_gmx(os.getcwd()))
+            for line in text.splitlines():
+                if "Data prefix:" in line:
+                    prefix = line.split("Data prefix:", 1)[1].strip()
+                    tops.insert(0, os.path.join(prefix, "share", "gromacs", "top"))
+                    break
+    except Exception:
+        pass
+    amber = []
+    for t in tops:
+        amber += glob.glob(os.path.join(t, "amber14sb.ff"))
     if amber:
-        add("ok", "amber14sb.ff（conda 环境内）")
+        add("ok", "amber14sb.ff（GROMACS 力场库）", amber[0])
     else:
-        add("fail", "amber14sb.ff（conda 环境内）",
-            "在 %s 下未找到——GROMACS 环境不完整" % base)
+        add("fail", "amber14sb.ff（GROMACS 力场库）",
+            "未找到——GROMACS 安装不完整（找过：%s）" % "；".join(tops))
     idp = os.path.join(fflib(), "amber99sb-ildn-idp.ff")
     if os.path.isdir(idp):
         add("ok", "amber99sb-ildn-idp.ff（项目自带 IDP 力场）",

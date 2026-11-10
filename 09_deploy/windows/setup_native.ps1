@@ -42,13 +42,16 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $mb = "$env:LOCALAPPDATA\pepease-tools\micromamba.exe"
 if (-not (Test-Path $mb)) {
     New-Item -ItemType Directory -Force -Path (Split-Path $mb) | Out-Null
-    $urls = @(
-        "https://mirrors.tuna.tsinghua.edu.cn/github-release/mamba-org/micromamba-releases/latest/micromamba-win-64",
+    # 已验证可用：ghfast 镜像的裸 exe（MZ 头）；micro.mamba.pm 官方 API 的 tar.bz2。
+    # 注意：清华 github-release 镜像没有该产品（404）；GitHub 直连在国内常 302/超时。
+    $rawUrls = @(
+        "https://ghfast.top/https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-win-64",
+        "https://gh-proxy.com/https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-win-64",
         "https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-win-64"
     )
     $got = $false
     $curl = Join-Path $env:SystemRoot "System32\curl.exe"
-    foreach ($u in $urls) {
+    foreach ($u in $rawUrls) {
         Info "下载 micromamba：$u"
         try {
             if (Test-Path $curl) {
@@ -61,6 +64,29 @@ if (-not (Test-Path $mb)) {
             $got = $true; break
         } catch { Write-Host "  下载失败：$($_.Exception.Message)" -ForegroundColor Yellow }
     }
+    if (-not $got) {
+        # 兜底：官方 API 的 tar.bz2（内含 Library\bin\micromamba.exe）
+        Info "改用官方 API 压缩包…"
+        $tar = "$env:TEMP\micromamba-win.tar.bz2"
+        try {
+            if (Test-Path $curl) {
+                & $curl -L --fail --progress-bar -o $tar "https://micro.mamba.pm/api/micromamba/win-64/latest"
+                if ($LASTEXITCODE -ne 0) { throw "curl 退出码 $LASTEXITCODE" }
+            } else {
+                Invoke-WebRequest -Uri "https://micro.mamba.pm/api/micromamba/win-64/latest" `
+                    -OutFile $tar -UseBasicParsing -TimeoutSec 600
+            }
+            $x = "$env:TEMP\micromamba-x"
+            if (Test-Path $x) { Remove-Item $x -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path $x | Out-Null
+            tar -xjf $tar -C $x
+            $cand = Get-ChildItem $x -Recurse -Filter "micromamba.exe" -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if (-not $cand) { throw "压缩包里找不到 micromamba.exe" }
+            Copy-Item $cand.FullName $mb -Force
+            $got = $true
+        } catch { Write-Host "  兜底下载失败：$($_.Exception.Message)" -ForegroundColor Yellow }
+    }
     if (-not $got) { Fail "micromamba 下载失败（检查网络或手动放置到 $mb）" }
 }
 Ok "micromamba 就绪"
@@ -70,10 +96,14 @@ $envDir = "$InstallDir\runtime\envs\md"
 $env:MAMBA_ROOT_PREFIX = "$InstallDir\runtime\mamba"
 if (-not (Test-Path "$envDir\python.exe")) {
     Info "创建 conda 环境（要下约 2-3 GB，视网速 10-40 分钟）…"
-    # GROMACS 钉死 2026.3：与老版本（WSL 里）同版本，检查点才能跨系统续跑；
-    # 也与本机编译的 CUDA 版 GROMACS 2026.3 一致。
-    $pkgs = @("python=3.11", "gromacs=2026.3", "mdanalysis", "mdtraj", "dssp",
-              "matplotlib", "numpy", "scipy", "pandas", "pyyaml", "openpyxl")
+    # 注意：conda-forge **没有 win-64 的 GROMACS 包**（已核实），GROMACS 靠
+    # build_gromacs_win.ps1 自建后放进 bin.CUDA_* / bin.MPI_* 目录；
+    # pdb2pqr 同样没有 win-64 构建（仅 APBS 用，Windows 不支持 APBS）。
+    # 版本上限防止 win-64 拉到 pandas 3 / numpy 3 等超出代码兼容范围的新版。
+    $pkgs = @("python=3.11",
+              "numpy>=2,<3", "pandas>=2,<3", "scipy>=1.11,<2",
+              "matplotlib>=3.8,<4", "pyyaml", "openpyxl",
+              "mdanalysis", "mdtraj", "dssp")
     & $mb create -y -p $envDir -c https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud/conda-forge @pkgs
     if ($LASTEXITCODE -ne 0) {
         Info "清华镜像解析失败，改用官方 conda-forge 重试…"
@@ -101,12 +131,16 @@ if (Test-Path "$RepoDir\gmx_cuda") {
     if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
     Copy-Item "$RepoDir\gmx_cuda" $dst -Recurse -Force
 }
-# 来源 B：本机编译产物（非 MPI 与 MS-MPI 两种，按目录名区分）
-#   gromacs-<v>-cuda-win64-<SIMD>      → bin.CUDA_<SIMD>        （普通任务）
-#   gromacs-<v>-cuda-mpi-win64-<SIMD>  → bin.MPI_CUDA_<SIMD>    （REMD 任务）
+# 来源 B：本机编译产物（GPU/CPU × 普通/MPI 四种，按目录名区分）
+#   gromacs-<v>-cuda-win64-<SIMD>      → bin.CUDA_<SIMD>        （GPU 普通任务）
+#   gromacs-<v>-cuda-mpi-win64-<SIMD>  → bin.MPI_CUDA_<SIMD>    （GPU + REMD）
+#   gromacs-<v>-cpu-win64-<SIMD>       → bin.<SIMD>             （纯 CPU）
+#   gromacs-<v>-cpu-mpi-win64-<SIMD>   → bin.MPI_<SIMD>         （纯 CPU + REMD）
 $variants = @(
     @{ Pattern = "gromacs-*-cuda-mpi-win64-*"; Target = "bin.MPI_CUDA_AVX2_256"; Exe = "gmx_mpi.exe" },
-    @{ Pattern = "gromacs-*-cuda-win64-*";     Target = "bin.CUDA_AVX2_256";     Exe = "gmx.exe" }
+    @{ Pattern = "gromacs-*-cpu-mpi-win64-*";  Target = "bin.MPI_AVX2_256";      Exe = "gmx_mpi.exe" },
+    @{ Pattern = "gromacs-*-cuda-win64-*";     Target = "bin.CUDA_AVX2_256";     Exe = "gmx.exe" },
+    @{ Pattern = "gromacs-*-cpu-win64-*";      Target = "bin.AVX2_256";         Exe = "gmx.exe" }
 )
 foreach ($v in $variants) {
     $built = Get-ChildItem "$RepoDir\build_gmx\$($v.Pattern)" -Directory `
@@ -117,6 +151,16 @@ foreach ($v in $variants) {
         if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
         Copy-Item (Join-Path $built.FullName "bin") $dst -Recurse -Force
     }
+}
+# GROMACS 不在 conda 里（conda-forge 无 win-64 构建），必须有自建产物
+$hasGmx = (Test-Path "$envDir\bin.CUDA_AVX2_256\gmx.exe") -or
+          (Test-Path "$envDir\bin.MPI_CUDA_AVX2_256\gmx_mpi.exe") -or
+          (Test-Path "$envDir\bin.AVX2_256\gmx.exe") -or
+          (Test-Path "$envDir\bin.MPI_AVX2_256\gmx_mpi.exe")
+if (-not $hasGmx) {
+    Write-Host "[提醒] 还没有可用的 GROMACS：先运行 build_gromacs_win.ps1 编译（" `
+        -ForegroundColor Yellow -NoNewline
+    Write-Host "一键升级会自动做这一步）" -ForegroundColor Yellow
 }
 
 # ---- 4) 代码载荷 ----

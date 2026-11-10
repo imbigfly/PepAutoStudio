@@ -24,6 +24,46 @@ HELPERS = ("Info", "Ok", "Warn", "Fail", "Say", "Banner", "Pause-Exit",
            "Find-Msvc", "Find-CudaRoot", "Find-Cmake", "Test-AlreadyBuilt")
 
 
+def check_ps51_only(path, text):
+    """PowerShell 5.1（Windows 自带）不支持的 PS7 语法。
+
+    2026-11-11：本机用 pwsh 7 解析通过，但客户机是 5.1 —— 三元运算符
+    在 5.1 里是语法错误。凡是 5.1 上会炸的写法一律拦下。
+    """
+    import re
+    errs = []
+    for i, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if s.startswith("#"):
+            continue
+        # 三元：$a ? 1 : 0（排除 http:// 和字符串里的问号）
+        if re.search(r"\s\?\s[^:]*:\s", line) and "http" not in line.lower():
+            errs.append("第 %d 行疑似三元运算符 ?:（PS 5.1 不支持，请用 if/else）" % i)
+        # 空合并 ?? / 空条件访问 ?.
+        if re.search(r"\?\?", line) or re.search(r"\?\.", line):
+            errs.append("第 %d 行疑似 PS7 专属运算符（?? 或 ?.）" % i)
+    return errs
+
+
+def check_dash_var_args(path, text):
+    """抓「-参数=$变量」写法：PowerShell 对原生命令的这类 token 不做展开。
+
+    2026-11-11 客户实测：cmake 收到字面量 $Simd，配置失败。
+    正确写法：放进双引号字符串的数组再 splat。
+    """
+    import re
+    errs = []
+    for m in re.finditer(r"-[A-Za-z][\w.-]*=\$[A-Za-z_{]", text):
+        # 前面是空格才算独立 token；被引号包住的写法（"-D=X=$v"）是安全的
+        before = text[m.start() - 1] if m.start() > 0 else ""
+        if before not in (" ", "\t", "\n"):
+            continue
+        line_no = text[:m.start()].count("\n") + 1
+        errs.append("第 %d 行 %r：PowerShell 不会展开该变量，"
+                    "请改为数组中的双引号字符串" % (line_no, m.group(0)))
+    return errs
+
+
 def check_helpers(path, text):
     """调用的助手函数必须已定义；顺带抓 $var.0 这类插值错误。"""
     import re
@@ -112,7 +152,51 @@ def check(path):
     if stack:
         errs.append("未闭合括号：" + "、".join("%s@L%d" % x for x in stack[:5]))
     errs += check_helpers(path, text)
+    errs += check_dash_var_args(path, text)
+    errs += check_ps51_only(path, text)
     return errs
+
+
+def find_pwsh():
+    import os, shutil
+    p = shutil.which("pwsh")
+    if p:
+        return p
+    for cand in (os.path.expanduser("~/pepease-tools/pwsh/pwsh"),
+                 "/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh"):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def check_with_pwsh(paths):
+    """有 PowerShell 时用真实解析器做语法检查（比自制检查可靠得多）。"""
+    import subprocess
+    pwsh = find_pwsh()
+    if not pwsh:
+        print("（本机没有 pwsh，跳过真实语法解析）")
+        return 0
+    bad = 0
+    for p in paths:
+        ps_path = str(p).replace("'", "''")
+        script = (
+            "$errs=$null; "
+            "[System.Management.Automation.Language.Parser]::ParseFile("
+            "'" + ps_path + "', [ref]$null, [ref]$errs) | Out-Null; "
+            "if ($errs) { foreach ($e in $errs) { "
+            "Write-Output ($e.Extent.StartLineNumber.ToString() + ': ' + $e.Message) } }"
+        )
+        r = subprocess.run([pwsh, "-NoProfile", "-Command", script],
+                           capture_output=True, text=True, timeout=120)
+        out = (r.stdout or "").strip()
+        if out:
+            print("✗ %s" % p)
+            for ln in out.splitlines():
+                print("    " + ln)
+            bad += 1
+        else:
+            print("✓ %s（PowerShell 语法解析通过）" % p)
+    return bad
 
 
 def main(argv):
@@ -133,6 +217,8 @@ def main(argv):
         for e in errs:
             print("    " + e)
         bad += bool(errs)
+    parse_bad = check_with_pwsh(targets)
+    bad += parse_bad
     print("结果：%s（%d 个文件）" % ("全部通过" if not bad else "%d 个有问题" % bad,
                                    len(targets)))
     return 1 if bad else 0

@@ -105,52 +105,61 @@ if ($oldUnc) {
 }
 
 # ---- 2) 判断是否需要 GPU 编译 → 需要就申请一次管理员权限 ----
-Banner "第 2/7 步：权限与 GPU 环境检查"
+Banner "第 2/7 步：权限与 GROMACS 构建方式检查"
 $hasNvidia = $false
 try {
     $gpus = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue
     $hasNvidia = [bool]($gpus | Where-Object { $_.Name -match "NVIDIA" })
 } catch { }
-if (-not $hasNvidia) {
-    Info "未检测到 NVIDIA 显卡 → 使用 CPU 模式（不影响非 REMD 功能）"
-    if ($oldRemd) {
-        Warn "但老任务启用了 REMD：REMD 必须用 NVIDIA GPU + MPI 版 GROMACS，"
-        Warn "  这台机器没有 N 卡，REMD 无法继续（需在界面里关闭 REMD 改用多拷贝模式）。"
-    }
+if ($hasNvidia) {
+    Info "检测到 NVIDIA 显卡 → 构建 CUDA 版 GROMACS（GPU 加速）"
+} else {
+    Info "未检测到 NVIDIA 显卡 → 构建纯 CPU 版 GROMACS（功能相同，速度较慢）"
+}
+if ($oldRemd) {
+    Info "老任务启用了 REMD → 还需要 MS-MPI（会自动安装）"
 }
 
 $envDir = "$InstallDir\runtime\envs\md"
-$mpiExe = "$envDir\bin.MPI_CUDA_AVX2_256\gmx_mpi.exe"
-$cpuExe = "$envDir\bin.CUDA_AVX2_256\gmx.exe"
-function Test-AlreadyBuilt($mpi) {
-    $pattern = if ($mpi) { "gromacs-*-cuda-mpi-win64-*" } else { "gromacs-*-cuda-win64-*" }
-    $exe = if ($mpi) { "gmx_mpi.exe" } else { "gmx.exe" }
+# 四种组合：GPU/CPU × 普通/MPI，各对应一个已部署目录
+function Get-GmxTarget($gpu, $mpi) {
+    if ($gpu -and $mpi) { return @("bin.MPI_CUDA_AVX2_256", "gmx_mpi.exe") }
+    if ($gpu) { return @("bin.CUDA_AVX2_256", "gmx.exe") }
+    if ($mpi) { return @("bin.MPI_AVX2_256", "gmx_mpi.exe") }
+    return @("bin.AVX2_256", "gmx.exe")
+}
+function Test-AlreadyBuilt($gpu, $mpi) {
+    if ($gpu -and $mpi) { $pattern = "gromacs-*-cuda-mpi-win64-*"; $exe = "gmx_mpi.exe" }
+    elseif ($gpu) { $pattern = "gromacs-*-cuda-win64-*"; $exe = "gmx.exe" }
+    elseif ($mpi) { $pattern = "gromacs-*-cpu-mpi-win64-*"; $exe = "gmx_mpi.exe" }
+    else { $pattern = "gromacs-*-cpu-win64-*"; $exe = "gmx.exe" }
     return [bool](Get-ChildItem "$RepoDir\build_gmx\$pattern\bin\$exe" `
         -ErrorAction SilentlyContinue | Select-Object -First 1)
 }
-$gpuReady = $false
-if ($hasNvidia) {
-    if ($oldRemd -and (Test-Path $mpiExe)) { $gpuReady = $true }
-    elseif ((-not $oldRemd) -and (Test-Path $cpuExe)) { $gpuReady = $true }
-    elseif (Test-AlreadyBuilt $oldRemd) { $gpuReady = $true }
-}
-$needCompile = $hasNvidia -and (-not $gpuReady)
+$target = Get-GmxTarget $hasNvidia $oldRemd
+$gmxReady = (Test-Path (Join-Path $envDir $target[0])) -or `
+            (Test-AlreadyBuilt $hasNvidia $oldRemd)
+$needCompile = -not $gmxReady
 $needAdmin = $needCompile
 
 if ($needCompile) {
     if ($isAdmin) {
         Ok "已有管理员权限，可以自动安装编译组件"
     } elseif ($NoElevate) {
-        Write-Host "[失败] 安装 GPU 编译组件需要管理员权限。" -ForegroundColor Red
+        Write-Host "[失败] 安装编译组件需要管理员权限。" -ForegroundColor Red
         Pause-Exit 1
     } else {
         Say ""
         Say "接下来会弹出「用户账户控制」窗口，请点【是】——只需这一次。"
         Say "（安装 C++ 编译器 / CUDA 运行库需要它；如果误点「否」，本程序会停下并提示重试）"
-        $relaunchArgs = @("-ExecutionPolicy", "Bypass", "-File", $PSCommandPath,
-                          "-RepoDir", $RepoDir, "-InstallDir", $InstallDir)
-        if ($Distro) { $relaunchArgs += @("-Distro", $Distro) }
-        if ($oldUnc) { $relaunchArgs += @("-OldPath", $oldUnc) }
+        # Start-Process -ArgumentList 是拼命令行：路径必须自带引号，
+        # 否则安装目录/项目目录含空格时提权实例会收到被截断的参数。
+        $relaunchArgs = @("-ExecutionPolicy", "Bypass",
+                          "-File", "`"$PSCommandPath`"",
+                          "-RepoDir", "`"$RepoDir`"",
+                          "-InstallDir", "`"$InstallDir`"")
+        if ($Distro) { $relaunchArgs += @("-Distro", "`"$Distro`"") }
+        if ($oldUnc) { $relaunchArgs += @("-OldPath", "`"$oldUnc`"") }
         try {
             Start-Process powershell -Verb RunAs -ArgumentList $relaunchArgs -Wait
             # 提权实例已完整跑完流程；本窗口直接结束
@@ -158,27 +167,29 @@ if ($needCompile) {
         } catch {
             Write-Host ""
             Write-Host "==========================================================" -ForegroundColor Red
-            Write-Host " 没有拿到管理员权限，GPU 加速无法准备。" -ForegroundColor Red
+            Write-Host " 没有拿到管理员权限，GROMACS 无法编译。" -ForegroundColor Red
             Write-Host " 请重新双击「一键升级.cmd」，并在弹窗中点【是】。" -ForegroundColor Yellow
             Write-Host "==========================================================" -ForegroundColor Red
             Pause-Exit 2
         }
     }
-} elseif ($hasNvidia) {
-    Ok "GPU 版 GROMACS 已准备好，跳过编译"
 } else {
-    Info "跳过 GPU 编译（无 NVIDIA 显卡）"
+    Ok "GROMACS 已准备好（$($target[0])），跳过编译"
 }
 
-# ---- 3) GPU 编译（已确保有管理员权限）----
+# ---- 3) GROMACS 编译（已确保有管理员权限）----
 if ($needCompile) {
-    Banner "第 3/7 步：准备 GPU 编译环境并编译（首次约 30-90 分钟，会不断报时）"
-    $kind = if ($oldRemd) { "MS-MPI + CUDA（REMD 需要）" } else { "CUDA" }
+    Banner "第 3/7 步：准备编译环境并编译 GROMACS（首次约 30-90 分钟，会不断报时）"
+    # 注意：PowerShell 5.1 没有三元运算符（? : 是 PS7 语法），这里用 if/else
+    $kind = "CPU"
+    if ($hasNvidia) { $kind = "GPU" }
+    if ($oldRemd) { $kind += " + MS-MPI（REMD 需要）" }
     Info "本次编译：GROMACS $kind 版"
     $buildArgs = @("-ExecutionPolicy", "Bypass",
                    "-File", (Join-Path $PSScriptRoot "build_gromacs_win.ps1"),
                    "-OutDir", (Join-Path $RepoDir "build_gmx"))
     if ($oldRemd) { $buildArgs += "-Mpi" }
+    if (-not $hasNvidia) { $buildArgs += "-Cpu" }
     $buildOk = $true
     try {
         & powershell @buildArgs
@@ -186,23 +197,21 @@ if ($needCompile) {
     } catch {
         $buildOk = $false
         Write-Host ""
-        Write-Host "[GPU构建失败] $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "[构建失败] $($_.Exception.Message)" -ForegroundColor Red
     }
     if ($buildOk) {
         Ok "GROMACS $kind 版编译完成"
-    } elseif ($oldRemd) {
+    } else {
         Write-Host ""
         Write-Host "==========================================================" -ForegroundColor Red
-        Write-Host " REMD 项目必须使用 GPU + MPI 版 GROMACS，编译未成功。" -ForegroundColor Red
+        Write-Host " GROMACS 编译未成功，升级无法继续（没有 GROMACS 就跑不了模拟）。" -ForegroundColor Red
         Write-Host " 请把上面最后一个报错截图发给维护者。" -ForegroundColor Yellow
         Write-Host " 已停止升级（什么也没有改动，老任务仍在 WSL 里原样保留）。" -ForegroundColor Yellow
         Write-Host "==========================================================" -ForegroundColor Red
         Pause-Exit 3
-    } else {
-        Warn "GPU 编译失败 → 先用 CPU 继续升级（非 REMD 功能不受影响）"
     }
 } else {
-    Banner "第 3/7 步：跳过 GPU 编译"
+    Banner "第 3/7 步：跳过 GROMACS 编译"
 }
 
 # ---- 4) 优雅停机（写出检查点）----
@@ -238,6 +247,15 @@ if ($oldUnc) {
     }
 } else {
     Banner "第 6/7 步：跳过迁移（没有发现老项目）"
+}
+
+# 老项目常见情况：先跑过普通任务，后来在界面里打开了 REMD（然后被 MPI 限制拦住）。
+# 此时 run_meta 记为 REMD，但工作区里是普通轨迹——直接点开始会按 REMD 重新组织任务。
+$plainTracks = Get-ChildItem "$wspace\04_md\rep*\*\prod.xtc" -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+if ($oldRemd -and $plainTracks) {
+    Warn "老项目启用了 REMD，但工作区里存在普通轨迹（像是不带 REMD 跑的）。"
+    Warn "  若要接着原来的任务继续算：请在界面里关闭 REMD，再点「开始运行」。"
 }
 
 # ---- 7) 启动新界面（若当前是提权进程，改为以普通用户身份启动）----
