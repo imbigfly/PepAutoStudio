@@ -44,7 +44,10 @@ _upgrade_backup_*/
 08_gui/ui_settings.json
 08_gui/_test_run_done/
 08_gui/_backup/
-08_gui/build/
+08_gui/build/*
+# 应用图标是产品资源（安装器/快捷方式要用），不是编译产物，必须入库
+!08_gui/build/icon/
+!08_gui/build/icon/**
 08_gui/*.app/
 08_gui/gui_errors.log
 
@@ -56,10 +59,14 @@ _upgrade_backup_*/
 .zcode/
 
 # v2.0 安装器构建产物
-build/installer/
+/build/installer/
 build_gmx/
+build_logs/
+# 本地开发布局：把已安装产品的 runtime 链接进仓库时产生（不是源码）
+/runtime/
 09_deploy/dist/
 09_deploy/PepEase.app/
 09_deploy/dmg_stage/
 09_deploy/*.dmg
-build/
+# 只忽略仓库根目录的 build/（08_gui/build/icon 是产品图标，要入库）
+/build/

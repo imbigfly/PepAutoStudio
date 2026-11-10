@@ -1,4 +1,4 @@
-# =====================================================================
+﻿# =====================================================================
 # build_gromacs_win.ps1 —— Windows 原生 GROMACS 自动构建（v2.0）
 #
 # 全自动：缺编译器就静默装 VS Build Tools；需要 GPU 时缺 CUDA Toolkit 也静默装。
@@ -101,9 +101,13 @@ if ($Mpi) {
           "REMD 请在 Linux / WSL 环境运行；或关闭 REMD 改用多拷贝模式。")
 }
 
-# ---- 权限体检：静默安装编译器/CUDA 必须有管理员权限 ----
-if (-not (Test-Admin)) {
-    Fail "安装 GPU 编译组件需要管理员权限。请重新双击「一键升级.cmd」，并在弹窗中点【是】。"
+# ---- 权限体检：只有「确实要静默安装编译器/CUDA」时才需要管理员 ----
+# 机器上已经装好 VS Build Tools + CUDA 时，编译只是写 OutDir，普通用户即可；
+# 无差别要求管理员会让已具备环境的机器白白卡在 UAC 上。
+function Assert-Admin($why) {
+    if (-not (Test-Admin)) {
+        Fail "需要管理员权限：$why。请以管理员身份重新运行本脚本（或双击「一键升级.cmd」并在弹窗中点【是】）。"
+    }
 }
 
 # ---- 磁盘空间体检（系统盘 + 输出盘各需 ≥ 20GB）----
@@ -127,6 +131,7 @@ if ($msvc) {
     Ok "C++ 编译器已就绪：$msvc"
 } else {
     Info "未检测到 C++ 编译器 → 自动安装 VS Build Tools（先下引导器，再下组件，共约 3-4GB）…"
+    Assert-Admin "安装 VS Build Tools"
     $bt = "$env:TEMP\vs_BuildTools.exe"
     Download-File "https://aka.ms/vs/17/release/vs_BuildTools.exe" $bt
     $code = Start-AndWait $bt @("--quiet", "--wait", "--norestart",
@@ -160,6 +165,7 @@ if ($Cpu) {
     Ok "CUDA Toolkit 已就绪：$cuda"
 } else {
     Info "未检测到 CUDA Toolkit → 自动下载并静默安装（下载约 3.3GB，安装 10-20 分钟）…"
+    Assert-Admin "安装 CUDA Toolkit"
     # 官方地址规则：/cuda/<主.次.补丁>/local_installers/cuda_<主.次.补丁>_<驱动版本>_windows.exe
     # 文件名带 NVIDIA 驱动版本号，没有稳定规律 → 内置已验证的候选，逐个试。
     $cudaExe = "$env:TEMP\cuda_setup.exe"
@@ -184,8 +190,12 @@ if ($Cpu) {
     $sizeGB = [math]::Round((Get-Item $cudaExe).Length / 1GB, 1)
     Info "安装包已就绪（$sizeGB GB）"
     $attempts = @(
-        @{ Label = "工具链组件（nvcc/cudart/cufft/cublas + VS 集成）"
-           Args  = @("-s", "nvcc_$cv", "cudart_$cv", "cufft_$cv", "cublas_$cv",
+        # 注意必须带 *_dev（开发组件）：只装 cufft_/cublas_ 会得到运行时 DLL，
+        # 但没有 cufft.h / cufft.lib，CMake 生成阶段会报
+        # "links to CUDA::cufft but the target was not found"（实测）。
+        @{ Label = "工具链组件（nvcc/cudart/cufft_dev/cublas_dev/profiler + VS 集成）"
+           Args  = @("-s", "nvcc_$cv", "cudart_$cv", "cufft_$cv", "cufft_dev_$cv",
+                     "cublas_$cv", "cublas_dev_$cv", "cuda_profiler_api_$cv",
                      "visual_studio_integration_$cv") },
         @{ Label = "默认组件集（兜底）"
            Args  = @("-s") }
@@ -211,6 +221,25 @@ if ($Cpu) {
 }
 if ($cuda) { $env:CUDA_PATH = $cuda }
 
+# ---- 2.5) CUDA 开发组件体检（只装运行时的机器在这里就说清楚）----
+# 常见情况：CUDA 是随驱动/其他软件装的「运行时」组件，bin 里有 cufft64_*.dll，
+# 但没有 include\cufft.h 与 lib\x64\cufft.lib。配置能走到生成阶段才报
+# CUDA::cufft 找不到，浪费十几分钟。这里提前判掉并给出补装方法。
+if ($cuda -and -not $Cpu) {
+    $missingDev = @()
+    foreach ($h in @("include\cuda_runtime.h", "include\cuda_profiler_api.h",
+                     "include\cufft.h", "lib\x64\cufft.lib")) {
+        if (-not (Test-Path (Join-Path $cuda $h))) { $missingDev += $h }
+    }
+    if ($missingDev.Count -gt 0) {
+        Warn ("CUDA Toolkit 缺少开发组件：" + ($missingDev -join "、"))
+        Warn "  原因：只装了运行时（cufft_$CudaVersion），没装开发包（cufft_dev_$CudaVersion 等）。"
+        Warn "  处理：重跑 CUDA 安装器，勾选 CUDA → Development（CUFFT / CUDA Runtime / Profiler API）；"
+        Warn "        或用 -CudaPath 指向一份装全的 CUDA Toolkit。"
+        Fail "CUDA 开发组件缺失，无法编译 GPU 版 GROMACS"
+    }
+}
+
 # ---- 2.4) CUDA 与 Visual Studio 的集成文件（"No CUDA toolset found" 的根因）----
 # CMake 用 VS 生成器时，CUDA 是作为 MSBuild 的"构建自定义"接入的；这套文件来自
 # CUDA 的 visual_studio_integration 组件。BuildTools 上常缺（客户实测），
@@ -228,9 +257,29 @@ function Install-CudaVsIntegration($cudaRoot, $vsRoot, $cudaVer) {
         $dst = Join-Path $vsRoot "MSBuild\Microsoft\VC\$vc\BuildCustomizations"
         $parent = Split-Path $dst -Parent
         if (-not (Test-Path $parent)) { continue }
-        New-Item -ItemType Directory -Force -Path $dst | Out-Null
-        Copy-Item (Join-Path $extras "*") $dst -Force -Recurse
-        if (Test-Path (Join-Path $dst ("CUDA " + $short + ".props"))) {
+        # 集成文件已存在且与 CUDA 安装里的一致：直接跳过。这既省一次复制，
+        # 也让「CUDA 安装器已装好 VS 集成」的机器不必为复制 Program Files
+        # 再申请管理员权限（实测客户机就是这种情况）。
+        $propName = "CUDA " + $short + ".props"
+        $propSrc = Join-Path $extras $propName
+        $propDst = Join-Path $dst $propName
+        if ((Test-Path $propDst) -and (Test-Path $propSrc)) {
+            $hSrc = (Get-FileHash $propSrc -Algorithm SHA256).Hash
+            $hDst = (Get-FileHash $propDst -Algorithm SHA256).Hash
+            if ($hSrc -eq $hDst) {
+                Ok "CUDA VS 集成已就位（内容一致，无需复制）：$dst"
+                $done = $true
+                continue
+            }
+        }
+        try {
+            New-Item -ItemType Directory -Force -Path $dst | Out-Null
+            Copy-Item (Join-Path $extras "*") $dst -Force -Recurse
+        } catch {
+            Warn "复制 CUDA VS 集成失败（可能需要管理员权限）：$($_.Exception.Message)"
+            continue
+        }
+        if (Test-Path $propDst) {
             Ok "CUDA VS 集成已就位：$dst"
             $done = $true
         }
@@ -288,6 +337,55 @@ function Find-Cmake {
 $cmake = Find-Cmake
 if (-not $cmake) { Fail "找不到 cmake（VS Build Tools 应自带；重跑本脚本或手动装 CMake）" }
 Ok "cmake：$cmake"
+
+# ---- 3.5) CUDA 构建的 CMake 版本约束 ----
+# CMake >= 3.31 在 GMX_OPENMP=ON 时会额外 find_package(OpenMP COMPONENTS CXX CUDA)，
+# 而 Windows 的 nvcc + MSVC 组合下 FindOpenMP 拿不到 OpenMP_CUDA_FLAGS，
+# 配置直接失败：Could NOT find OpenMP_CUDA。GROMACS 只在 CMake>=3.31 才走这条路，
+# 且要求 >=3.28 —— 所以 CUDA 构建固定用 3.30.x，保留 OpenMP、不牺牲 CPU 线程性能。
+function Get-CmakeVersion($exe) {
+    try {
+        $line = (& $exe --version 2>$null | Select-Object -First 1)
+        if ($line -match '(\d+\.\d+\.\d+)') { return [version]$Matches[1] }
+    } catch { }
+    return $null
+}
+function Get-CompatCmake($ver) {
+    $toolsDir = Join-Path $OutDir "tools"
+    $toolDir = Join-Path $toolsDir "cmake-$ver-windows-x86_64"
+    $exe = Join-Path $toolDir "bin\cmake.exe"
+    if (Test-Path $exe) { return $exe }
+    $zip = Join-Path $toolsDir "cmake-$ver.zip"
+    New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+    $urls = @(
+        "https://ghfast.top/https://github.com/Kitware/CMake/releases/download/v$ver/cmake-$ver-windows-x86_64.zip",
+        "https://gh-proxy.com/https://github.com/Kitware/CMake/releases/download/v$ver/cmake-$ver-windows-x86_64.zip",
+        "https://github.com/Kitware/CMake/releases/download/v$ver/cmake-$ver-windows-x86_64.zip"
+    )
+    Download-Any $urls $zip "CMake $ver" | Out-Null
+    Info "解压 CMake $ver…"
+    if (Test-Path $toolDir) { Remove-Item $toolDir -Recurse -Force }
+    # tar.exe（Win10+ 自带 bsdtar）解 zip 比 Expand-Archive 快很多
+    & tar -xf $zip -C $toolsDir
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) {
+        Expand-Archive -Path $zip -DestinationPath $toolsDir -Force
+    }
+    if (-not (Test-Path $exe)) { throw "解压后找不到 cmake.exe：$exe" }
+    return $exe
+}
+if (-not $Cpu) {
+    $cmakeVer = Get-CmakeVersion $cmake
+    if ($cmakeVer -and $cmakeVer -ge [version]"3.31") {
+        Info "CMake $cmakeVer 在 Windows+CUDA 下无法检测 OpenMP_CUDA（上游已知限制），改用 CMake 3.30.9"
+        try {
+            $compat = Get-CompatCmake "3.30.9"
+            $cmake = $compat
+            Ok "使用 CMake 3.30.9：$cmake"
+        } catch {
+            Warn "CMake 3.30.9 获取失败，继续用 $cmakeVer（配置可能因 OpenMP_CUDA 失败）：$($_.Exception.Message)"
+        }
+    }
+}
 
 if ($Jobs -le 0) { $Jobs = [Environment]::ProcessorCount }
 
@@ -367,8 +465,18 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 function Invoke-Configure($argsList, $logPath) {
     if (Test-Path $logPath) { Remove-Item $logPath -Force -ErrorAction SilentlyContinue }
-    & $cmake @argsList 2>&1 | Tee-Object -FilePath $logPath | Out-Host
-    $rc = $LASTEXITCODE
+    # Windows PowerShell 5.1：原生命令的 stderr 一旦重定向（2>&1），就会被包成
+    # ErrorRecord；脚本级 $ErrorActionPreference="Stop" 会把 CMake 的**警告**
+    # 也当成致命错误中止（实测：CMakeDetermineCUDACompiler 的 warning 直接杀掉构建）。
+    # 只在这次调用期间降级，退出码仍按 $LASTEXITCODE 判定。
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $cmake @argsList 2>&1 | Tee-Object -FilePath $logPath | Out-Host
+        $rc = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEAP
+    }
     if ($rc -ne 0) {
         Write-Host ""
         Write-Host "[GPU构建] ---- 真正的错误（自动摘录）----" -ForegroundColor Red
@@ -439,16 +547,26 @@ if (-not $Cpu) {
 $gmxName = if ($Mpi) { "gmx_mpi.exe" } else { "gmx.exe" }
 $gmx = Join-Path $binDir $gmxName
 if (Test-Path $gmx) {
+    # 同 Invoke-Configure：gmx 往 stderr 写的版本提示不应被当成致命错误
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        if ($Mpi) {
+            # MPI 版自检：mpiexec 起 1 个 rank 也应能跑通，并报告 MPI library 不是 thread_mpi
+            $vout = & mpiexec -n 1 $gmx -version 2>&1 | Out-String
+        } else {
+            $vout = & $gmx -version 2>&1 | Out-String
+        }
+    } finally {
+        $ErrorActionPreference = $prevEAP
+    }
     if ($Mpi) {
-        # MPI 版自检：mpiexec 起 1 个 rank 也应能跑通，并报告 MPI library 不是 thread_mpi
-        $vout = & mpiexec -n 1 $gmx -version 2>&1 | Out-String
         if ($vout -match "MPI library" -and $vout -notmatch "thread_mpi") {
             Ok "自检通过：$gmx（外部 MPI 就绪，REMD 可用）"
         } else {
             Warn "MPI 自检输出未见外部 MPI 字样，请人工复核：`n$vout"
         }
     } else {
-        $vout = & $gmx -version 2>&1 | Out-String
         if ($Cpu) {
             if ($vout -match "GPU support:\s*disabled|GPU support:\s*no") {
                 Ok "自检通过：$gmx（纯 CPU 构建）"

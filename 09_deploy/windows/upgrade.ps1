@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
   肽省心（PepEase）独立升级包 · Windows(WSL2) 侧入口
 

@@ -1,4 +1,4 @@
-# =====================================================================
+﻿# =====================================================================
 # setup_native.ps1 —— 肽省心 v2.0 Windows 原生一键部署
 #
 # 适用场景：一台干净的 Windows（无需 WSL），把 v2.0 从仓库检出部署为
@@ -110,13 +110,77 @@ if (-not (Test-Path "$envDir\python.exe")) {
         & $mb create -y -p $envDir -c conda-forge @pkgs
         if ($LASTEXITCODE -ne 0) { Fail "conda 环境创建失败" }
     }
-    # PyMOL（结构示意图）可选：win-64 构建若不可得，不影响主流程
-    & $mb install -y -p $envDir -c https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud/conda-forge pymol-open-source 2>$null
-    if ($LASTEXITCODE -ne 0) { Write-Host "[提醒] PyMOL 未装上：结构示意图将跳过，其余功能不受影响" -ForegroundColor Yellow }
+    # PyMOL（结构示意图）可选：win-64 构建若不可得，不影响主流程。
+    # 注意：Windows PowerShell 5.1 把「原生 stderr 被重定向」包装成 ErrorRecord，
+    # 在 $ErrorActionPreference="Stop" 下，micromamba 的一条安全提示就会中止部署——
+    # 这里临时降级，只用退出码判断成败。
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $mb install -y -p $envDir -c https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud/conda-forge pymol-open-source 2>$null
+        $pymolRc = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEAP
+    }
+    if ($pymolRc -ne 0) { Write-Host "[提醒] PyMOL 未装上：结构示意图将跳过，其余功能不受影响" -ForegroundColor Yellow }
 } else {
     Info "conda 环境已存在，跳过创建"
 }
 Ok "conda 环境：$envDir"
+
+# ---- 2.6) 直接启动 python 时的 DLL 搜索路径 ----
+# 快捷方式/守护进程都是直接跑 <env>\pythonw.exe，不走 conda activate，于是
+# <env>\Library\bin 不在 PATH 里：matplotlib 的 ft2font 会加载到错误版本的
+# freetype.dll，第一次绘图就崩（Windows 异常 0xC06D007F，界面一闪即退）。
+# 放一个 sitecustomize.py，解释器启动即补上搜索路径；重复部署不会重复追加。
+$scPath = "$envDir\Lib\site-packages\sitecustomize.py"
+$scBlock = @'
+# -*- coding: utf-8 -*-
+# >>> PepEase DLL path >>>
+# 肽省心：Windows 上直接运行 <env>\python.exe / pythonw.exe（不经 conda activate）时，
+# Windows 的 DLL 搜索路径里没有 <env>\Library\bin。matplotlib 的扩展模块（ft2font 等）
+# 需要这里的 freetype.dll / libpng16.dll，找不到正确版本会在第一次绘图时崩溃
+# （Windows 异常 0xC06D007F：DLL 缺少导出函数）。这里在解释器启动时补上搜索路径。
+import os
+import sys
+
+if sys.platform == "win32":
+    _prefix = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _dll_dirs = [
+        os.path.join(_prefix, "Library", "bin"),
+        os.path.join(_prefix, "Library", "usr", "bin"),
+        os.path.join(_prefix, "Scripts"),
+        _prefix,
+    ]
+    for _d in _dll_dirs:
+        if os.path.isdir(_d):
+            try:
+                os.add_dll_directory(_d)
+            except (AttributeError, OSError):
+                pass
+    _existing = os.environ.get("PATH", "")
+    _parts = _existing.split(os.pathsep) if _existing else []
+    _prepend = [d for d in _dll_dirs if os.path.isdir(d) and d not in _parts]
+    if _prepend:
+        os.environ["PATH"] = os.pathsep.join(_prepend + _parts)
+    # GROMACS 的数据目录（力场/拓扑）编译期写死在安装前缀里；产品把 bin 收进
+    # 运行时后，必须用 GMXDATA 指到随包的那份 share\gromacs，否则 pdb2gmx 等
+    # 依赖力场的步骤会失败。
+    _gmxdata = os.path.join(_prefix, "share", "gromacs")
+    if os.path.isdir(_gmxdata) and not os.environ.get("GMXDATA"):
+        os.environ["GMXDATA"] = _gmxdata
+    del _prefix, _dll_dirs, _d, _existing, _parts, _prepend, _gmxdata
+# <<< PepEase DLL path <<<
+'@
+if (-not (Test-Path $scPath)) {
+    Set-Content -Path $scPath -Value $scBlock -Encoding UTF8
+    Ok "已写入 DLL 搜索路径修复：$scPath"
+} elseif (-not (Select-String -Path $scPath -Pattern "PepEase DLL path" -SimpleMatch -Quiet)) {
+    Add-Content -Path $scPath -Value "`r`n$scBlock" -Encoding UTF8
+    Ok "已追加 DLL 搜索路径修复：$scPath"
+} else {
+    Info "DLL 搜索路径修复已存在，跳过"
+}
 
 # ---- 3) pip 依赖（GUI + 进程管理）----
 Info "安装 PySide6 / psutil（pip）…"
@@ -150,6 +214,18 @@ foreach ($v in $variants) {
         $dst = "$envDir\$($v.Target)"
         if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
         Copy-Item (Join-Path $built.FullName "bin") $dst -Recurse -Force
+        # 只拷 bin 不够：gmx 的数据目录是编译期写死的安装前缀，安装目录里没有
+        # build_gmx 时找不到力场/拓扑（pdb2gmx 直接失败）。把 share\gromacs 一并
+        # 收进运行时，并靠 sitecustomize 设置 GMXDATA 指到这里。
+        $shareSrc = Join-Path $built.FullName "share\gromacs"
+        if (Test-Path $shareSrc) {
+            $shareDst = "$envDir\share\gromacs"
+            New-Item -ItemType Directory -Force -Path $shareDst | Out-Null
+            Copy-Item (Join-Path $shareSrc "*") $shareDst -Recurse -Force
+            Ok "GROMACS 数据目录已就位：$shareDst"
+        } else {
+            Warn "编译产物里没有 share\gromacs（力场/拓扑会缺失）：$shareSrc"
+        }
     }
 }
 # GROMACS 不在 conda 里（conda-forge 无 win-64 构建），必须有自建产物

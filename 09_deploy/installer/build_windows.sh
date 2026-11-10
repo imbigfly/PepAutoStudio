@@ -48,12 +48,37 @@ pause
 CMD
 
 # ---- Inno Setup ----
-ISCC="${ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
-if command -v iscc >/dev/null 2>&1; then ISCC="$(command -v iscc)"; fi
-if [ -f "$ISCC" ]; then
+# 注意：bash 里 ${ProgramFiles(x86)} 是非法变量名（bad substitution），
+# 必须用显式路径/环境变量探测；同时支持免管理员的用户级安装（/CURRENTUSER）。
+ISCC=""
+if command -v iscc >/dev/null 2>&1; then
+    ISCC="$(command -v iscc)"
+else
+    LOCALAPPDATA_U=""
+    if [ -n "${LOCALAPPDATA:-}" ]; then
+        LOCALAPPDATA_U="$(cygpath -u "$LOCALAPPDATA" 2>/dev/null || true)"
+    fi
+    for cand in "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" \
+                "/c/Program Files/Inno Setup 6/ISCC.exe" \
+                "${LOCALAPPDATA_U:+$LOCALAPPDATA_U/InnoSetup6/ISCC.exe}" \
+                "${LOCALAPPDATA_U:+$LOCALAPPDATA_U/Programs/Inno Setup 6/ISCC.exe}"; do
+        if [ -n "$cand" ] && [ -f "$cand" ]; then ISCC="$cand"; break; fi
+    done
+fi
+if [ -n "$ISCC" ] && [ -f "$ISCC" ]; then
     info "Inno Setup 打包…"
-    "$ISCC" /DAppVersion="$VERSION" /DPayloadDir="$PAYLOAD" \
-        /O"$DIST" "$HERE/pepease.iss"
+    # 不能直接从 Git Bash 调 ISCC：MSYS 会把 /D、/O 这类参数当路径改写，
+    # ISCC 收到后报 "You may not specify more than one script filename"。
+    # 统一转成 Windows 路径，交给 cmd.exe 执行。
+    if command -v cygpath >/dev/null 2>&1; then
+        ISCC_W="$(cygpath -w "$ISCC")"
+        PAYLOAD_W="$(cygpath -w "$PAYLOAD")"
+        DIST_W="$(cygpath -w "$DIST")"
+        ISS_W="$(cygpath -w "$HERE/pepease.iss")"
+    else
+        ISCC_W="$ISCC"; PAYLOAD_W="$PAYLOAD"; DIST_W="$DIST"; ISS_W="$HERE/pepease.iss"
+    fi
+    cmd //c "\"$ISCC_W\" /DAppVersion=$VERSION /DPayloadDir=\"$PAYLOAD_W\" /O\"$DIST_W\" \"$ISS_W\""
     info "安装器：$DIST/PepEase_${VERSION}_Windows.exe"
 else
     info "未找到 Inno Setup 6（可选装后重跑获得单文件安装器）"

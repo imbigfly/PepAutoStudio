@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
   肽省心（PepEase）· 多肽分子模拟全流程工作台
   Windows(WSL2) 一键部署 · Windows 侧编排

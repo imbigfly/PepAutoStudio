@@ -1140,8 +1140,14 @@ def main():
     check("ZIP 结果包含报告与数据", zip_export)
 
     def bad_dir():
+        # 用「父路径是普通文件」构造不可写目标。原来传 "/nonexistent_dir_xyz/a.xlsx"，
+        # POSIX 上没问题，但 Windows 会把 "/..." 解释成当前盘根目录（可写！），
+        # exporters 自动建目录后测试误报。父路径是文件时两个平台都必然失败。
+        blocker = os.path.join(tmp, "not_a_dir")
+        with open(blocker, "w", encoding="utf-8") as fh:
+            fh.write("x")
         try:
-            exporters.export_excel("/nonexistent_dir_xyz/a.xlsx")
+            exporters.export_excel(os.path.join(blocker, "a.xlsx"))
             return False, "没有报错"
         except Exception:
             return True, "目标目录不可写时抛出明确异常"
