@@ -53,10 +53,24 @@ cp "$HERE/installer/THIRD_PARTY_NOTES.md" "$PAYLOAD/" 2>/dev/null || true
 mkdir -p "$PAYLOAD/09_deploy/windows"
 cp "$HERE/windows/setup_native.ps1" "$HERE/windows/upgrade_from_wsl.ps1" "$PAYLOAD/09_deploy/windows/"
 cp "$HERE/build_gromacs_win.ps1" "$PAYLOAD/09_deploy/windows/"
-# PowerShell 5.1 读无 BOM 的 UTF-8 会把中文读花：加 BOM
-printf '\xEF\xBB\xBF' > "$PAYLOAD/09_deploy/windows/.bom"
-cat "$PAYLOAD/09_deploy/windows/build_gromacs_win.ps1" >> "$PAYLOAD/09_deploy/windows/.bom"
-mv "$PAYLOAD/09_deploy/windows/.bom" "$PAYLOAD/09_deploy/windows/build_gromacs_win.ps1"
+# 所有 .ps1 统一补 UTF-8 BOM —— 硬性要求：
+# PowerShell 5.1 读「无 BOM 的 UTF-8」会按系统 ANSI（中文机是 GBK）解码，
+# 中文注释/字符串变乱码并吞掉引号与花括号 → 报「意外的标记 }」语法错误。
+# 客户实测踩过这个坑（2026-11-10），此后一律在打包时补 BOM 并强制校验。
+while IFS= read -r -d '' f; do
+    if [ "$(head -c 3 "$f" | od -An -tx1 | tr -d ' \n')" != "efbbbf" ]; then
+        printf '\xEF\xBB\xBF' > "$f.bom"
+        cat "$f" >> "$f.bom"
+        mv "$f.bom" "$f"
+    fi
+done < <(find "$PAYLOAD" -name '*.ps1' -print0)
+while IFS= read -r -d '' f; do
+    if [ "$(head -c 3 "$f" | od -An -tx1 | tr -d ' \n')" != "efbbbf" ]; then
+        fail "缺少 UTF-8 BOM：$f（PowerShell 5.1 会解析失败）"
+    fi
+done < <(find "$PAYLOAD" -name '*.ps1' -print0)
+# 结构性语法闸门（BOM + 引号/括号/here-string 配平）
+"$PY" "$HERE/check_ps1.py" "$PAYLOAD" || fail "PowerShell 脚本静态检查未通过，已阻止出包"
 find "$PAYLOAD" -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true
 find "$PAYLOAD" -name ".DS_Store" -delete 2>/dev/null || true
 find "$PAYLOAD" -name "*.pyc" -delete 2>/dev/null || true

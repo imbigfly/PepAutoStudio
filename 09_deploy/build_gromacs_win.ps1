@@ -169,17 +169,23 @@ if (-not (Test-Path $src)) {
 }
 
 # ---- 5) 编译 + 安装 ----
-$buildDir = Join-Path $work ("build-" + $(if ($Mpi) { "mpi-" } else { "" }) + $Simd)
+# 先算好名字/开关再做拼接：PowerShell 5.1 对原生命令参数里的 $(if …)
+# 子表达式解析不稳，宁可多两行变量。
+$mpiTag = ""
+$mpiFlag = "OFF"
+$mpiLabel = "OFF"
+if ($Mpi) { $mpiTag = "mpi-"; $mpiFlag = "ON"; $mpiLabel = "MS-MPI" }
+$buildDir = Join-Path $work ("build-" + $mpiTag + $Simd)
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
 # 目录命名约定（gmx.py 据此挑选）：
 #   普通构建 → gromacs-<v>-cuda-win64-<SIMD>      （部署为 bin.CUDA_<SIMD>）
 #   MPI 构建 → gromacs-<v>-cuda-mpi-win64-<SIMD>  （部署为 bin.MPI_CUDA_<SIMD>）
-$prefix = Join-Path $OutDir ("gromacs-$Version-cuda-" + $(if ($Mpi) { "mpi-" } else { "" }) + "win64-$Simd")
-Info "CMake 配置（GPU=CUDA, SIMD=$Simd, MPI=$(if ($Mpi) { 'MS-MPI' } else { 'OFF' })）…"
+$prefix = Join-Path $OutDir ("gromacs-$Version-cuda-" + $mpiTag + "win64-$Simd")
+Info "CMake 配置（GPU=CUDA, SIMD=$Simd, MPI=$mpiLabel）…"
 & $cmake -S $src -B $buildDir -G "Visual Studio 17 2022" -A x64 `
     -DCMAKE_INSTALL_PREFIX=$prefix -DGMX_GPU=CUDA -DCUDAToolkit_ROOT=$cuda `
     -DGMX_SIMD=$Simd -DGMX_FFT_LIBRARY=fftpack `
-    -DGMX_MPI=$(if ($Mpi) { "ON" } else { "OFF" }) -DGMX_DOUBLE=OFF `
+    -DGMX_MPI=$mpiFlag -DGMX_DOUBLE=OFF `
     -DGMX_BUILD_HELP=OFF -DGMX_BUILD_MANUAL=OFF -DGMX_X11=OFF `
     -DREGRESSIONTEST_DOWNLOAD=OFF
 if ($LASTEXITCODE -ne 0) { Fail "CMake 配置失败" }
@@ -198,9 +204,9 @@ foreach ($pat in @("cudart64_*.dll", "cufft64_*.dll", "cublas64_*.dll", "nvml.dl
     }
 }
 @(
-    "GROMACS $Version (CUDA build, $Simd, MPI=$(if ($Mpi) { 'MS-MPI' } else { 'OFF' })) 由肽省心 (PepEase) 随产品分发。"
+    "GROMACS $Version (CUDA build, $Simd, MPI=$mpiLabel) 由肽省心 (PepEase) 随产品分发。"
     "许可：GNU LGPL v3.0。源码：https://ftp.gromacs.org/gromacs/gromacs-$Version.tar.gz"
-    "编译配置：GMX_GPU=CUDA / GMX_SIMD=$Simd / GMX_FFT_LIBRARY=fftpack / GMX_MPI=$(if ($Mpi) { 'ON (MS-MPI)' } else { 'OFF' })。未修改源码。"
+    "编译配置：GMX_GPU=CUDA / GMX_SIMD=$Simd / GMX_FFT_LIBRARY=fftpack / GMX_MPI=$mpiLabel。未修改源码。"
 ) | Set-Content -Path (Join-Path $OutDir "THIRD_PARTY_NOTICE.txt") -Encoding UTF8
 
 $gmxName = if ($Mpi) { "gmx_mpi.exe" } else { "gmx.exe" }
