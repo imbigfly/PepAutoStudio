@@ -184,8 +184,9 @@ if ($Cpu) {
     $sizeGB = [math]::Round((Get-Item $cudaExe).Length / 1GB, 1)
     Info "安装包已就绪（$sizeGB GB）"
     $attempts = @(
-        @{ Label = "工具链组件（nvcc/cudart/cufft/cublas）"
-           Args  = @("-s", "nvcc_$cv", "cudart_$cv", "cufft_$cv", "cublas_$cv") },
+        @{ Label = "工具链组件（nvcc/cudart/cufft/cublas + VS 集成）"
+           Args  = @("-s", "nvcc_$cv", "cudart_$cv", "cufft_$cv", "cublas_$cv",
+                     "visual_studio_integration_$cv") },
         @{ Label = "默认组件集（兜底）"
            Args  = @("-s") }
     )
@@ -209,6 +210,64 @@ if ($Cpu) {
     }
 }
 if ($cuda) { $env:CUDA_PATH = $cuda }
+
+# ---- 2.4) CUDA 与 Visual Studio 的集成文件（"No CUDA toolset found" 的根因）----
+# CMake 用 VS 生成器时，CUDA 是作为 MSBuild 的"构建自定义"接入的；这套文件来自
+# CUDA 的 visual_studio_integration 组件。BuildTools 上常缺（客户实测），
+# 缺了 CMake 就报 No CUDA toolset found。这里主动补齐并校验。
+function Install-CudaVsIntegration($cudaRoot, $vsRoot, $cudaVer) {
+    $extras = Join-Path $cudaRoot "extras\visual_studio_integration\MSBuildExtensions"
+    if (-not (Test-Path $extras)) {
+        Warn "CUDA 安装里没有 MSBuildExtensions（未装 visual_studio_integration 组件）：$extras"
+        return $false
+    }
+    $short = $cudaVer
+    if ($short -match '^(\d+\.\d+)') { $short = $Matches[1] }
+    $done = $false
+    foreach ($vc in @("v170", "v160", "v150")) {
+        $dst = Join-Path $vsRoot "MSBuild\Microsoft\VC\$vc\BuildCustomizations"
+        $parent = Split-Path $dst -Parent
+        if (-not (Test-Path $parent)) { continue }
+        New-Item -ItemType Directory -Force -Path $dst | Out-Null
+        Copy-Item (Join-Path $extras "*") $dst -Force -Recurse
+        if (Test-Path (Join-Path $dst ("CUDA " + $short + ".props"))) {
+            Ok "CUDA VS 集成已就位：$dst"
+            $done = $true
+        }
+    }
+    if (-not $done) {
+        Warn "没能在 $vsRoot 下找到 MSVC 的 BuildCustomizations 目录（VC 版本未识别）"
+    }
+    return $done
+}
+
+if ($cuda -and -not $Cpu) {
+    $vsRoot = Find-Msvc
+    # CUDA 已经在机器上（客户机就是这种情况）：但当初可能没装 VS 集成组件，
+    # 此时用已下载的安装包"补装"这一个组件，然后自己把文件复制到位。
+    $extrasProbe = Join-Path $cuda "extras\visual_studio_integration\MSBuildExtensions"
+    if (-not (Test-Path $extrasProbe)) {
+        $cudaExe = "$env:TEMP\cuda_setup.exe"
+        if (Test-Path $cudaExe) {
+            Info "补装 CUDA 的 Visual Studio 集成组件（约 1-2 分钟）…"
+            $code = Start-AndWait $cudaExe @("-s", "visual_studio_integration_$CudaVersion") "CUDA VS 集成组件"
+            if (-not (Test-Path $extrasProbe)) {
+                Warn "补装后仍没有 MSBuildExtensions（退出码 $code）"
+            }
+        } else {
+            Warn "CUDA 安装包已不在临时目录，无法补装 VS 集成组件"
+        }
+    }
+    if ($vsRoot) {
+        if (-not (Install-CudaVsIntegration $cuda $vsRoot $CudaVersion)) {
+            Fail ("CUDA 与 Visual Studio 的集成文件缺失，CMake 无法使用 CUDA 生成器。" +
+                  "请重跑本脚本（会尝试补装 visual_studio_integration），或安装完整版 " +
+                  "Visual Studio 2022 后重跑。")
+        }
+    } else {
+        Warn "没找到 VS 安装路径，跳过 CUDA 集成检查"
+    }
+}
 
 # ---- 3) cmake（VS Build Tools 自带；也在常见位置找）----
 function Find-Cmake {
@@ -270,6 +329,9 @@ $gpuTag = "cuda"
 $gpuLabel = "CUDA"
 if ($Cpu) { $gpuTag = "cpu"; $gpuLabel = "OFF(CPU)" }
 $buildDir = Join-Path $work ("build-" + $gpuTag + "-" + $mpiTag + $Simd)
+# 每次配置用全新目录：上一次失败（如 No CUDA toolset found）的缓存会让
+# 修复后的检测结果不生效，白白再失败一次。
+if (Test-Path $buildDir) { Remove-Item $buildDir -Recurse -Force -ErrorAction SilentlyContinue }
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
 # 目录命名约定（gmx.py 据此挑选）：
 #   gromacs-<v>-cuda-win64-<SIMD>      → bin.CUDA_<SIMD>      （GPU 普通）
