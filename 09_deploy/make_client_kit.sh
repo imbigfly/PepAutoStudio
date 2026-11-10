@@ -53,6 +53,8 @@ cp "$HERE/installer/THIRD_PARTY_NOTES.md" "$PAYLOAD/" 2>/dev/null || true
 mkdir -p "$PAYLOAD/09_deploy/windows"
 cp "$HERE/windows/setup_native.ps1" "$HERE/windows/upgrade_from_wsl.ps1" "$PAYLOAD/09_deploy/windows/"
 cp "$HERE/build_gromacs_win.ps1" "$PAYLOAD/09_deploy/windows/"
+mkdir -p "$PAYLOAD/09_deploy/wsl"
+cp "$HERE/wsl/setup_remd_wsl.sh" "$HERE/wsl/run_remd_wsl.ps1" "$PAYLOAD/09_deploy/wsl/"
 # 所有 .ps1 统一补 UTF-8 BOM —— 硬性要求：
 # PowerShell 5.1 读「无 BOM 的 UTF-8」会按系统 ANSI（中文机是 GBK）解码，
 # 中文注释/字符串变乱码并吞掉引号与花括号 → 报「意外的标记 }」语法错误。
@@ -106,6 +108,24 @@ if tr -d '\r' < "$PAYLOAD/一键升级.cmd" | LC_ALL=C grep -q '[^ -~]'; then
 fi
 rm -f "$BUILD/.cmd_body"
 
+# 第二个入口：REMD 在 WSL 里运行（Windows 原生做不到 REMD，见升级说明）
+cat > "$BUILD/.cmd_remd" <<'CMD'
+@echo off
+cd /d %~dp0
+echo ============================================================
+echo  Set up REMD (MPI + CUDA GROMACS) inside WSL
+echo  Requires internet (~2 GB). Takes 10-30 minutes.
+echo  Do NOT close this window.
+echo ============================================================
+powershell -ExecutionPolicy Bypass -File "09_deploy\wsl\run_remd_wsl.ps1"
+pause
+CMD
+to_crlf "$BUILD/.cmd_remd" > "$PAYLOAD/REMD在WSL里运行.cmd"
+if tr -d '\r' < "$PAYLOAD/REMD在WSL里运行.cmd" | LC_ALL=C grep -q '[^ -~]'; then
+    fail "REMD在WSL里运行.cmd 含非 ASCII 字符"
+fi
+rm -f "$BUILD/.cmd_remd"
+
 
 # 升级说明（中文，BOM+CRLF 供记事本/PowerShell 5.1）
 {
@@ -126,8 +146,10 @@ rm -f "$BUILD/.cmd_body"
     printf '  - 中途断网/失败：重新双击「一键升级.cmd」，已下载的不会重下，接着继续\r\n'
     printf '  - 老版本原样保留，数据全部自动复制，不会丢\r\n'
     printf '  - REMD（副本交换）在 Windows 原生无法运行（微软 MS-MPI 只到 MPI 2.0，\r\n'
-    printf '    而 GROMACS 要求 3.0+）。若老项目开了 REMD 但成绩是普通模式跑的，\r\n'
-    printf '    升级会自动关闭 REMD 并接着原来的任务继续\r\n\r\n'
+    printf '    而 GROMACS 要求 3.0+）。要做 REMD：双击「REMD在WSL里运行.cmd」，\r\n'
+    printf '    它会自动在 WSL 里装好 MPI+GPU 版 GROMACS（约 2GB，10-30 分钟）\r\n'
+    printf '  - 若老项目开了 REMD 但成绩是普通模式跑的，升级会自动关闭 REMD\r\n'
+    printf '    并接着原来的任务继续\r\n\r\n'
     printf '【前提】\r\n'
     printf '  电脑能上网（要下载运行环境，约 2-3 GB）。\r\n'
     printf '  电脑里装着老版本（WSL 里），且没有正在计算的任务也没关系，脚本会自动停。\r\n\r\n'
