@@ -26,12 +26,6 @@ function Info($m) { Write-Host "[GPU构建] $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "[GPU构建] [完成] $m" -ForegroundColor Green }
 function Fail($m) { Write-Host "[GPU构建] [失败] $m" -ForegroundColor Red; throw $m }
 
-function Download-File($url, $dest) {
-    Info "下载 $url"
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 3600
-}
-
 # ---------------------------------------------------------------- 工具函数
 function Test-Admin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -60,6 +54,20 @@ function Download-File($url, $dest) {
         Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -TimeoutSec 3600
     }
     Move-Item $tmp $dest -Force
+}
+
+function Download-Any($urls, $dest, $label) {
+    # 多地址依次回退（官方 → 镜像）。返回成功下载的 url；全失败抛错。
+    foreach ($u in $urls) {
+        try {
+            Download-File $u $dest
+            return $u
+        } catch {
+            Warn "$label 源不可用：$u"
+            Warn "  原因：$($_.Exception.Message)"
+        }
+    }
+    throw "$label 所有下载源均失败（已试 $($urls.Count) 个地址）"
 }
 
 function Start-AndWait($exe, $argList, $label) {
@@ -134,12 +142,29 @@ $cuda = Find-CudaRoot
 if ($cuda) {
     Ok "CUDA Toolkit 已就绪：$cuda"
 } else {
-    Info "未检测到 CUDA Toolkit → 自动下载并静默安装（下载约 4GB，安装 10-15 分钟）…"
-    $exe = "$env:TEMP\cuda_${CudaVersion}_setup.exe"
-    $url = "https://developer.download.nvidia.com/compute/cuda/$CudaVersion/local_installers/cuda_${CudaVersion}_571.96_windows.exe"
-    Download-File $url $exe
-    # -s cuda_<版本> 只装工具链；显卡驱动客户机上已有（老版本就在用）
-    $code = Start-AndWait $exe @("-s", "cuda_$CudaVersion") "CUDA Toolkit 安装"
+    Info "未检测到 CUDA Toolkit → 自动下载并静默安装（下载约 3.3GB，安装 10-15 分钟）…"
+    # 官方地址规则：/cuda/<主.次.补丁>/local_installers/cuda_<主.次.补丁>_<驱动版本>_windows.exe
+    # 文件名带 NVIDIA 驱动版本号，没有稳定规律 → 内置已验证的候选，逐个试。
+    $cudaExe = "$env:TEMP\cuda_setup.exe"
+    $cudaUrls = @()
+    if ($CudaVersion -eq "12.8") {
+        $cudaUrls = @(
+            "https://developer.download.nvidia.com/compute/cuda/12.8.0/local_installers/cuda_12.8.0_571.96_windows.exe",
+            "https://developer.download.nvidia.com/compute/cuda/12.8.1/local_installers/cuda_12.8.1_572.61_windows.exe"
+        )
+    } else {
+        # 其他版本：按官方常见命名尝试（客户机默认走 12.8，这里是兜底）
+        $cudaUrls = @(
+            "https://developer.download.nvidia.com/compute/cuda/$CudaVersion.0/local_installers/cuda_${CudaVersion}.0_windows.exe"
+        )
+    }
+    Download-Any $cudaUrls $cudaExe "CUDA Toolkit 安装包" | Out-Null
+    # -s cuda_<主.次> 只装工具链（不动显卡驱动）；个别版本组件名不符时退回默认组件集
+    $code = Start-AndWait $cudaExe @("-s", "cuda_$CudaVersion") "CUDA Toolkit 安装"
+    if ($code -ne 0) {
+        Warn "按指定组件安装失败（退出码 $code），改用默认组件再试一次…"
+        $code = Start-AndWait $cudaExe @("-s") "CUDA Toolkit 安装（默认组件）"
+    }
     if ($code -ne 0) { Fail "CUDA Toolkit 安装失败（退出码 $code）。重跑本脚本可重试。" }
     $cuda = Find-CudaRoot
     if (-not $cuda) { Fail "CUDA 装完仍找不到 nvcc。重跑本脚本可重试。" }
@@ -155,13 +180,23 @@ if ($Mpi) {
     if ((Test-Path "$mpiBin\mpiexec.exe") -and (Test-Path "$mpiInc\mpi.h")) {
         Ok "MS-MPI 已就绪：$mpiBin"
     } else {
-        Info "未检测到 MS-MPI → 自动下载并静默安装（运行时 + SDK，约 300MB）…"
-        # 官方发布页：github.com/microsoft/Microsoft-MPI/releases
-        $msmpiVer = "v10.1.12498.18"
+        Info "未检测到 MS-MPI → 自动下载并静默安装（运行时 + SDK，约 30MB）…"
+        # 官方渠道：github.com/microsoft/Microsoft-MPI/releases（已核对 v10.1.1）
+        # 国内直连 GitHub release 常 302/超时，优先走加速镜像，GitHub 作回退。
+        $msmpiVer = "v10.1.1"
         $setup = "$env:TEMP\msmpisetup.exe"
         $sdk = "$env:TEMP\msmpisdk.msi"
-        Download-File "https://github.com/microsoft/Microsoft-MPI/releases/download/$msmpiVer/msmpisetup.exe" $setup
-        Download-File "https://github.com/microsoft/Microsoft-MPI/releases/download/$msmpiVer/msmpisdk.msi" $sdk
+        $gh = "github.com/microsoft/Microsoft-MPI/releases/download/$msmpiVer"
+        Download-Any @(
+            "https://ghfast.top/https://$gh/msmpisetup.exe",
+            "https://gh-proxy.com/https://$gh/msmpisetup.exe",
+            "https://$gh/msmpisetup.exe"
+        ) $setup "MS-MPI 运行时" | Out-Null
+        Download-Any @(
+            "https://ghfast.top/https://$gh/msmpisdk.msi",
+            "https://gh-proxy.com/https://$gh/msmpisdk.msi",
+            "https://$gh/msmpisdk.msi"
+        ) $sdk "MS-MPI SDK" | Out-Null
         $code = Start-AndWait $setup @("/unattend") "MS-MPI 运行时安装"
         if ($code -ne 0) { Fail "MS-MPI 运行时安装失败（退出码 $code）" }
         $code = Start-AndWait "msiexec.exe" @("/i", "`"$sdk`"", "/qn", "/norestart") "MS-MPI SDK 安装"
@@ -205,22 +240,24 @@ $urls = @()
 if ($SourceUrl) { $urls += $SourceUrl }
 $urls += @(
     "https://ftp.gromacs.org/gromacs/gromacs-$Version.tar.gz",
-    "https://mirrors.tuna.tsinghua.edu.cn/gromacs/gromacs-$Version.tar.gz"
+    "https://github.com/gromacs/gromacs/archive/refs/tags/v$Version.tar.gz",
+    "https://ghfast.top/https://github.com/gromacs/gromacs/archive/refs/tags/v$Version.tar.gz"
 )
 if (-not (Test-Path $tgz)) {
-    $ok = $false
-    foreach ($u in $urls) {
-        Info "下载源码 $u"
-        try { Download-File $u $tgz; $ok = $true; break }
-        catch { Write-Host "  下载失败：$($_.Exception.Message)" -ForegroundColor Yellow }
-    }
-    if (-not $ok) { Fail "源码下载失败。重跑本脚本可重试。" }
+    Download-Any $urls $tgz "GROMACS 源码" | Out-Null
 }
 $src = Join-Path $work "gromacs-$Version"
 if (-not (Test-Path $src)) {
     Info "解压源码…"
     tar -xzf $tgz -C $work
-    if (-not (Test-Path $src)) { Fail "解压后找不到 $src" }
+    if (-not (Test-Path $src)) {
+        # 不同来源（ftp vs GitHub archive）解压出的顶层目录名可能略有差异
+        $cand = Get-ChildItem $work -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like "gromacs-*" -and $_.Name -notlike "build-*" } |
+            Select-Object -First 1
+        if ($cand) { $src = $cand.FullName }
+        else { Fail "解压后找不到 GROMACS 源码目录（$work）" }
+    }
 }
 
 # ---- 5) 编译 + 安装 ----
