@@ -95,14 +95,22 @@ if (Test-Path "$RepoDir\gmx_cuda") {
     if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
     Copy-Item "$RepoDir\gmx_cuda" $dst -Recurse -Force
 }
-# 来源 B：本机刚编译的（编译GPU加速.cmd 的产物，build_gromacs_win.ps1 默认输出）
-$built = Get-ChildItem "$RepoDir\build_gmx\gromacs-*-cuda-win64-*" -Directory `
-    -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
-if ($built -and (Test-Path (Join-Path $built.FullName "bin\gmx.exe"))) {
-    Info "检测到本机编译的 CUDA GROMACS（$($built.Name)）→ 入位"
-    $dst = "$envDir\bin.CUDA_AVX2_256"
-    if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
-    Copy-Item (Join-Path $built.FullName "bin") $dst -Recurse -Force
+# 来源 B：本机编译产物（非 MPI 与 MS-MPI 两种，按目录名区分）
+#   gromacs-<v>-cuda-win64-<SIMD>      → bin.CUDA_<SIMD>        （普通任务）
+#   gromacs-<v>-cuda-mpi-win64-<SIMD>  → bin.MPI_CUDA_<SIMD>    （REMD 任务）
+$variants = @(
+    @{ Pattern = "gromacs-*-cuda-mpi-win64-*"; Target = "bin.MPI_CUDA_AVX2_256"; Exe = "gmx_mpi.exe" },
+    @{ Pattern = "gromacs-*-cuda-win64-*";     Target = "bin.CUDA_AVX2_256";     Exe = "gmx.exe" }
+)
+foreach ($v in $variants) {
+    $built = Get-ChildItem "$RepoDir\build_gmx\$($v.Pattern)" -Directory `
+        -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+    if ($built -and (Test-Path (Join-Path $built.FullName "bin\$($v.Exe)"))) {
+        Info "检测到本机编译的 GROMACS（$($built.Name)）→ $($v.Target)"
+        $dst = "$envDir\$($v.Target)"
+        if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
+        Copy-Item (Join-Path $built.FullName "bin") $dst -Recurse -Force
+    }
 }
 
 # ---- 4) 代码载荷 ----

@@ -15,7 +15,10 @@ param(
     [string]$SourceUrl = "",
     [string]$CudaVersion = "12.8",
     [string]$CudaPath = "",
-    [int]$Jobs = 0
+    [int]$Jobs = 0,
+    # REMD（副本交换）需要 -multidir，必须外部 MPI：Windows 用 MS-MPI。
+    # 加上 -Mpi 会先自动装 MS-MPI（运行时+SDK），再编译 MPI 版 GROMACS。
+    [switch]$Mpi
 )
 
 $ErrorActionPreference = "Stop"
@@ -89,6 +92,34 @@ if ($cuda) {
 }
 $env:CUDA_PATH = $cuda
 
+# ---- 2.5) MS-MPI（仅 -Mpi：REMD 的 -multidir 需要外部 MPI）----
+if ($Mpi) {
+    $mpiBin = "C:\Program Files\Microsoft MPI\Bin"
+    $mpiInc = "C:\Program Files (x86)\Microsoft SDKs\MPI\Include"
+    $mpiLib = "C:\Program Files (x86)\Microsoft SDKs\MPI\Lib\x64"
+    if ((Test-Path "$mpiBin\mpiexec.exe") -and (Test-Path "$mpiInc\mpi.h")) {
+        Ok "MS-MPI 已就绪：$mpiBin"
+    } else {
+        Info "未检测到 MS-MPI → 自动下载并静默安装（运行时 + SDK，约 300MB）…"
+        # 官方发布页：github.com/microsoft/Microsoft-MPI/releases
+        $msmpiVer = "v10.1.12498.18"
+        $setup = "$env:TEMP\msmpisetup.exe"
+        $sdk = "$env:TEMP\msmpisdk.msi"
+        Download-File "https://github.com/microsoft/Microsoft-MPI/releases/download/$msmpiVer/msmpisetup.exe" $setup
+        Download-File "https://github.com/microsoft/Microsoft-MPI/releases/download/$msmpiVer/msmpisdk.msi" $sdk
+        $p = Start-Process $setup -Wait -PassThru -ArgumentList "/unattend"
+        if ($p.ExitCode -ne 0) { Fail "MS-MPI 运行时安装失败（退出码 $($p.ExitCode)）" }
+        $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i", "`"$sdk`"", "/qn", "/norestart"
+        if ($p.ExitCode -ne 0) { Fail "MS-MPI SDK 安装失败（退出码 $($p.ExitCode)）" }
+        if (-not (Test-Path "$mpiBin\mpiexec.exe")) { Fail "MS-MPI 装完仍找不到 mpiexec" }
+        Ok "MS-MPI 安装完成：$mpiBin"
+    }
+    # CMake 的 FindMPI 认这两个环境变量来定位 MS-MPI
+    $env:MSMPI_INC = $mpiInc
+    $env:MSMPI_LIB64 = $mpiLib
+    $env:PATH = "$mpiBin;$env:PATH"
+}
+
 # ---- 3) cmake（VS Build Tools 自带；也在常见位置找）----
 function Find-Cmake {
     $c = Get-Command cmake -ErrorAction SilentlyContinue
@@ -138,13 +169,17 @@ if (-not (Test-Path $src)) {
 }
 
 # ---- 5) 编译 + 安装 ----
-$buildDir = Join-Path $work "build-$Simd"
+$buildDir = Join-Path $work ("build-" + $(if ($Mpi) { "mpi-" } else { "" }) + $Simd)
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
-$prefix = Join-Path $OutDir "gromacs-$Version-cuda-win64-$Simd"
-Info "CMake 配置（GPU=CUDA, SIMD=$Simd）…"
+# 目录命名约定（gmx.py 据此挑选）：
+#   普通构建 → gromacs-<v>-cuda-win64-<SIMD>      （部署为 bin.CUDA_<SIMD>）
+#   MPI 构建 → gromacs-<v>-cuda-mpi-win64-<SIMD>  （部署为 bin.MPI_CUDA_<SIMD>）
+$prefix = Join-Path $OutDir ("gromacs-$Version-cuda-" + $(if ($Mpi) { "mpi-" } else { "" }) + "win64-$Simd")
+Info "CMake 配置（GPU=CUDA, SIMD=$Simd, MPI=$(if ($Mpi) { 'MS-MPI' } else { 'OFF' })）…"
 & $cmake -S $src -B $buildDir -G "Visual Studio 17 2022" -A x64 `
     -DCMAKE_INSTALL_PREFIX=$prefix -DGMX_GPU=CUDA -DCUDAToolkit_ROOT=$cuda `
-    -DGMX_SIMD=$Simd -DGMX_FFT_LIBRARY=fftpack -DGMX_MPI=OFF -DGMX_DOUBLE=OFF `
+    -DGMX_SIMD=$Simd -DGMX_FFT_LIBRARY=fftpack `
+    -DGMX_MPI=$(if ($Mpi) { "ON" } else { "OFF" }) -DGMX_DOUBLE=OFF `
     -DGMX_BUILD_HELP=OFF -DGMX_BUILD_MANUAL=OFF -DGMX_X11=OFF `
     -DREGRESSIONTEST_DOWNLOAD=OFF
 if ($LASTEXITCODE -ne 0) { Fail "CMake 配置失败" }
@@ -163,14 +198,25 @@ foreach ($pat in @("cudart64_*.dll", "cufft64_*.dll", "cublas64_*.dll", "nvml.dl
     }
 }
 @(
-    "GROMACS $Version (CUDA build, $Simd) 由肽省心 (PepEase) 随产品分发。"
+    "GROMACS $Version (CUDA build, $Simd, MPI=$(if ($Mpi) { 'MS-MPI' } else { 'OFF' })) 由肽省心 (PepEase) 随产品分发。"
     "许可：GNU LGPL v3.0。源码：https://ftp.gromacs.org/gromacs/gromacs-$Version.tar.gz"
-    "编译配置：GMX_GPU=CUDA / GMX_SIMD=$Simd / GMX_FFT_LIBRARY=fftpack / MPI=OFF。未修改源码。"
+    "编译配置：GMX_GPU=CUDA / GMX_SIMD=$Simd / GMX_FFT_LIBRARY=fftpack / GMX_MPI=$(if ($Mpi) { 'ON (MS-MPI)' } else { 'OFF' })。未修改源码。"
 ) | Set-Content -Path (Join-Path $OutDir "THIRD_PARTY_NOTICE.txt") -Encoding UTF8
 
-$gmx = Join-Path $binDir "gmx.exe"
+$gmxName = if ($Mpi) { "gmx_mpi.exe" } else { "gmx.exe" }
+$gmx = Join-Path $binDir $gmxName
 if (Test-Path $gmx) {
-    $vout = & $gmx -version 2>&1 | Out-String
-    if ($vout -match "CUDA") { Ok "自检通过：$gmx（含 CUDA 支持）" }
-    else { Ok "产物就绪：$gmx（-version 未见 CUDA 字样，请人工复核）" }
-} else { Fail "编译完成但未找到 gmx.exe：$binDir" }
+    if ($Mpi) {
+        # MPI 版自检：mpiexec 起 1 个 rank 也应能跑通，并报告 MPI library 不是 thread_mpi
+        $vout = & mpiexec -n 1 $gmx -version 2>&1 | Out-String
+        if ($vout -match "MPI library" -and $vout -notmatch "thread_mpi") {
+            Ok "自检通过：$gmx（外部 MPI 就绪，REMD 可用）"
+        } else {
+            Warn "MPI 自检输出未见外部 MPI 字样，请人工复核：`n$vout"
+        }
+    } else {
+        $vout = & $gmx -version 2>&1 | Out-String
+        if ($vout -match "CUDA") { Ok "自检通过：$gmx（含 CUDA 支持）" }
+        else { Ok "产物就绪：$gmx（-version 未见 CUDA 字样，请人工复核）" }
+    }
+} else { Fail "编译完成但未找到 $gmxName：$binDir" }

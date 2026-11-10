@@ -77,7 +77,8 @@ def mpi_support(gmx):
         return False, "gmx --version 没有报告 MPI 库"
     if "thread_mpi" in low or "built in" in low or "built-in" in low:
         return False, ("当前 GROMACS 是内置 thread_mpi（%s），不支持 -multidir。"
-                       "REMD 需要 OpenMPI/MPICH 版 GROMACS。" % lib)
+                       "REMD 需要外部 MPI 版 GROMACS（Linux/macOS: OpenMPI/MPICH；"
+                       "Windows: MS-MPI）。" % lib)
     return True, lib
 
 

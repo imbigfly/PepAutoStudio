@@ -43,9 +43,16 @@ def env_root(root):
     return env_dir(root)
 
 
-def _exe_candidates(name):
-    """一个 SIMD 目录里的可执行文件候选名（Windows 原生构建产 .exe）。"""
-    return ([name + ".exe", name] if os.name == "nt" else [name, name + ".exe"])
+def _exe_candidates(name, mpi=False):
+    """一个 SIMD 目录里的可执行文件候选名。
+
+    Windows 原生构建产 .exe；MPI 构建（MS-MPI）产 gmx_mpi[.exe]。
+    """
+    names = ([name + "_mpi", name] if mpi else [name])
+    out = []
+    for n in names:
+        out += [n + ".exe", n] if os.name == "nt" else [n, n + ".exe"]
+    return out
 
 
 _GPU_CACHE = None
@@ -64,28 +71,37 @@ def nvidia_present_cached():
     return _GPU_CACHE
 
 
-def _pick_in_dir(base, subdir_name):
+def _pick_in_dir(base, subdir_name, mpi=False):
     """在 bin.<subdir> 里挑可执行的 gmx；没有返回 None。"""
     d = os.path.join(base, "bin." + subdir_name)
     if not os.path.isdir(d):
         return None
-    for exe in _exe_candidates("gmx"):
+    for exe in _exe_candidates("gmx", mpi=mpi):
         p = os.path.join(d, exe)
         if os.access(p, os.X_OK):
             return p
     return None
 
 
-def simd_dir(root):
+def simd_dir(root, mpi=False):
     """返回本机该用的 SIMD 子目录名（如 ARM_NEON_ASIMD）；挑不到返回 None。
 
     有 NVIDIA 驱动时优先挑 bin.CUDA_<SIMD>（v2.0 Windows 自建 CUDA 构建
     就按这个约定放置）；同一 SIMD 名下 CUDA 目录优先、CPU 目录兜底。
+
+    mpi=True（REMD 需要 -multidir）时优先挑 bin.MPI_CUDA_<SIMD> /
+    bin.MPI_<SIMD>（MS-MPI 构建）；没有 MPI 构建则回退普通构建，
+    由 remd.mpi_support 给出明确报错而不是静默出错。
     """
     base = env_root(root)
     mach = platform.machine().lower()
     cands = _ORDER.get(mach, []) + ["AVX2_256", "AVX_256", "ARM_NEON_ASIMD", "SSE2"]
     prefer_cuda = nvidia_present_cached()
+    if mpi:
+        for name in cands:
+            for prefix in (("MPI_CUDA_", "MPI_") if prefer_cuda else ("MPI_",)):
+                if _pick_in_dir(base, prefix + name, mpi=True):
+                    return prefix + name
     for pass_cuda in ((True, False) if prefer_cuda else (False,)):
         for name in cands:
             if _pick_in_dir(base, ("CUDA_" + name) if pass_cuda else name):
@@ -93,10 +109,28 @@ def simd_dir(root):
     return None
 
 
-def gmx_bin(root, path_override="", required=True):
+def mpi_bin_dir():
+    """MS-MPI 的 mpiexec 所在目录（Windows；未装返回 None）。
+
+    REMD 需要外部 MPI 启动器。MS-MPI 官方安装位置：
+    C:\\Program Files\\Microsoft MPI\\Bin。也认 MSMPI_BIN 环境变量。
+    """
+    cands = []
+    if os.environ.get("MSMPI_BIN"):
+        cands.append(os.environ["MSMPI_BIN"])
+    cands += [r"C:\Program Files\Microsoft MPI\Bin",
+              r"C:\Program Files (x86)\Microsoft MPI\Bin"]
+    for d in cands:
+        if os.path.isfile(os.path.join(d, "mpiexec.exe")):
+            return d
+    return None
+
+
+def gmx_bin(root, path_override="", required=True, mpi=False):
     """返回真实 gmx 的绝对路径（不是 bin/gmx 那个包装脚本）。
 
     path_override 非空时直接用它 —— Windows 原生自编译或自定义安装走这条。
+    mpi=True 时优先 MPI 构建（REMD 的 -multidir 前提），没有则回退普通构建。
     """
     if path_override:
         p = os.path.expanduser(path_override)
@@ -104,17 +138,17 @@ def gmx_bin(root, path_override="", required=True):
             raise RuntimeError("runtime.gmx_path 指向的文件不存在：%s" % p)
         return p
     base = env_root(root)
-    name = simd_dir(root)
+    name = simd_dir(root, mpi=mpi)
     if name:
-        p = _pick_in_dir(base, name)
+        p = _pick_in_dir(base, name, mpi=("MPI_" in name))
         if p:
             return p
-    for p in sorted(glob.glob(os.path.join(base, "bin.*", "gmx")) + \
-                    glob.glob(os.path.join(base, "bin.*", "gmx.exe"))):
-        if os.access(p, os.X_OK):
-            return p
+    for pat in ("bin.*/gmx", "bin.*/gmx.exe", "bin.*/gmx_mpi", "bin.*/gmx_mpi.exe"):
+        for p in sorted(glob.glob(os.path.join(base, pat))):
+            if os.access(p, os.X_OK):
+                return p
     # 有些 conda 构建只有 bin/gmx（没有 SIMD 子目录）
-    for exe in _exe_candidates("gmx"):
+    for exe in _exe_candidates("gmx", mpi=mpi):
         p = os.path.join(base, "bin", exe)
         if os.access(p, os.X_OK):
             return p
@@ -132,23 +166,33 @@ def gmx_bin(root, path_override="", required=True):
         "runtime.gmx_path 里指定 gmx 的绝对路径。" % base)
 
 
-def env_with_gmx(root, env=None, path_override=""):
+def env_with_gmx(root, env=None, path_override="", mpi=False):
     """在给定环境变量里把 gmx 所在目录插到 PATH 最前面。
 
     这样连被包装脚本间接调用的子命令也能拿到对的 gmx；
     GPU 版还要把 CUDA 运行时的 lib 目录带上（conda 装在 env 里，同目录）。
+    mpi=True 时把 MS-MPI 的 mpiexec 目录也带上（REMD 启动器）。
     """
     e = dict(os.environ if env is None else env)
     if path_override:
         d = os.path.dirname(os.path.abspath(os.path.expanduser(path_override)))
     else:
         base = env_root(root)
-        name = simd_dir(root)
+        name = simd_dir(root, mpi=mpi)
         d = os.path.join(base, "bin." + name) if name else None
+    extra = []
     if d and os.path.isdir(d):
-        parts = [p for p in e.get("PATH", "").split(os.pathsep) if p and p != d]
-        e["PATH"] = os.pathsep.join([d] + parts)
-        e["GMXBIN"] = d
+        extra.append(d)
+    if mpi:
+        mpi_dir = mpi_bin_dir()
+        if mpi_dir:
+            extra.append(mpi_dir)
+    if extra:
+        parts = [p for p in e.get("PATH", "").split(os.pathsep)
+                 if p and p not in extra]
+        e["PATH"] = os.pathsep.join(extra + parts)
+        if d:
+            e["GMXBIN"] = d
     return e
 
 

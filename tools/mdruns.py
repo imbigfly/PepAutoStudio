@@ -178,7 +178,11 @@ class Ctx(object):
         # 界面「断点续跑」开关。默认 1（旧版 run_meta 里没有这个键也按开启处理）
         self.resume = int(self.meta.get("resume", 1) or 0)
         self.project_name = str(self.meta.get("project_name") or "")
-        self.gmx = gmxmod.gmx_bin(self.root, self.profile.gmx_path)
+        # REMD（-multidir）必须用外部 MPI 构建：有 MPI 构建就优先选它，
+        # 没有则回退普通构建（由 remd.mpi_support 给出明确报错）。
+        _want_mpi = bool(self.remd.get("enabled"))
+        self.gmx = gmxmod.gmx_bin(self.root, self.profile.gmx_path,
+                                  mpi=_want_mpi)
         # macOS arm64 上跑 osx-64 的 gmx_mpi 需要 Rosetta；其余平台为空。
         self.gmx_prefix = []
         if sys.platform == "darwin" and platform.machine() == "arm64":
@@ -197,7 +201,8 @@ class Ctx(object):
         self.env = dict(os.environ)
         from mdplatform import mamba_prefix
         self.env["MAMBA_ROOT_PREFIX"] = mamba_prefix(self.root)
-        self.env = gmxmod.env_with_gmx(self.root, self.env, self.profile.gmx_path)
+        self.env = gmxmod.env_with_gmx(self.root, self.env, self.profile.gmx_path,
+                                       mpi=_want_mpi)
         # 项目自带力场（amber99sb-ildn-idp.ff）不在每个 GROMACS 环境里；
         # 用 GMXLIB 指向 tools/forcefields，grompp 才能解析相对 include。
         from mdplatform import fflib
@@ -611,6 +616,8 @@ def run_remd_group(ctx, rep, slug, log, ntomp, flags):
                         pass
     # MPI 版必须由 mpirun 启动，每个 rank 对应一个温度目录；
     # macOS arm64 跑 osx-64 二进制时还要套 arch -x86_64（见 Ctx.gmx_prefix）。
+    # Windows 原生用 MS-MPI：mpiexec.exe 在 C:\Program Files\Microsoft MPI\Bin
+    # （不在 gmx 旁边），所以先在 gmx 同目录找，再查 PATH。
     launcher = None
     if "mpi" in os.path.basename(ctx.gmx).lower():
         for name in ("mpirun", "mpiexec"):
@@ -618,6 +625,14 @@ def run_remd_group(ctx, rep, slug, log, ntomp, flags):
             if os.path.exists(p):
                 launcher = p
                 break
+        if launcher is None:
+            exe = ("mpiexec.exe", "mpiexec") if os.name == "nt" else \
+                ("mpiexec", "mpirun")
+            for name in exe:
+                p = shutil.which(name)
+                if p:
+                    launcher = p
+                    break
     mdrun_tail = ["mdrun", "-multidir"] + dirs + [
         "-deffnm", "prod", "-replex", str(steps), "-ntomp", str(ntomp), "-cpt", "5"]
     if launcher:
