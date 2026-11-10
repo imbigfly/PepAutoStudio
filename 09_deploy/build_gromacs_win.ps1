@@ -360,8 +360,60 @@ if ($Cpu) {
 } else {
     $cmakeArgs += @("-DGMX_GPU=CUDA", "-DCUDAToolkit_ROOT=$cuda")
 }
-& $cmake @cmakeArgs
-if ($LASTEXITCODE -ne 0) { Fail "CMake 配置失败" }
+# 配置阶段：输出同时写日志文件，失败时把真正的错误行抓出来打印
+# （客户反馈只看到 "Configuring incomplete" 看不到原因，无法定位）
+$logDir = Join-Path $OutDir "logs"
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+
+function Invoke-Configure($argsList, $logPath) {
+    if (Test-Path $logPath) { Remove-Item $logPath -Force -ErrorAction SilentlyContinue }
+    & $cmake @argsList 2>&1 | Tee-Object -FilePath $logPath | Out-Host
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) {
+        Write-Host ""
+        Write-Host "[GPU构建] ---- 真正的错误（自动摘录）----" -ForegroundColor Red
+        $errs = Select-String -Path $logPath `
+            -Pattern "CMake Error|error:|fatal error|Could NOT find|Unsupported|not supported" `
+            -ErrorAction SilentlyContinue | Select-Object -First 12
+        if ($errs) {
+            foreach ($e in $errs) { Write-Host ("  " + $e.Line.Trim()) -ForegroundColor Red }
+        } else {
+            Get-Content $logPath -Tail 25 | ForEach-Object { Write-Host ("  " + $_) -ForegroundColor Red }
+        }
+        Write-Host "[GPU构建] 完整配置日志：$logPath" -ForegroundColor Yellow
+        Write-Host "          （再失败请把这个文件发给维护者）" -ForegroundColor Yellow
+        Write-Host "[GPU构建] ---------------------------------" -ForegroundColor Red
+    }
+    return $rc
+}
+
+$rc = Invoke-Configure $cmakeArgs (Join-Path $logDir "cmake-configure.log")
+if ($rc -ne 0) {
+    # 兼容重试：MSVC 比 CUDA 官方支持的版本新时，nvcc 会拒绝编译；
+    # -allow-unsupported-compiler 是官方提供的开关。
+    Warn "首次配置失败，尝试兼容模式（允许较新的 MSVC 版本）…"
+    if (Test-Path $buildDir) { Remove-Item $buildDir -Recurse -Force -ErrorAction SilentlyContinue }
+    New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
+    $cmakeArgs2 = $cmakeArgs + @(
+        "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler",
+        "-DCMAKE_CUDA_HOST_FLAGS=-allow-unsupported-compiler")
+    $rc = Invoke-Configure $cmakeArgs2 (Join-Path $logDir "cmake-configure-retry.log")
+    if ($rc -ne 0) {
+        # 再兜底一次：显式指定 GPU 架构（auto 探测在某些新卡/新驱动组合下会失败）
+        Warn "仍在失败，尝试指定 GPU 架构（native）…"
+        if (Test-Path $buildDir) { Remove-Item $buildDir -Recurse -Force -ErrorAction SilentlyContinue }
+        New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
+        $cmakeArgs3 = $cmakeArgs2 + @("-DGMX_CUDA_ARCHITECTURES=native")
+        $rc = Invoke-Configure $cmakeArgs3 (Join-Path $logDir "cmake-configure-retry2.log")
+        if ($rc -ne 0) {
+            Fail ("CMake 配置失败。请把下面目录里的日志文件发给维护者：" +
+                  "$logDir（cmake-configure*.log）")
+        }
+        Ok "指定架构后配置成功"
+    } else {
+        Ok "兼容模式下配置成功"
+    }
+}
 Info "编译（$Jobs 并行，20-60 分钟，别关窗口）…"
 & $cmake --build $buildDir --config Release --parallel $Jobs
 if ($LASTEXITCODE -ne 0) { Fail "编译失败" }

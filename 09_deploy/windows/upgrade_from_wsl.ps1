@@ -222,6 +222,12 @@ if ($needCompile) {
         $buildOk = $false
         Write-Host ""
         Write-Host "[构建失败] $($_.Exception.Message)" -ForegroundColor Red
+        # 自动打开日志目录，方便客户直接把这些文件发过来
+        $logDir = Join-Path $RepoDir "build_gmx\logs"
+        if (Test-Path $logDir) {
+            Write-Host " 配置日志已保存在：$logDir" -ForegroundColor Yellow
+            try { Start-Process explorer.exe "`"$logDir`"" } catch { }
+        }
     }
     if ($buildOk) {
         Ok "GROMACS $kind 版编译完成"
