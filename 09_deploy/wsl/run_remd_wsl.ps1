@@ -44,16 +44,24 @@ Ok "发行版：$picked"
 # ---- 2) 把脚本路径转换成 WSL 路径并执行 ----
 $local = Join-Path $PSScriptRoot "setup_remd_wsl.sh"
 if (-not (Test-Path $local)) { Fail "升级包里缺少 09_deploy\wsl\setup_remd_wsl.sh" }
-$unix = (& wsl.exe -d $picked -- wslpath -a -u "$local" | Out-String).Trim()
-if (-not $unix) { Fail "无法把路径转换为 WSL 路径：$local" }
+# 不要用 wslpath 传参：Windows 路径里的反斜杠会被 Linux 侧 shell 当转义吃掉
+# （客户实测：D:\DNA_TEST\... 变成 D:DNA_TEST...）。这里自己换算：
+#   D:\a\b  →  /mnt/d/a/b
+if ($local -match '^([A-Za-z]):\\(.*)$') {
+    $unix = "/mnt/" + $Matches[1].ToLower() + "/" + ($Matches[2] -replace '\\', '/')
+} else {
+    Fail ("升级包不在本地磁盘（$local），WSL 里访问不到。" +
+          "请把升级包解压到 C: 或 D: 盘下的目录再运行。")
+}
 Info "安装脚本：$unix"
 Write-Host ""
 
+# 用 bash -lc + 单引号包住路径：路径含中文/空格也不会被拆开
+$inner = "bash '" + $unix.Replace("'", "'\''") + "'"
 if ($Project) {
-    & wsl.exe -d $picked -- bash "$unix" "$Project"
-} else {
-    & wsl.exe -d $picked -- bash "$unix"
+    $inner += " '" + $Project.Replace("'", "'\''") + "'"
 }
+& wsl.exe -d $picked -- bash -lc $inner
 $rc = $LASTEXITCODE
 Write-Host ""
 if ($rc -ne 0) {
