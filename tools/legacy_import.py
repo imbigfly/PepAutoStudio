@@ -209,6 +209,54 @@ def _rewrite_metadata(src, dst, log):
     return rewritten
 
 
+def _reconcile_remd(dst, log):
+    """老项目开了 REMD 但实际是普通模式跑的 → 自动关闭 REMD 开关。
+
+    判断：run_meta.remd.enabled 为真，且存在普通轨迹 rep*/<slug>/prod.xtc，
+    但没有任何 REMD 温度目录 rep*/<slug>/T*/prod.*。
+    这种情况下 REMD 从未真正运行过（没有外部 MPI 它本来也跑不起来），
+    已有成绩都是普通模式产生的。若不在导入时关掉，升级后引擎会按 REMD
+    重新组织任务，接不上原有轨迹。
+    """
+    meta_path = os.path.join(dst, "04_md", "run_meta.json")
+    try:
+        with open(meta_path, encoding="utf-8") as f:
+            meta = json.load(f) or {}
+    except Exception:
+        return "skip", ""
+    remd = meta.get("remd") or {}
+    if not remd.get("enabled"):
+        return "off", ""
+    md = os.path.join(dst, "04_md")
+    plain = glob.glob(os.path.join(md, "rep*", "*", "prod.xtc"))
+    remd_art = glob.glob(os.path.join(md, "rep*", "*", "T*", "prod.xtc"))
+    if remd_art:
+        return "real_remd", ("已有 REMD 温度副本轨迹（%d 个）——这是真正的 REMD 项目；"
+                             "Windows 原生无法运行 REMD，需要 Linux/WSL。" % len(remd_art))
+    if not plain:
+        return "no_data", "未发现任何已完成轨迹（普通/REMD 都没有）"
+    # 关掉 REMD：run_meta.json
+    remd["enabled"] = False
+    meta["remd"] = remd
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=2)
+    # 关掉 REMD：config.yaml（界面重新生成 run_meta 时会读它）
+    try:
+        import yaml
+        cfg_path = os.path.join(dst, "08_gui", "config.yaml")
+        if os.path.isfile(cfg_path):
+            with open(cfg_path, encoding="utf-8") as f:
+                cfg = yaml.safe_load(f) or {}
+            cfg["remd.enabled"] = False
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False, indent=2)
+    except Exception as ex:
+        _log("  ! config.yaml 里的 REMD 开关未能写入：%s" % ex, log)
+    return "disabled", ("已有 %d 条普通轨迹、且没有任何 REMD 温度副本目录 → "
+                        "老任务实际是普通模式跑的，已自动关闭 REMD（避免接不上轨迹）"
+                        % len(plain))
+
+
 def _check_fingerprints(dst, log):
     """指纹自洽 + 结构文件在场。不一致 → rebuild_needed=True（绝不静默）。"""
     res = {"system_sig_ok": None, "em_sig_ok": None, "structure_ok": None,
@@ -353,6 +401,12 @@ def import_legacy(src, dst, mode="copy", log=None):
     if rewritten:
         _log("  ✓ 路径重写：%s" % "、".join(rewritten), log)
 
+    remd_state, remd_note = _reconcile_remd(dst, log)
+    if remd_state == "disabled":
+        _log("  ! REMD：%s" % remd_note, log)
+    elif remd_state == "real_remd":
+        _log("  ! REMD：%s" % remd_note, log)
+
     fp = _check_fingerprints(dst, log)
     _log("  %s 指纹校验：%s" % (
         "✓" if not fp["rebuild_needed"] else "!",
@@ -385,6 +439,7 @@ def import_legacy(src, dst, mode="copy", log=None):
         "src": src, "dst": dst, "mode": mode,
         "copied": copied, "rewritten": rewritten,
         "fingerprints": fp, "checkpoints": cps,
+        "remd_state": remd_state, "remd_note": remd_note,
         "cleanup": cleanup,
         "resumable": resumable,
         "seconds": round(time.time() - t0, 1),

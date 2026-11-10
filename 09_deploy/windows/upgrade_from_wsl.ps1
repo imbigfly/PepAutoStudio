@@ -99,8 +99,34 @@ if ($oldUnc) {
             ConvertFrom-Json
         $oldRemd = [bool]($meta.remd -and $meta.remd.enabled)
     } catch { }
-    if ($oldRemd) {
-        Info "老任务启用了 REMD（副本交换）→ 需要 MS-MPI + CUDA 版 GROMACS"
+}
+# REMD 能不能在 Windows 原生跑，取决于两点：
+#   a) 老项目是否真的产生过 REMD 温度副本目录（rep*/<slug>/T*/）
+#   b) Windows 上 GROMACS 事实不支持 REMD（MS-MPI 只有 MPI 2.0，GROMACS 要 3.0+）
+$effectiveRemd = $false
+if ($oldRemd -and $oldUnc) {
+    $remdArtifacts = Get-ChildItem "$oldUnc\04_md\rep*\*\T*\prod.xtc" `
+        -ErrorAction SilentlyContinue | Select-Object -First 1
+    $plainTracksOld = Get-ChildItem "$oldUnc\04_md\rep*\*\prod.xtc" `
+        -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($remdArtifacts) {
+        $effectiveRemd = $true
+        Write-Host ""
+        Write-Host "==========================================================" -ForegroundColor Red
+        Write-Host " 这个项目是真正的 REMD 项目（有温度副本轨迹）。" -ForegroundColor Red
+        Write-Host " 但 Windows 原生无法运行 REMD：GROMACS 需要 MPI 3.0+，" -ForegroundColor Yellow
+        Write-Host " 而微软 MS-MPI 只实现到 MPI 2.0（官方限制，非配置问题）。" -ForegroundColor Yellow
+        Write-Host " REMD 只能在 Linux / WSL 环境运行。" -ForegroundColor Yellow
+        Write-Host " 若可以关闭 REMD、改用多拷贝模式继续，请先在 WSL 老版本界面" -ForegroundColor Yellow
+        Write-Host " 关闭 REMD，再重新双击本升级包。" -ForegroundColor Yellow
+        Write-Host " 本次已停止，什么都没有改动。" -ForegroundColor Yellow
+        Write-Host "==========================================================" -ForegroundColor Red
+        Pause-Exit 5
+    } elseif ($plainTracksOld) {
+        Info "老任务启用了 REMD，但已有成绩都是普通轨迹 → 按普通模式继续"
+        Info "（导入时会自动关闭 REMD 开关；REMD 在 Windows 原生本就无法运行）"
+    } else {
+        Info "老任务启用了 REMD 但还没有任何成绩 → 按普通模式继续（会自动关闭 REMD）"
     }
 }
 
@@ -116,9 +142,7 @@ if ($hasNvidia) {
 } else {
     Info "未检测到 NVIDIA 显卡 → 构建纯 CPU 版 GROMACS（功能相同，速度较慢）"
 }
-if ($oldRemd) {
-    Info "老任务启用了 REMD → 还需要 MS-MPI（会自动安装）"
-}
+# REMD 在 Windows 原生不可能运行（MS-MPI 只有 MPI 2.0），前面已按普通模式处理
 
 $envDir = "$InstallDir\runtime\envs\md"
 # 四种组合：GPU/CPU × 普通/MPI，各对应一个已部署目录
@@ -136,9 +160,9 @@ function Test-AlreadyBuilt($gpu, $mpi) {
     return [bool](Get-ChildItem "$RepoDir\build_gmx\$pattern\bin\$exe" `
         -ErrorAction SilentlyContinue | Select-Object -First 1)
 }
-$target = Get-GmxTarget $hasNvidia $oldRemd
+$target = Get-GmxTarget $hasNvidia $effectiveRemd
 $gmxReady = (Test-Path (Join-Path $envDir $target[0])) -or `
-            (Test-AlreadyBuilt $hasNvidia $oldRemd)
+            (Test-AlreadyBuilt $hasNvidia $effectiveRemd)
 $needCompile = -not $gmxReady
 $needAdmin = $needCompile
 
@@ -183,12 +207,12 @@ if ($needCompile) {
     # 注意：PowerShell 5.1 没有三元运算符（? : 是 PS7 语法），这里用 if/else
     $kind = "CPU"
     if ($hasNvidia) { $kind = "GPU" }
-    if ($oldRemd) { $kind += " + MS-MPI（REMD 需要）" }
+    if ($effectiveRemd) { $kind += " + MS-MPI（REMD 需要）" }
     Info "本次编译：GROMACS $kind 版"
     $buildArgs = @("-ExecutionPolicy", "Bypass",
                    "-File", (Join-Path $PSScriptRoot "build_gromacs_win.ps1"),
                    "-OutDir", (Join-Path $RepoDir "build_gmx"))
-    if ($oldRemd) { $buildArgs += "-Mpi" }
+    if ($effectiveRemd) { $buildArgs += "-Mpi" }
     if (-not $hasNvidia) { $buildArgs += "-Cpu" }
     $buildOk = $true
     try {
@@ -253,7 +277,7 @@ if ($oldUnc) {
 # 此时 run_meta 记为 REMD，但工作区里是普通轨迹——直接点开始会按 REMD 重新组织任务。
 $plainTracks = Get-ChildItem "$wspace\04_md\rep*\*\prod.xtc" -ErrorAction SilentlyContinue |
     Select-Object -First 1
-if ($oldRemd -and $plainTracks) {
+if ($effectiveRemd -and $plainTracks) {
     Warn "老项目启用了 REMD，但工作区里存在普通轨迹（像是不带 REMD 跑的）。"
     Warn "  若要接着原来的任务继续算：请在界面里关闭 REMD，再点「开始运行」。"
 }
@@ -276,8 +300,8 @@ if ($oldUnc) {
     Write-Host "  老版本在 WSL 里原样保留：$oldUnc"
     Write-Host "  确认新版本用着没问题后，可随时删掉 WSL（wsl --unregister $Distro）"
 }
-if ($oldRemd) {
-    Write-Host "  老任务启用了 REMD：已按 MS-MPI + CUDA 版准备，点「开始运行」即从检查点续跑"
+if ($oldRemd -and -not $effectiveRemd) {
+    Write-Host "  老任务实际按普通模式跑过：已自动关闭 REMD 开关，点「开始运行」即从检查点续跑"
 } else {
     Write-Host "  老任务已从检查点接续：界面里能看到进度在涨"
 }

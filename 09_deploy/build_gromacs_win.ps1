@@ -1,8 +1,10 @@
 # =====================================================================
 # build_gromacs_win.ps1 —— Windows 原生 GROMACS 自动构建（v2.0）
 #
-# 全自动：缺编译器就静默装 VS Build Tools；需要 GPU 时缺 CUDA Toolkit 也静默装；
-# 需要 REMD 时缺 MS-MPI 也静默装。调用方（upgrade_from_wsl.ps1）已处理提权。
+# 全自动：缺编译器就静默装 VS Build Tools；需要 GPU 时缺 CUDA Toolkit 也静默装。
+# 调用方（upgrade_from_wsl.ps1）已处理提权。
+# 注意：Windows 原生不支持 REMD（MS-MPI 只有 MPI 2.0，GROMACS 要 3.0+），
+#       -Mpi 会立刻报错退出，不会浪费时间编译。
 #
 # 四种产物（setup_native.ps1 按目录名自动装进运行环境）：
 #   gromacs-<v>-cuda-win64-<SIMD>      → bin.CUDA_<SIMD>       GPU 普通
@@ -19,7 +21,7 @@ param(
     [string]$CudaVersion = "12.8",
     [string]$CudaPath = "",
     [int]$Jobs = 0,
-    # REMD（副本交换）需要 -multidir，必须外部 MPI：Windows 用 MS-MPI。
+    # 仅用于给出明确的"不支持"报错（Windows 上 MPI 3.0+ 不可得）。
     [switch]$Mpi,
     # 纯 CPU 构建（不装 CUDA、GMX_GPU=OFF）。无 NVIDIA 显卡的机器走这条。
     [switch]$Cpu
@@ -92,7 +94,14 @@ function Start-AndWait($exe, $argList, $label) {
     return $p.ExitCode
 }
 
-# ---- 权限体检：静默安装编译器/CUDA/MS-MPI 必须有管理员权限 ----
+# REMD（-multidir）需要外部 MPI 3.0+；Windows 上唯一可用的 MS-MPI 只有 MPI 2.0，
+# GROMACS 配置阶段会直接拒绝（客户实测）。与其白等一小时编译，不如立刻说清楚。
+if ($Mpi) {
+    Fail ("Windows 原生不支持 REMD：GROMACS 要求 MPI 3.0+，而微软 MS-MPI 只实现到 2.0。" +
+          "REMD 请在 Linux / WSL 环境运行；或关闭 REMD 改用多拷贝模式。")
+}
+
+# ---- 权限体检：静默安装编译器/CUDA 必须有管理员权限 ----
 if (-not (Test-Admin)) {
     Fail "安装 GPU 编译组件需要管理员权限。请重新双击「一键升级.cmd」，并在弹窗中点【是】。"
 }
@@ -201,44 +210,6 @@ if ($Cpu) {
 }
 if ($cuda) { $env:CUDA_PATH = $cuda }
 
-# ---- 2.5) MS-MPI（仅 -Mpi：REMD 的 -multidir 需要外部 MPI）----
-if ($Mpi) {
-    $mpiBin = "C:\Program Files\Microsoft MPI\Bin"
-    $mpiInc = "C:\Program Files (x86)\Microsoft SDKs\MPI\Include"
-    $mpiLib = "C:\Program Files (x86)\Microsoft SDKs\MPI\Lib\x64"
-    if ((Test-Path "$mpiBin\mpiexec.exe") -and (Test-Path "$mpiInc\mpi.h")) {
-        Ok "MS-MPI 已就绪：$mpiBin"
-    } else {
-        Info "未检测到 MS-MPI → 自动下载并静默安装（运行时 + SDK，约 30MB）…"
-        # 官方渠道：github.com/microsoft/Microsoft-MPI/releases（已核对 v10.1.1）
-        # 国内直连 GitHub release 常 302/超时，优先走加速镜像，GitHub 作回退。
-        $msmpiVer = "v10.1.1"
-        $setup = "$env:TEMP\msmpisetup.exe"
-        $sdk = "$env:TEMP\msmpisdk.msi"
-        $gh = "github.com/microsoft/Microsoft-MPI/releases/download/$msmpiVer"
-        Download-Any @(
-            "https://ghfast.top/https://$gh/msmpisetup.exe",
-            "https://gh-proxy.com/https://$gh/msmpisetup.exe",
-            "https://$gh/msmpisetup.exe"
-        ) $setup "MS-MPI 运行时" | Out-Null
-        Download-Any @(
-            "https://ghfast.top/https://$gh/msmpisdk.msi",
-            "https://gh-proxy.com/https://$gh/msmpisdk.msi",
-            "https://$gh/msmpisdk.msi"
-        ) $sdk "MS-MPI SDK" | Out-Null
-        $code = Start-AndWait $setup @("/unattend") "MS-MPI 运行时安装"
-        if ($code -ne 0) { Fail "MS-MPI 运行时安装失败（退出码 $code）" }
-        $code = Start-AndWait "msiexec.exe" @("/i", "`"$sdk`"", "/qn", "/norestart") "MS-MPI SDK 安装"
-        if ($code -ne 0) { Fail "MS-MPI SDK 安装失败（退出码 $code）" }
-        if (-not (Test-Path "$mpiBin\mpiexec.exe")) { Fail "MS-MPI 装完仍找不到 mpiexec" }
-        Ok "MS-MPI 安装完成：$mpiBin"
-    }
-    # CMake 的 FindMPI 认这两个环境变量来定位 MS-MPI
-    $env:MSMPI_INC = $mpiInc
-    $env:MSMPI_LIB64 = $mpiLib
-    $env:PATH = "$mpiBin;$env:PATH"
-}
-
 # ---- 3) cmake（VS Build Tools 自带；也在常见位置找）----
 function Find-Cmake {
     $c = Get-Command cmake -ErrorAction SilentlyContinue
@@ -294,8 +265,7 @@ if (-not (Test-Path $src)) {
 # 子表达式解析不稳，宁可多两行变量。
 $mpiTag = ""
 $mpiFlag = "OFF"
-$mpiLabel = "OFF"
-if ($Mpi) { $mpiTag = "mpi-"; $mpiFlag = "ON"; $mpiLabel = "MS-MPI" }
+$mpiLabel = "OFF"   # Windows 构建恒为 OFF（REMD 不支持）
 $gpuTag = "cuda"
 $gpuLabel = "CUDA"
 if ($Cpu) { $gpuTag = "cpu"; $gpuLabel = "OFF(CPU)" }
@@ -316,7 +286,7 @@ $cmakeArgs = @(
     "-DCMAKE_INSTALL_PREFIX=$prefix",
     "-DGMX_SIMD=$Simd",
     "-DGMX_FFT_LIBRARY=fftpack",
-    "-DGMX_MPI=$mpiFlag",
+    "-DGMX_MPI=OFF",
     "-DGMX_DOUBLE=OFF",
     "-DGMX_BUILD_HELP=OFF",
     "-DGMX_BUILD_MANUAL=OFF",
