@@ -32,6 +32,58 @@ function Download-File($url, $dest) {
     Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 3600
 }
 
+# ---------------------------------------------------------------- 工具函数
+function Test-Admin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $pr = New-Object Security.Principal.WindowsPrincipal($id)
+    return $pr.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Download-File($url, $dest) {
+    # 已下载过就跳过：重跑脚本时不重复下 2-4GB（客户网络往往不快）
+    if (Test-Path $dest) {
+        Ok "已下载过，跳过：$(Split-Path $dest -Leaf)"
+        return
+    }
+    Info "下载 $url"
+    $tmp = "$dest.part"
+    if (Test-Path $tmp) { Remove-Item $tmp -Force }
+    # curl.exe（Win10 1803+ 自带）有进度条，避免大文件下载时窗口像死机
+    $curl = Join-Path $env:SystemRoot "System32\curl.exe"
+    if (Test-Path $curl) {
+        & $curl -L --fail --retry 3 --progress-bar --connect-timeout 30 -o $tmp $url
+        if ($LASTEXITCODE -ne 0) { throw "下载失败（curl 退出码 $LASTEXITCODE）：$url" }
+    } else {
+        # 兜底：老系统没有 curl 时用 Invoke-WebRequest
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = "Continue"
+        Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -TimeoutSec 3600
+    }
+    Move-Item $tmp $dest -Force
+}
+
+function Start-AndWait($exe, $argList, $label) {
+    # 启动静默安装并定时报时：这些安装器本身不输出，窗口不动会让人以为卡死。
+    Info "$label 开始（安装器静默运行、不输出内容属正常，下面会定时报时）…"
+    $p = Start-Process $exe -ArgumentList $argList -PassThru
+    $t0 = Get-Date
+    while (-not $p.HasExited) {
+        Start-Sleep -Seconds 15
+        $p.Refresh()
+        if (-not $p.HasExited) {
+            $span = (Get-Date) - $t0
+            Write-Host ("      … 已运行 {0} 分 {1} 秒（仍在安装，请勿关闭窗口）" -f
+                [int]$span.TotalMinutes, [int]($span.TotalSeconds % 60)) -ForegroundColor DarkGray
+        }
+    }
+    return $p.ExitCode
+}
+
+# ---- 权限体检：静默安装编译器/CUDA/MS-MPI 必须有管理员权限 ----
+if (-not (Test-Admin)) {
+    Fail "安装 GPU 编译组件需要管理员权限。请重新双击「一键升级.cmd」，并在弹窗中点【是】。"
+}
+
 # ---- 磁盘空间体检（系统盘 + 输出盘各需 ≥ 20GB）----
 foreach ($d in @("C", $OutDir.Substring(0, 1))) {
     $free = (Get-PSDrive $d -ErrorAction SilentlyContinue).Free
@@ -52,13 +104,16 @@ $msvc = Find-Msvc
 if ($msvc) {
     Ok "C++ 编译器已就绪：$msvc"
 } else {
-    Info "未检测到 C++ 编译器 → 自动安装 VS Build Tools（静默，下载约 2.5GB，10-20 分钟）…"
+    Info "未检测到 C++ 编译器 → 自动安装 VS Build Tools（先下引导器，再下组件，共约 3-4GB）…"
     $bt = "$env:TEMP\vs_BuildTools.exe"
     Download-File "https://aka.ms/vs/17/release/vs_BuildTools.exe" $bt
-    $p = Start-Process $bt -Wait -PassThru -ArgumentList `
-        "--quiet", "--wait", "--norestart", "--nocache", `
-        "--add", "Microsoft.VisualStudio.Workload.VCTools", "--includeRecommended"
-    if ($p.ExitCode -ne 0) { Fail "VS Build Tools 安装失败（退出码 $($p.ExitCode)）。重跑本脚本可重试。" }
+    $code = Start-AndWait $bt @("--quiet", "--wait", "--norestart",
+        "--add", "Microsoft.VisualStudio.Workload.VCTools", "--includeRecommended") `
+        "VS Build Tools 安装"
+    # 0=成功，3010=成功但需重启（这里不重启也能继续编译）
+    if ($code -ne 0 -and $code -ne 3010) {
+        Fail "VS Build Tools 安装失败（退出码 $code）。重跑本脚本可重试。"
+    }
     $msvc = Find-Msvc
     if (-not $msvc) { Fail "VS Build Tools 装完仍找不到 MSVC。重跑本脚本可重试。" }
     Ok "VS Build Tools 安装完成：$msvc"
@@ -79,13 +134,13 @@ $cuda = Find-CudaRoot
 if ($cuda) {
     Ok "CUDA Toolkit 已就绪：$cuda"
 } else {
-    Info "未检测到 CUDA Toolkit → 自动下载并静默安装（约 4GB，10-15 分钟）…"
+    Info "未检测到 CUDA Toolkit → 自动下载并静默安装（下载约 4GB，安装 10-15 分钟）…"
     $exe = "$env:TEMP\cuda_${CudaVersion}_setup.exe"
     $url = "https://developer.download.nvidia.com/compute/cuda/$CudaVersion/local_installers/cuda_${CudaVersion}_571.96_windows.exe"
     Download-File $url $exe
     # -s cuda_<版本> 只装工具链；显卡驱动客户机上已有（老版本就在用）
-    $p = Start-Process $exe -Wait -PassThru -ArgumentList "-s", "cuda_$CudaVersion"
-    if ($p.ExitCode -ne 0) { Fail "CUDA Toolkit 安装失败（退出码 $($p.ExitCode)）。重跑本脚本可重试。" }
+    $code = Start-AndWait $exe @("-s", "cuda_$CudaVersion") "CUDA Toolkit 安装"
+    if ($code -ne 0) { Fail "CUDA Toolkit 安装失败（退出码 $code）。重跑本脚本可重试。" }
     $cuda = Find-CudaRoot
     if (-not $cuda) { Fail "CUDA 装完仍找不到 nvcc。重跑本脚本可重试。" }
     Ok "CUDA Toolkit 安装完成：$cuda"
@@ -107,10 +162,10 @@ if ($Mpi) {
         $sdk = "$env:TEMP\msmpisdk.msi"
         Download-File "https://github.com/microsoft/Microsoft-MPI/releases/download/$msmpiVer/msmpisetup.exe" $setup
         Download-File "https://github.com/microsoft/Microsoft-MPI/releases/download/$msmpiVer/msmpisdk.msi" $sdk
-        $p = Start-Process $setup -Wait -PassThru -ArgumentList "/unattend"
-        if ($p.ExitCode -ne 0) { Fail "MS-MPI 运行时安装失败（退出码 $($p.ExitCode)）" }
-        $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i", "`"$sdk`"", "/qn", "/norestart"
-        if ($p.ExitCode -ne 0) { Fail "MS-MPI SDK 安装失败（退出码 $($p.ExitCode)）" }
+        $code = Start-AndWait $setup @("/unattend") "MS-MPI 运行时安装"
+        if ($code -ne 0) { Fail "MS-MPI 运行时安装失败（退出码 $code）" }
+        $code = Start-AndWait "msiexec.exe" @("/i", "`"$sdk`"", "/qn", "/norestart") "MS-MPI SDK 安装"
+        if ($code -ne 0) { Fail "MS-MPI SDK 安装失败（退出码 $code）" }
         if (-not (Test-Path "$mpiBin\mpiexec.exe")) { Fail "MS-MPI 装完仍找不到 mpiexec" }
         Ok "MS-MPI 安装完成：$mpiBin"
     }

@@ -47,11 +47,17 @@ if (-not (Test-Path $mb)) {
         "https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-win-64"
     )
     $got = $false
+    $curl = Join-Path $env:SystemRoot "System32\curl.exe"
     foreach ($u in $urls) {
         Info "下载 micromamba：$u"
         try {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -Uri $u -OutFile $mb -UseBasicParsing -TimeoutSec 600
+            if (Test-Path $curl) {
+                & $curl -L --fail --retry 2 --progress-bar --connect-timeout 30 -o $mb $u
+                if ($LASTEXITCODE -ne 0) { throw "curl 退出码 $LASTEXITCODE" }
+            } else {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                Invoke-WebRequest -Uri $u -OutFile $mb -UseBasicParsing -TimeoutSec 600
+            }
             $got = $true; break
         } catch { Write-Host "  下载失败：$($_.Exception.Message)" -ForegroundColor Yellow }
     }
