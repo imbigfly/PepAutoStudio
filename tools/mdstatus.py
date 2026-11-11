@@ -798,6 +798,18 @@ def collect(root, with_speed=True):
                     # 否则 16 个温度串行跑完前会一直像"卡住"。
                     state, ns = "equilibration", 0.0
                     equil = _remd_equil_progress(tdirs, remd_meta, dt_ps)
+                speed = None
+                speed_src = None
+                if state == "running":
+                    for d in tdirs:
+                        sp = log_checkpoint_speed(os.path.join(d, "prod.log"), dt_ps)
+                        if sp and sp > 0:
+                            speed, speed_src = sp, "checkpoint"
+                            break
+                eta_h = eta_text = None
+                if speed and task_ns > ns:
+                    eta_h = round((task_ns - ns) / speed * 24.0, 1)
+                    eta_text = human_dur((task_ns - ns) / speed * 86400.0)
                 tasks.append({
                     "rep": rep, "slug": slug, "label": label or slug,
                     "dir": nested, "prefix": os.path.join(nested, "T*", "prod"),
@@ -807,8 +819,9 @@ def collect(root, with_speed=True):
                              % (configured, len(tdirs), configured)),
                     "state": state, "ns": round(ns, 3), "total_ns": task_ns,
                     "pct": round(100.0 * ns / task_ns, 2) if task_ns else 0.0,
-                    "speed": None, "speed_src": None, "equil": equil,
-                    "eta_h": None, "eta_text": "—",
+                    "speed": round(speed, 1) if speed else None,
+                    "speed_src": speed_src, "equil": equil,
+                    "eta_h": eta_h, "eta_text": eta_text or "—",
                     "remd": True, "remd_temps": configured,
                     "remd_replicas": configured,
                     "remd_prepared": len(tdirs),
