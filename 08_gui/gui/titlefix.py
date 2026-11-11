@@ -46,6 +46,15 @@ _TITLE_EN = {
     "保存曲线图": "Save Plot",
     "选择工作目录": "Choose Working Directory",
     "界面内部错误": "Internal Error",
+    "REMD 运行环境": "REMD Environment",
+    "REMD 运行环境未就绪": "REMD Env Not Ready",
+    "安装/修复 REMD 环境": "Install REMD Environment",
+    "REMD 环境已就绪": "REMD Environment Ready",
+    "环境仍不完整": "Environment Incomplete",
+    "安装失败": "Install Failed",
+    "无法安装": "Cannot Install",
+    "无需安装": "No Install Needed",
+    "仅 Windows 可用": "Windows Only",
 }
 
 

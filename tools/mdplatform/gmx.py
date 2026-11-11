@@ -126,6 +126,19 @@ def mpi_bin_dir():
     return None
 
 
+def _env_gmx_override():
+    """显式指定的 gmx（PEPEASE_GMX / 旧的 ITIM2_GMX）。
+
+    WSL 适配层会把 PEPEASE_GMX 指向 md_mpi/bin/gmx_mpi；原生用户也可以
+    用 ITIM2_GMX 覆盖。路径不存在时忽略，避免把环境变量笔误变成硬失败。
+    """
+    for name in ("PEPEASE_GMX", "ITIM2_GMX"):
+        p = os.environ.get(name, "").strip()
+        if p and os.path.exists(p):
+            return p
+    return ""
+
+
 def gmx_bin(root, path_override="", required=True, mpi=False):
     """返回真实 gmx 的绝对路径（不是 bin/gmx 那个包装脚本）。
 
@@ -137,6 +150,9 @@ def gmx_bin(root, path_override="", required=True, mpi=False):
         if not os.path.exists(p):
             raise RuntimeError("runtime.gmx_path 指向的文件不存在：%s" % p)
         return p
+    override = _env_gmx_override()
+    if override:
+        return override
     base = env_root(root)
     name = simd_dir(root, mpi=mpi)
     if name:
@@ -147,10 +163,11 @@ def gmx_bin(root, path_override="", required=True, mpi=False):
         for p in sorted(glob.glob(os.path.join(base, pat))):
             if os.access(p, os.X_OK):
                 return p
-    # 有些 conda 构建只有 bin/gmx（没有 SIMD 子目录）
-    for exe in _exe_candidates("gmx", mpi=mpi):
+    # 有些 conda 构建只有 bin/gmx 或 bin/gmx_mpi（没有 SIMD 子目录）。
+    # MPI 环境常常只提供 gmx_mpi，普通分析（trjconv）也应该能用它。
+    for exe in ("gmx_mpi", "gmx_mpi.exe", "gmx", "gmx.exe"):
         p = os.path.join(base, "bin", exe)
-        if os.access(p, os.X_OK):
+        if os.path.exists(p) and os.access(p, os.X_OK):
             return p
     # Windows 原生布局（conda 没有 win-64 版 gromacs，这里只是兜底）
     for p in (os.path.join(base, "Library", "bin", "gmx.exe"),
@@ -174,12 +191,19 @@ def env_with_gmx(root, env=None, path_override="", mpi=False):
     mpi=True 时把 MS-MPI 的 mpiexec 目录也带上（REMD 启动器）。
     """
     e = dict(os.environ if env is None else env)
-    if path_override:
-        d = os.path.dirname(os.path.abspath(os.path.expanduser(path_override)))
+    override = (path_override or "").strip() or _env_gmx_override()
+    if override:
+        d = os.path.dirname(os.path.abspath(os.path.expanduser(override)))
     else:
         base = env_root(root)
         name = simd_dir(root, mpi=mpi)
-        d = os.path.join(base, "bin." + name) if name else None
+        if name:
+            d = os.path.join(base, "bin." + name)
+        else:
+            # 只有 bin/gmx 或 bin/gmx_mpi 的 conda MPI 环境：
+            # 让 mpirun / pymol / mkdssp 也能从同一目录找到。
+            cand = os.path.join(base, "bin")
+            d = cand if os.path.isdir(cand) else None
     extra = []
     if d and os.path.isdir(d):
         extra.append(d)

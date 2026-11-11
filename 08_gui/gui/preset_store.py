@@ -30,7 +30,13 @@ _TOP_KEYS = {
     "name", "description", "mode", "created_at", "updated_at",
     "schema_version", "params", "pressure_conditions", "dist_pairs",
 }
-_DERIVED_KEYS = {"project.workdir", "seq.net_charge"}
+_DERIVED_KEYS = {"project.workdir", "seq.net_charge",
+                 # 执行环境是"这台机器怎么跑"，不是科学参数：
+                 # 预设跨机器复用时不能把 WSL 发行版/环境路径带过去。
+                 "runtime.exec_env", "runtime.wsl_distro",
+                 "runtime.wsl_env_root", "runtime.wsl_env_prefix",
+                 "runtime.wsl_gmx_path", "runtime.wsl_python",
+                 "runtime.wsl_micromamba", "runtime.wsl_mamba_root"}
 
 
 class PresetError(ValueError):

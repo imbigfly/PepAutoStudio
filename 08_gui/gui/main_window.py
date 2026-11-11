@@ -211,6 +211,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.result.refresh_clicked.connect(self._refresh_results)
         self.monitor.build_clicked.connect(self.rebuild_system)
         self.monitor.qc_clicked.connect(self.quality_check)
+        if "p5" in self.pages:
+            self.pages["p5"].env_check_clicked.connect(self.check_environment)
+            self.pages["p5"].env_install_clicked.connect(self.install_remd_env)
 
         self._refresh_validation()
         self.monitor.append_log("[就绪] 参数已载入，可点击右上角「校验参数」或「开始运行」。")
@@ -1131,6 +1134,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.monitor.append_log("[提示] 检测到已有历史轨迹，点「开始运行」可继续未完成的部分")
 
     def start_run(self):
+        if self._busy():
+            QtWidgets.QMessageBox.information(
+                self, "有任务在跑",
+                "环境安装或分析任务尚未结束，请等它完成后再开始运行。")
+            return
         if self._preset_edit_name:
             choice = self._prompt_edit_run()
             if choice == "cancel":
@@ -1161,12 +1169,30 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
 
         path = runtime.config_path()
+        # 切换执行环境前先确认"另一套"没有在跑：否则同步会改写
+        # run_meta，而另一个环境的 daemon 仍在按旧元数据写文件。
+        if md_bridge.other_environment_active(cfg):
+            QtWidgets.QMessageBox.warning(
+                self, "另一个执行环境仍在运行",
+                "检测到另一个执行环境（本机 / WSL2）里还有计算在运行。\n\n"
+                "同一工作区不能同时跑两套调度器。请先在运行监控页停止当前任务，"
+                "再切换执行环境并重新开始。")
+            return
         config_io.save(cfg, path)
         self.current_cfg_path = path
         self.goto("p7")
 
         self.monitor.log.clear()
         self.monitor.append_log(f"[配置] 已保存 {path}")
+
+        # REMD 在 Windows 上会切到 WSL2：启动前先确认目标环境真的能跑。
+        # 普通本机任务不做额外探测，保持原来的即时启动。
+        if md_bridge.effective_kind(cfg) == "wsl":
+            res = self._run_envcheck(cfg)
+            if not res.get("ok"):
+                self._offer_env_install(res, cfg)
+                return
+            self.monitor.append_log("[环境] " + self._env_summary(res))
 
         ok, msg = md_bridge.sync_config(path)
         for ln in (msg or "").splitlines():
@@ -1233,6 +1259,145 @@ class MainWindow(QtWidgets.QMainWindow):
         self.monitor.lbl_status.setText("已停止")
         self._poll()
 
+    # ---------------------------------------------------------- 执行环境
+    @staticmethod
+    def _env_summary(res):
+        if not res.get("ok"):
+            issues = res.get("issues") or ["未知原因"]
+            return "未就绪：" + "；".join(str(x) for x in issues[:3])
+        parts = [res.get("distro") or "本机",
+                 "GROMACS %s" % (res.get("gmx_version") or "?"),
+                 "MPI %s" % (res.get("mpi") or "无"),
+                 "CUDA" if res.get("cuda") else "CPU"]
+        return "就绪：" + " · ".join(parts)
+
+    def _run_envcheck(self, cfg):
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            res = md_bridge.check_environment(cfg)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        page = self.pages.get("p5")
+        if page is not None and hasattr(page, "set_environment_status"):
+            page.set_environment_status(self._env_summary(res), bool(res.get("ok")))
+        for x in res.get("issues") or []:
+            self.monitor.append_log("[环境] [错误] " + str(x))
+        for x in res.get("warnings") or []:
+            self.monitor.append_log("[环境] [提醒] " + str(x))
+        return res
+
+    def _offer_env_install(self, res, cfg):
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle(safe_title("REMD 运行环境未就绪"))
+        box.setIcon(QtWidgets.QMessageBox.Warning)
+        box.setText("REMD 需要 WSL2 里的 MPI 版 GROMACS，但当前环境没有通过检测。")
+        lines = ["• " + str(x) for x in (res.get("issues") or [])]
+        lines += ["• " + str(x) for x in (res.get("warnings") or [])]
+        lines += ["", "目标环境：%s" % (res.get("distro") or "WSL2"),
+                  "可以在 WSL 的 ~/.pepease/runtime 下安装/修复，约 3–5 GB、"
+                  "10–30 分钟；不会修改 Windows 原生环境。"]
+        box.setInformativeText("\n".join(lines))
+        btn_go = box.addButton("安装/修复 REMD 环境", QtWidgets.QMessageBox.AcceptRole)
+        box.addButton("取消", QtWidgets.QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is btn_go:
+            self._start_env_install(cfg)
+
+    def check_environment(self):
+        cfg = self._refresh_validation()
+        res = self._run_envcheck(cfg)
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle(safe_title("REMD 运行环境"))
+        box.setIcon(QtWidgets.QMessageBox.Information if res.get("ok")
+                    else QtWidgets.QMessageBox.Warning)
+        box.setText(self._env_summary(res))
+        detail = []
+        if res.get("ok"):
+            detail += [
+                "执行环境：%s" % (res.get("distro") or "本机"),
+                "Python：%s" % (res.get("python") or "—"),
+                "引擎环境：%s" % (res.get("env_prefix") or "—"),
+                "GROMACS：%s" % (res.get("gmx") or "—"),
+                "MPI：%s" % (res.get("mpi") or "无"),
+                "GPU：%s" % (res.get("nvidia") or ("CUDA" if res.get("cuda") else "CPU")),
+                "工作区：%s" % ("可写" if res.get("workspace_writable") else "不可写"),
+            ]
+        detail += ["• " + str(x) for x in (res.get("issues") or [])]
+        detail += ["• " + str(x) for x in (res.get("warnings") or [])]
+        box.setInformativeText("\n".join(detail) or "（没有更多信息）")
+        box.exec()
+
+    def install_remd_env(self):
+        cfg = self._refresh_validation()
+        if not sys.platform.startswith("win"):
+            QtWidgets.QMessageBox.information(
+                self, "仅 Windows 可用",
+                "WSL2 REMD 环境安装只在 Windows 主机上提供。")
+            return
+        if self._busy():
+            QtWidgets.QMessageBox.information(
+                self, "有任务在跑",
+                "请等当前分析/安装任务结束，再安装 REMD 环境。")
+            return
+        st = md_bridge.status() or {}
+        if st.get("engine") in ("running", "paused"):
+            QtWidgets.QMessageBox.information(
+                self, "有计算在跑",
+                "当前批次仍在运行或暂停。安装/修复 REMD 环境会改动 WSL 里的 "
+                "Python/GROMACS 包，请先停止计算再安装。")
+            return
+        r = QtWidgets.QMessageBox.question(
+            self, "安装/修复 REMD 环境",
+            "将在 WSL2 的 ~/.pepease/runtime 下安装：\n"
+            "· Python 分析环境（psutil / numpy / MDAnalysis / mdtraj / dssp / PyMOL）\n"
+            "· MPI + CUDA 版 GROMACS + OpenMPI\n\n"
+            "约 3–5 GB、10–30 分钟，需要联网；不会修改 Windows 原生环境和已有项目。\n"
+            "如果检测到旧项目 ~/ITIM2_MD 的可用环境，会优先复用，不重复下载。\n\n"
+            "现在开始吗？",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if r != QtWidgets.QMessageBox.Yes:
+            return
+        self._start_env_install(cfg)
+
+    def _start_env_install(self, cfg):
+        try:
+            cmd = md_bridge.install_command(cfg)
+        except Exception as ex:
+            QtWidgets.QMessageBox.warning(self, "无法安装", str(ex))
+            return
+        if not cmd:
+            QtWidgets.QMessageBox.information(
+                self, "无需安装",
+                "当前执行环境不是 WSL2；请先把「运行环境」里的执行环境"
+                "设为「WSL2（REMD 虚拟环境）」或「自动」。")
+            return
+        self.goto("p7")
+        self.monitor.append_log("[环境] 开始安装/修复 WSL REMD 环境…")
+        self.monitor.append_log("[环境] " + " ".join(cmd))
+        self._start_stream(cmd, "环境安装", self._env_install_done)
+
+    def _env_install_done(self, code, _status=None):
+        if code == 0:
+            self.monitor.append_log("[环境] 安装脚本结束；重新检测环境…")
+            res = self._run_envcheck(self._refresh_validation())
+            if res.get("ok"):
+                self.monitor.append_log("[环境] " + self._env_summary(res))
+                QtWidgets.QMessageBox.information(
+                    self, "REMD 环境已就绪",
+                    self._env_summary(res) + "\n\n请再次点击「开始运行」。")
+            else:
+                QtWidgets.QMessageBox.warning(
+                    self, "环境仍不完整",
+                    self._env_summary(res) + "\n\n请把监控页日志发给维护者。")
+        else:
+            self.monitor.append_log("[环境] 安装失败（退出码 %s）" % code)
+            QtWidgets.QMessageBox.warning(
+                self, "安装失败",
+                "安装脚本退出码 %s。请查看运行监控页日志；常见原因：网络不可用、"
+                "WSL 未安装发行版、或磁盘空间不足。" % code)
+
+    # ---------------------------------------------------------- 运行控制
     _STATE_CN = {"not_started": "待运行", "equilibration": "预平衡", "pending": "待运行",
                  "running": "运行中", "paused": "已暂停", "done": "已完成",
                  "interrupted": "已中断（可续跑）"}
@@ -1251,7 +1416,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if paths.is_historical():
             self.monitor.lbl_batch.setText("批次：历史 · %s" % paths.active_id())
         else:
-            self.monitor.lbl_batch.setText("批次：当前工作区（实时）")
+            env_tag = "WSL2" if st.get("exec_env") == "wsl" else "本机"
+            self.monitor.lbl_batch.setText(
+                "批次：当前工作区（实时） · 执行环境：%s" % env_tag)
         dev, dev_sub = self._device_parts(st)
         self.monitor.lbl_dev.setText(dev)
         if hasattr(self.monitor, "lbl_dev_sub"):

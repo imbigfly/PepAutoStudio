@@ -156,6 +156,8 @@ NEED=("00_docs" "02_structure" "03_system" "04_md" "05_analysis" "06_figures" \
       "tools/forcefields/amber99sb-ildn-idp.ff/tip4p-d.itp" \
       "05_analysis/scripts/interchain.py" \
       "tools/mdplatform/gmx.py" "tools/mdplatform/procman.py" "tools/mdplatform/procsig.py" \
+      "tools/mdplatform/execenv.py" "tools/envcheck.py" \
+      "09_deploy/wsl/setup_remd_env.sh" \
       "04_md/_pyenv.sh" "04_md/launch.sh" "04_md/run_replica.sh" "04_md/daemon.sh" "04_md/finalize.sh" \
       "04_md/status.sh" "04_md/pause.sh" "04_md/resume.sh" "04_md/stop.sh" \
       "09_deploy/fetch_micromamba.sh" "09_deploy/make_windows_kit.sh" \

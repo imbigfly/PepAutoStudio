@@ -254,8 +254,8 @@ def main():
         old_gpu, old_proc, old_sched = (_ms.gmxmod.gpu_status, _ms.mdrun_procs,
                                         _ms.scheduler_active)
         _ms.gmxmod.gpu_status = lambda *a, **k: {"available": False, "device": "CPU"}
-        _ms.mdrun_procs = lambda: []
-        _ms.scheduler_active = lambda: False
+        _ms.mdrun_procs = lambda *a, **k: []
+        _ms.scheduler_active = lambda *a, **k: False
 
         def make_root(built):
             root = tempfile.mkdtemp(prefix="itim2_eta_")
@@ -960,6 +960,95 @@ def main():
     except Exception as ex:
         traceback.print_exc()
         check("v1.6 多拷贝/REMD 自检", False, str(ex))
+
+    print()
+    print("=" * 74)
+    print("⑪ 执行环境适配（本机 / WSL2）")
+    print("=" * 74)
+    try:
+        if os.path.join(ROOT, "tools") not in sys.path:
+            sys.path.insert(0, os.path.join(ROOT, "tools"))
+        from mdplatform import execenv
+
+        check("Windows -> WSL 路径转换",
+              execenv.win_to_wsl(r"D:\DNA-TEST-LOCAL\04_md")
+              == "/mnt/d/DNA-TEST-LOCAL/04_md",
+              execenv.win_to_wsl(r"D:\DNA-TEST-LOCAL\04_md"))
+        check("WSL -> Windows 路径转换",
+              execenv.wsl_to_win("/mnt/d/DNA-TEST-LOCAL/04_md")
+              == r"D:\DNA-TEST-LOCAL\04_md",
+              execenv.wsl_to_win("/mnt/d/DNA-TEST-LOCAL/04_md"))
+        try:
+            execenv.win_to_wsl(r"\\server\share\project")
+            unc_ok = False
+        except execenv.ExecEnvError:
+            unc_ok = True
+        check("网络盘不能用于 WSL 工作区", unc_ok)
+
+        check("执行环境模式：中文值映射",
+              execenv.normalize_mode("WSL2（REMD 虚拟环境）") == "wsl"
+              and execenv.normalize_mode("本机（Windows 原生）") == "native"
+              and execenv.normalize_mode("自动（按任务选择）") == "auto")
+        check("执行环境模式：auto + Windows + REMD -> WSL",
+              execenv.effective_kind("auto", True, "windows") == "wsl"
+              and execenv.effective_kind("auto", False, "windows") == "native"
+              and execenv.effective_kind("native", True, "windows") == "native")
+
+        script = execenv.shell_script(
+            ["python", "x.py"], cwd="/mnt/d/x",
+            env={"PEPEASE_EXEC_ENV": "wsl", "PATH": "/opt/engine/bin"})
+        check("WSL 启动脚本保留 PATH 展开与显式环境变量",
+              "export PEPEASE_EXEC_ENV=wsl" in script
+              and "export PATH=/opt/engine/bin:$PATH" in script
+              and "cd /mnt/d/x" in script)
+
+        cfg0 = schema.default_config()
+        cfg0["remd.enabled"] = True
+        for label, want in (("自动（按任务选择）", "wsl"),
+                            ("本机（Windows 原生）", "native"),
+                            ("WSL2（REMD 虚拟环境）", "wsl")):
+            c = dict(cfg0)
+            c["runtime.exec_env"] = label
+            if sys.platform.startswith("win"):
+                got = config_io.effective_exec_env(c)
+                check("运行环境校验：%s" % label, got == want, got)
+        if sys.platform.startswith("win"):
+            c = dict(cfg0); c["runtime.exec_env"] = "本机（Windows 原生）"
+            errs = [m for lv, _, m in config_io.validate(c) if lv == "error"]
+            check("Windows + REMD + 本机：明确报错",
+                  any("Windows 原生" in m for m in errs))
+            c["runtime.exec_env"] = "自动（按任务选择）"
+            errs = [m for lv, _, m in config_io.validate(c) if lv == "error"
+                    and ("REMD" in m or "Windows 原生" in m or "执行环境" in m)]
+            check("Windows + REMD + 自动：不再拦截", not errs, str(errs[:1]))
+
+        # 体系指纹的跨平台写法：现有 .system_sig 用哪种写法，就沿用哪种，
+        # 避免 D:\... 与 /mnt/d/... 的差异触发重建/归档。
+        import shutil
+        import mdconfig as mdconfig_mod
+        from signatures import system_signature
+        td = tempfile.mkdtemp(prefix="itim2_sig_")
+        try:
+            os.makedirs(os.path.join(td, "03_system"))
+            eng = config_io.to_engine(cfg0)
+            eng["project"]["workdir"] = td
+            native = system_signature(eng, "native")
+            wsl_sig = system_signature(eng, "wsl")
+            with open(os.path.join(td, "03_system", ".system_sig"), "w") as f:
+                f.write(native)
+            got, style = mdconfig_mod._choose_system_sig(eng, td, "wsl")
+            check("体系指纹：沿用现有本机写法", got == native and style == "native",
+                  "%s/%s" % (got, style))
+            with open(os.path.join(td, "03_system", ".system_sig"), "w") as f:
+                f.write(wsl_sig)
+            got, style = mdconfig_mod._choose_system_sig(eng, td, "native")
+            check("体系指纹：沿用现有 WSL 写法", got == wsl_sig and style == "wsl",
+                  "%s/%s" % (got, style))
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+    except Exception as ex:
+        traceback.print_exc()
+        check("执行环境适配自检", False, str(ex))
 
     print()
     print("=" * 74)

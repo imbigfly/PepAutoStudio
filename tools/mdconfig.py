@@ -39,6 +39,7 @@ except Exception:                                    # pragma: no cover
 # 体系/EM 指纹统一由 tools/signatures.py 提供，保证与 build_system 完全一致。
 sys.path.insert(0, _HERE)                            # noqa: E402
 from signatures import system_signature, em_signature   # noqa: E402
+from mdplatform import execenv                         # noqa: E402
 
 
 def rel_under_root(p, root):
@@ -69,7 +70,9 @@ def resolve_under_root(p, root):
 import conditions as condmod                          # noqa: E402
 
 
-RUNTIME_KEYS = ("device", "gpu_id", "ntomp", "parallel", "gmx_path", "mdrun_flags")
+RUNTIME_KEYS = ("device", "gpu_id", "ntomp", "parallel", "gmx_path", "mdrun_flags",
+                "exec_env", "wsl_distro", "wsl_env_root", "wsl_env_prefix",
+                "wsl_gmx_path", "wsl_python", "wsl_micromamba", "wsl_mamba_root")
 
 
 def runtime_cfg(cfg):
@@ -294,6 +297,32 @@ def _sh(v):
     return "'" + str(v).replace("'", "'\\''") + "'"
 
 
+def _choose_system_sig(eng, root, target_style):
+    """选一个与现有 03_system 兼容的体系指纹写法。
+
+    本机与 WSL 的结构绝对路径不同（D:\\... vs /mnt/d/...），但体系可能是
+    同一套。若现有 .system_sig 匹配某一种写法，就沿用那种写法，避免把
+    "只是路径写法不同"误判成体系变化并归档已有轨迹。
+    """
+    existing = ""
+    try:
+        with open(os.path.join(root, "03_system", ".system_sig"),
+                  encoding="utf-8", errors="replace") as f:
+            existing = (f.read() or "").strip()
+    except OSError:
+        pass
+    native = system_signature(eng, "native")
+    wsl = system_signature(eng, "wsl")
+    if existing:
+        if existing == native:
+            return native, "native"
+        if existing == wsl:
+            return wsl, "wsl"
+    if target_style == "wsl":
+        return wsl, "wsl"
+    return native, "native"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True, help="config.yaml 路径")
@@ -340,9 +369,14 @@ def main():
     seed_base = int(cfg.get("run.seed", 42) or 42)
 
     # ---- config.sh（唯一 shell 参数源，界面 54 个参数全部落到这里）----
-    sig = system_signature(eng)
-    em_sig = em_signature(eng)
     rt = runtime_cfg(cfg)
+    # 执行环境：auto + Windows + REMD -> WSL；WSL 时把实际 gmx/python
+    # 写进 run_meta（只影响本次执行，不改 config.yaml 里的原生设置）。
+    rt = execenv.resolve_runtime(
+        rt, root, remd_enabled=bool(eng.get("remd", {}).get("enabled")))
+    target_style = "wsl" if rt.get("exec_env") == "wsl" else "native"
+    sig, sig_style = _choose_system_sig(eng, root, target_style)
+    em_sig = em_signature(eng)
     crit = eng["forcefield"]["termini"]
     L = [
         "#!/usr/bin/env bash",
@@ -490,6 +524,7 @@ def main():
             "n_trajectories": len(meta_conds) * reps
                               * (int(eng["remd"]["replicas"]) if eng["remd"]["enabled"] else 1),
             "system_sig": sig, "em_sig": em_sig,
+            "signature_style": sig_style,
             "seed_base": seed_base, "manual_seed": 1 if manual_seed else 0,
             "nvt_ps": float(eng["equil"]["nvt_time"]),
             "npt_ps": float(eng["equil"]["npt_time"]),

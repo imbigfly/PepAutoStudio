@@ -824,12 +824,14 @@ def _scheduler_procs(root):
     except Exception:
         return out
     needle = os.path.join("tools", "mdruns.py")
+    real_root = os.path.normcase(os.path.realpath(root))
     for line in text.splitlines():
         line = line.strip()
         if not line:
             continue
         pid, _, cmd = line.partition(" ")
-        if needle in cmd and "dispatch" in cmd and pid.isdigit() and int(pid) != me:
+        if (needle in cmd and "dispatch" in cmd and pid.isdigit()
+                and int(pid) != me and real_root in os.path.normcase(cmd)):
             out.append(int(pid))
     return out
 
@@ -879,6 +881,13 @@ def dispatch(root, echo=True):
     if ctx.project_name:
         log("项目: %s" % ctx.project_name)
     log("平台: %s" % ctx.profile.system_cn)
+    rt_meta = dict(ctx.meta.get("runtime") or {})
+    if (rt_meta.get("exec_env") or "").strip().lower() == "wsl":
+        log("执行环境: WSL2（%s）  引擎环境: %s"
+            % (rt_meta.get("wsl_distro") or "自动",
+               rt_meta.get("wsl_env_prefix") or "自动"))
+    else:
+        log("执行环境: 本机（%s）" % ctx.profile.system_cn)
     log("GROMACS: %s" % ctx.gmx)
     log("设备: %s -> %s" % (ctx.profile.device, "GPU 加速" if plan["gpu"] else "纯 CPU"))
     log("GPU 探测: %s" % gpu_detail)
@@ -960,9 +969,9 @@ def cmd_start(root, foreground=False):
         print("  查看进度: python tools/mdruns.py status")
         print("  强制重启: python tools/mdruns.py stop 然后 start")
         return 1
-    if procsig.mdrun_procs():
+    if procsig.mdrun_procs(root):
         print("【已拒绝】检测到已有 gmx mdrun 在跑，避免写坏同一批文件。")
-        for pid, st in procsig.mdrun_procs():
+        for pid, st in procsig.mdrun_procs(root):
             print("    pid=%s stat=%s" % (pid, st))
         return 1
     try:
@@ -1022,7 +1031,7 @@ def cmd_stop(root):
             print("已结束调度进程 pid=%d" % pid)
         except OSError:
             pass
-    if procsig.mdrun_procs():
+    if procsig.mdrun_procs(root):
         print("注意: 仍有 mdrun 存活，等几秒后再看一次 status")
     else:
         print("全部计算进程已停止。检查点已保存，可用 start 续跑")
@@ -1030,7 +1039,7 @@ def cmd_stop(root):
 
 
 def _wait_mdrun_done(log, root, timeout=30):
-    pids = [p for p, _ in procsig.mdrun_procs()]
+    pids = [p for p, _ in procsig.mdrun_procs(root)]
     if not pids:
         print("没有正在运行的 mdrun")
         return
@@ -1038,16 +1047,16 @@ def _wait_mdrun_done(log, root, timeout=30):
     print("已发送停止信号: %s（等待写检查点…）" % ", ".join(ok))
     t0 = time.time()
     while time.time() - t0 < timeout:
-        if not procsig.mdrun_procs():
+        if not procsig.mdrun_procs(root):
             break
         time.sleep(1)
-    left = procsig.mdrun_procs()
+    left = procsig.mdrun_procs(root)
     if left:
         print("仍有 %d 个 mdrun 未退出" % len(left))
 
 
 def cmd_pause(root):
-    ok, bad = procsig.pause()
+    ok, bad = procsig.pause(root=root)
     for p in ok:
         print("已暂停 pid=%s" % p)
     for b in bad:
@@ -1058,7 +1067,7 @@ def cmd_pause(root):
 
 
 def cmd_resume(root):
-    ok, bad = procsig.resume()
+    ok, bad = procsig.resume(root=root)
     for p in ok:
         print("已继续 pid=%s" % p)
     for b in bad:

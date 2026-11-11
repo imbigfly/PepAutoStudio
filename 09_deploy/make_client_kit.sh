@@ -54,7 +54,9 @@ mkdir -p "$PAYLOAD/09_deploy/windows"
 cp "$HERE/windows/setup_native.ps1" "$HERE/windows/upgrade_from_wsl.ps1" "$PAYLOAD/09_deploy/windows/"
 cp "$HERE/build_gromacs_win.ps1" "$PAYLOAD/09_deploy/windows/"
 mkdir -p "$PAYLOAD/09_deploy/wsl"
-cp "$HERE/wsl/setup_remd_wsl.sh" "$HERE/wsl/run_remd_wsl.ps1" "$PAYLOAD/09_deploy/wsl/"
+cp "$HERE/wsl/setup_remd_env.sh" "$HERE/wsl/setup_remd_wsl.sh" \
+   "$HERE/wsl/run_remd_wsl.ps1" "$PAYLOAD/09_deploy/wsl/"
+cp "$HERE/fetch_micromamba.sh" "$PAYLOAD/09_deploy/"
 # 所有 .ps1 统一补 UTF-8 BOM —— 硬性要求：
 # PowerShell 5.1 读「无 BOM 的 UTF-8」会按系统 ANSI（中文机是 GBK）解码，
 # 中文注释/字符串变乱码并吞掉引号与花括号 → 报「意外的标记 }」语法错误。

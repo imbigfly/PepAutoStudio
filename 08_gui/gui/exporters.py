@@ -34,14 +34,33 @@ def figures_dir():
 
 def _env():
     e = dict(os.environ)
-    e["MAMBA_ROOT_PREFIX"] = os.path.join(root(), "01_setup", "mamba")
+    try:
+        tools = runtime.tools_dir()
+        if tools not in sys.path:
+            sys.path.insert(0, tools)
+        from mdplatform import mamba_prefix
+        e["MAMBA_ROOT_PREFIX"] = mamba_prefix(root())
+    except Exception:
+        e.setdefault("MAMBA_ROOT_PREFIX", os.path.join(root(), "01_setup", "mamba"))
     return e
 
 
 def mamba(*cmd):
+    """兼容旧调用：优先用 mdplatform 解析的环境（安装布局也正确）。"""
     r = root()
-    return [os.path.join(r, "01_setup", "bin", "micromamba"), "run", "-p",
-            os.path.join(r, "01_setup", "envs", "md")] + list(cmd)
+    try:
+        tools = runtime.tools_dir()
+        if tools not in sys.path:
+            sys.path.insert(0, tools)
+        from mdplatform import env_dir, micromamba_bin
+        mb = micromamba_bin(r)
+        env = env_dir(r)
+        if mb:
+            return [mb, "run", "-p", env] + list(cmd)
+        return [os.path.join(env, "bin", "python")] + list(cmd)[1:]
+    except Exception:
+        return [os.path.join(r, "01_setup", "bin", "micromamba"), "run", "-p",
+                os.path.join(r, "01_setup", "envs", "md")] + list(cmd)
 
 
 def gmx_exe():
@@ -120,12 +139,11 @@ def _py():
 
 
 def analysis_command(force=False):
-    """构造「运行分析」的命令行（用界面自己的解释器调 tools/mdanalysis.py）。"""
-    cmd = [_py(), os.path.join(runtime.tools_dir(), "mdanalysis.py"),
-           "--root", root()]
+    """构造「运行分析」的命令行（按 run_meta 选择本机/WSL 引擎）。"""
+    args = ["--root", root()]
     if force:
-        cmd.append("--force")
-    return cmd
+        args.append("--force")
+    return md_bridge.wrap_command("mdanalysis.py", args)
 
 
 def build_system_command(force=False):
@@ -135,23 +153,23 @@ def build_system_command(force=False):
     直接调 Python 引擎脚本，源码/安装两种布局一致。
     """
     r = root()
-    cmd = [_py(), os.path.join(runtime.tools_dir(), "build_system.py"),
-           "--config", runtime.config_path(), "--root", r]
+    args = ["--config", runtime.config_path(), "--root", r]
     if force:
-        cmd.append("--force")
-    return cmd
+        args.append("--force")
+    return md_bridge.wrap_command("build_system.py", args)
 
 
 def qc_command():
     """平衡质量检查（gmx energy 读 03_system/npt.edr）。"""
-    return [_py(), os.path.join(runtime.tools_dir(), "qc_balance.py"),
-            "--root", root(), "--json"]
+    return md_bridge.wrap_command(
+        "qc_balance.py", ["--root", root(), "--json"])
 
 
 def run_qc():
     """同步跑一次质量检查，返回 dict；失败返回 {'ok': False, 'error': ...}。"""
     p = subprocess.run(qc_command(), capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=600)
+                       encoding="utf-8", errors="replace", timeout=600,
+                       env=runtime.child_env())
     out = (p.stdout or "").strip()
     for line in reversed(out.splitlines()):
         line = line.strip()
@@ -167,11 +185,12 @@ def demo_command():
     """生产轨迹还没跑时，用 NVT/NPT 平衡段的轨迹做一次流程演示，
     让用户在正式开跑前就能确认「轨迹 → 数据 → 图 → 报告」整条链路是通的。"""
     r = root()
-    return [_py(), os.path.join(runtime.tools_dir(), "mdanalysis.py"), "--root", r,
-            "--trj", os.path.join(r, "03_system", "npt.xtc"),
-            "--tpr", os.path.join(r, "03_system", "npt.tpr"),
-            "--tag", "demo_equil", "--discard-ns", "0", "--stride", "10",
-            "--force"]
+    return md_bridge.wrap_command("mdanalysis.py", [
+        "--root", r,
+        "--trj", os.path.join(r, "03_system", "npt.xtc"),
+        "--tpr", os.path.join(r, "03_system", "npt.tpr"),
+        "--tag", "demo_equil", "--discard-ns", "0", "--stride", "10",
+        "--force"])
 
 
 def export_distances_csv(out_path):

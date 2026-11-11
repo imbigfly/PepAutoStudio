@@ -362,7 +362,9 @@ def _cleanup_old_scheduler(src, dst, log):
             except OSError:
                 pass
     for pf in (os.path.join(dst, "logs", "mdrun_scheduler.pid"),
-               os.path.join(src, "logs", "mdrun_scheduler.pid")):
+               os.path.join(dst, "logs", "mdrun_scheduler.wsl.pid"),
+               os.path.join(src, "logs", "mdrun_scheduler.pid"),
+               os.path.join(src, "logs", "mdrun_scheduler.wsl.pid")):
         if os.path.isfile(pf):
             try:
                 os.remove(pf)

@@ -33,7 +33,28 @@ def _sha256(path):
         return ""
 
 
-def _structure_sig(e):
+def _style_path(path, style):
+    """把结构路径表达成指定平台的写法，让本机/WSL 的指纹可比。
+
+    - style="wsl"：Windows 盘符 -> /mnt/x/...；WSL/Linux 路径保持不变。
+    - style="native"：WSL 路径 -> X:\\...；本机（Windows/Linux/macOS）保持不变。
+    只在需要跨平台比较时调用，普通本机路径不会变。
+    """
+    p = str(path or "")
+    if not p:
+        return p
+    try:
+        from mdplatform import execenv
+        if style == "wsl":
+            return execenv.win_to_wsl(p)
+        if style == "native" and execenv.inside_wsl():
+            return execenv.wsl_to_win(p)
+    except Exception:
+        pass
+    return p
+
+
+def _structure_sig(e, style="native"):
     """结构来源不能只记一个路径字符串，还要绑定实际输入文件内容。"""
     spec = (e or {}).get("structure") or {}
     source = str(spec.get("source") or "").strip()
@@ -42,20 +63,23 @@ def _structure_sig(e):
     expanded = os.path.expandvars(os.path.expanduser(path)) if path else ""
     if expanded and not os.path.isabs(expanded):
         expanded = os.path.join(work or ".", expanded)
-    digest = _sha256(os.path.realpath(expanded)) if expanded and source != "extended" else ""
-    return {"source": source, "path": os.path.realpath(expanded) if expanded else "",
+    real = os.path.realpath(expanded) if expanded else ""
+    digest = _sha256(real) if real and source != "extended" else ""
+    return {"source": source, "path": _style_path(real, style),
             "sha256": digest, "chain": str(spec.get("chain") or ""),
             "role": str(spec.get("role") or "production")}
 
 
-def system_signature(e):
+def system_signature(e, style="native"):
     """体系指纹：结构来源 / 序列 / 力场 / 水模型 / 端基 / 盒子 / 离子 / 多拷贝。
 
     只有 N>1 时才把 system.* 纳入指纹：这样旧单链工程的指纹保持不变，
     升级到 v1.6 不会因为多了默认字段而误判“体系变了”并归档已有轨迹。
+
+    style 只影响结构路径的写法；本机默认 native，WSL 运行用 wsl。
     """
     sys_cfg = e.get("system") or {}
-    data = {"structure": _structure_sig(e),
+    data = {"structure": _structure_sig(e, style),
             "seq": e["seq"]["sequence"], "first": e["seq"]["first_resid"],
             "ff": e["forcefield"]["ff"], "water": e["forcefield"]["water"],
             "termini": e["forcefield"]["termini"], "ignh": e["forcefield"]["ignh"],

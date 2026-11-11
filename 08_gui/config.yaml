@@ -55,6 +55,11 @@ run.parallel: 1
 run.seed_mode: 自动（按重复编号递增）
 run.seed: 42
 runtime.device: 自动（有 GPU 就用）
+runtime.exec_env: 自动（按任务选择）
+runtime.wsl_distro: ''
+runtime.wsl_env_root: ~/.pepease/runtime
+runtime.wsl_env_prefix: ''
+runtime.wsl_gmx_path: ''
 runtime.gpu_id: 0
 runtime.ntomp: 0
 runtime.parallel: 0

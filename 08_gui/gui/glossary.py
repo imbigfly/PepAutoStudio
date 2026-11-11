@@ -907,6 +907,25 @@ GLOSSARY = [
         "本机实测 20 K 间隔接受率为 0；16 副本（约 5.5 K 间隔）才可能有效交换。",
     ),
     _term(
+        "单位、文件与运行", "WSL2 / 虚拟环境", "Windows Subsystem for Linux",
+        ["WSL", "WSL2", "虚拟环境", "Ubuntu", "子系统"],
+        "Windows 里的轻量级 Linux 环境；REMD 的 MPI 版 GROMACS 跑在这里。",
+        "Windows 原生 GROMACS 只有 thread_mpi，无法做 -multidir；WSL2 里可以装 "
+        "conda-forge 的 MPI+CUDA 版 GROMACS。界面仍在本机运行，计算与后台调度切到 WSL2。",
+        "第 5 步「运行环境」；启用 REMD 且执行环境为「自动」时，系统会自动切到 WSL2。",
+        "WSL2 不是 Python venv；工作区仍在 Windows 目录，WSL 通过 /mnt 访问。"
+        "需要 Windows 侧 NVIDIA 驱动支持 GPU 透传。",
+    ),
+    _term(
+        "单位、文件与运行", "执行环境", "execution environment",
+        ["执行环境", "本机", "WSL2", "运行环境"],
+        "这次任务到底在本机 Windows 还是 WSL2 虚拟环境里执行。",
+        "普通任务默认在本机跑；REMD 必须用 WSL2。系统把参数同步、后台调度、"
+        "状态、暂停/停止、收尾分析作为一个整体切换，避免两套环境混跑同一批文件。",
+        "第 5 步「运行环境」；默认「自动（按任务选择）」。开始前会自动检测并给出缺失项。",
+        "同一工作区不能同时跑本机与 WSL 两套调度器；切换前请先停止当前任务。",
+    ),
+    _term(
         "单位、文件与运行", "MPI", "Message Passing Interface",
         ["MPI", "OpenMPI", "mpirun", "gmx_mpi", "multidir"],
         "让多个独立进程协同运行的通信标准。",

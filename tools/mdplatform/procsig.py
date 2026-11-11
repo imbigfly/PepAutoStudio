@@ -34,11 +34,42 @@ def _require_psutil():
                            "请安装：python -m pip install psutil")
 
 
-def mdrun_procs():
+def _proc_in_root(proc, root):
+    """进程是否属于指定工作区（按 cwd 判断，命令行兜底）。
+
+    WSL 是共享的：旧项目 ~/ITIM2_MD 跑 REMD 时，全局按 gmx 进程名扫描会把
+    它误判成当前项目，pause/stop 甚至可能误伤。mdrun 的 cwd 一定在
+    工作区的 04_md/... 下，用它做归属判断最可靠。
+    """
+    if not root:
+        return True
+    real_root = os.path.realpath(root)
+    try:
+        cwd = proc.cwd()
+    except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
+        cwd = ""
+    if cwd:
+        try:
+            cwd_n = os.path.normcase(os.path.realpath(cwd))
+            root_n = os.path.normcase(real_root)
+            if os.path.commonpath([cwd_n, root_n]) == root_n:
+                return True
+        except ValueError:
+            return False
+        return False
+    try:
+        cmd = os.path.normcase(" ".join(proc.cmdline()))
+    except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
+        return False
+    return os.path.normcase(real_root) in cmd
+
+
+def mdrun_procs(root=None):
     """正在跑的 mdrun 进程 -> [(pid, stat)]。
 
-    stat 首字母 'T' = 处于冻结（即"暂停"状态）；POSIX 上是 SIGSTOP，
-    Windows 上是 NtSuspendProcess，psutil 统一报告为 STATUS_STOPPED。
+    root 非空时只返回属于该工作区的进程；stat 首字母 'T' = 处于冻结
+    （即"暂停"状态）；POSIX 上是 SIGSTOP，Windows 上是 NtSuspendProcess，
+    psutil 统一报告为 STATUS_STOPPED。
     """
     if psutil is None:
         return []
@@ -46,9 +77,15 @@ def mdrun_procs():
     for p in psutil.process_iter(attrs=["pid", "name", "status"]):
         info = p.info or {}
         name = os.path.basename(str(info.get("name") or "")).lower()
-        if name in GMX_NAMES:
-            st = str(info.get("status") or "")
-            res.append((str(info.get("pid")), "T" if st in _STOPPED else "R"))
+        if name not in GMX_NAMES:
+            continue
+        try:
+            if not _proc_in_root(p, root):
+                continue
+        except Exception:
+            continue
+        st = str(info.get("status") or "")
+        res.append((str(info.get("pid")), "T" if st in _STOPPED else "R"))
     return res
 
 
@@ -71,25 +108,25 @@ def _act(pids, fn, verb):
     return ok, bad
 
 
-def pause(pids=None):
+def pause(pids=None, root=None):
     """冻结 mdrun（等价 SIGSTOP）。返回 (已暂停的 pid, 失败说明)。"""
-    pids = pids or [p for p, _ in mdrun_procs()]
+    pids = pids or [p for p, _ in mdrun_procs(root)]
     if not pids:
         return [], ["没有正在运行的 mdrun"]
     return _act(pids, lambda proc: proc.suspend(), "暂停")
 
 
-def resume(pids=None):
+def resume(pids=None, root=None):
     """解冻 mdrun（等价 SIGCONT）。"""
-    pids = pids or [p for p, _ in mdrun_procs()]
+    pids = pids or [p for p, _ in mdrun_procs(root)]
     if not pids:
         return [], ["没有找到被暂停的 mdrun"]
     return _act(pids, lambda proc: proc.resume(), "继续")
 
 
-def terminate(pids=None):
+def terminate(pids=None, root=None):
     """礼貌停止（等价 SIGTERM），让 GROMACS 把检查点写完整。"""
-    pids = pids or [p for p, _ in mdrun_procs()]
+    pids = pids or [p for p, _ in mdrun_procs(root)]
     if not pids:
         return [], ["没有正在运行的 mdrun"]
     return _act(pids, lambda proc: proc.terminate(), "停止")
@@ -100,6 +137,6 @@ def kill(pids):
     return _act(pids, lambda proc: proc.kill(), "强制结束")
 
 
-def frozen_count():
+def frozen_count(root=None):
     """被冻结的 mdrun 个数。"""
-    return sum(1 for _, s in mdrun_procs() if s.startswith("T"))
+    return sum(1 for _, s in mdrun_procs(root) if s.startswith("T"))

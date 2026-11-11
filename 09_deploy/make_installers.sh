@@ -24,6 +24,7 @@ MAKE_DMG=1
 [ "${2:-}" = "--no-dmg" ] && MAKE_DMG=0
 
 PY="$ROOT/01_setup/envs/md/bin/python"
+[ -x "$PY" ] || PY="$ROOT/01_setup/envs/md/python.exe"
 [ -x "$PY" ] || PY="python3"
 
 info() { printf '\033[36m[安装器]\033[0m %s\n' "$*"; }
@@ -67,6 +68,11 @@ mkdir -p "$PAYLOAD"
 rm -rf "$PAYLOAD/tools" "$PAYLOAD/08_gui"
 cp -R "$ROOT/tools" "$PAYLOAD/tools"
 find "$PAYLOAD/tools" -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true
+
+# WSL REMD 环境安装器（界面「安装/修复 REMD 环境」按代码层路径调用）
+mkdir -p "$PAYLOAD/09_deploy/wsl"
+cp "$ROOT/09_deploy/wsl/setup_remd_env.sh" "$PAYLOAD/09_deploy/wsl/"
+cp "$ROOT/09_deploy/fetch_micromamba.sh" "$PAYLOAD/09_deploy/"
 
 # 分析器脚本（analyze.py 等）属于代码层，运行时按需播种进工作区
 if [ -d "$ROOT/05_analysis/scripts" ]; then

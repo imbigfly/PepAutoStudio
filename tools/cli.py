@@ -51,11 +51,11 @@ def resolve_root(explicit=None):
         "  或在 工作区根 目录里执行本命令。")
 
 
-def _engine_py():
+def _engine_py(root=None):
     """优先用 runtime 环境的 python 跑引擎（依赖齐全）；失败用当前解释器。"""
     try:
         from mdplatform import env_dir
-        env = env_dir()
+        env = env_dir(root)
         if os.name == "nt":
             cands = [os.path.join(env, "python.exe"),
                      os.path.join(env, "Scripts", "python.exe")]
@@ -71,13 +71,13 @@ def _engine_py():
 
 
 def _run_mdruns(root, *args, timeout=None):
-    argv = [_engine_py(), os.path.join(_HERE, "mdruns.py"), "--root", root] \
+    argv = [_engine_py(root), os.path.join(_HERE, "mdruns.py"), "--root", root] \
         + list(args)
     return subprocess.run(argv).returncode
 
 
 def _run_status(root, json_out):
-    argv = [_engine_py(), os.path.join(_HERE, "mdstatus.py"),
+    argv = [_engine_py(root), os.path.join(_HERE, "mdstatus.py"),
             "--root", root] + (["--json"] if json_out else [])
     return subprocess.run(argv).returncode
 
@@ -97,6 +97,116 @@ def cmd_daemon(root, action, json_out=False):
     if action == "stop":
         return _run_mdruns(root, "stop")
     raise SystemExit("daemon 的子命令只能是 start / stop / status")
+
+
+def _config_file(root):
+    for cand in (os.path.join(root, "08_gui", "config.yaml"),
+                 os.path.join(root, "config.yaml")):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def _runtime_cfg(root):
+    """读 config.yaml 的 runtime.*（扁平键 + 嵌套写法都认）。"""
+    p = _config_file(root)
+    if not p:
+        return {}
+    try:
+        import yaml
+        with open(p, encoding="utf-8") as f:
+            cfg = yaml.safe_load(f) or {}
+    except Exception:
+        return {}
+    from mdplatform import execenv
+    keys = ("device", "gpu_id", "ntomp", "parallel", "gmx_path", "mdrun_flags",
+            "exec_env", "wsl_distro", "wsl_env_root", "wsl_env_prefix",
+            "wsl_gmx_path", "wsl_python", "wsl_micromamba", "wsl_mamba_root")
+    out = dict(cfg.get("runtime")) if isinstance(cfg.get("runtime"), dict) else {}
+    for k in keys:
+        v = cfg.get("runtime." + k)
+        if v is not None:
+            out[k] = v
+    out["exec_env"] = execenv.normalize_mode(out.get("exec_env"))
+    return out
+
+
+def cmd_env(root, action, json_out=False, yes=False, distro=""):
+    from mdplatform import execenv
+    rt = _runtime_cfg(root)
+    if distro:
+        rt["wsl_distro"] = distro
+    cfg_p = _config_file(root)
+    remd = False
+    if cfg_p:
+        try:
+            import yaml
+            with open(cfg_p, encoding="utf-8") as f:
+                remd = bool((yaml.safe_load(f) or {}).get("remd.enabled"))
+        except Exception:
+            pass
+
+    if action == "list":
+        try:
+            distros = execenv.list_distros()
+        except Exception:
+            distros = []
+        info = {"distros": distros, "workspace": root,
+                "effective": execenv.effective_kind(rt.get("exec_env"), remd)}
+        try:
+            info["wsl"] = execenv.resolve_wsl_settings(rt, root, distro or None)
+        except Exception as ex:
+            info["wsl_error"] = str(ex)
+        print(json.dumps(info, ensure_ascii=False, indent=2))
+        return 0
+
+    try:
+        env = execenv.get_environment(rt, root, remd_enabled=remd,
+                                      distro=distro or None)
+    except Exception as ex:
+        print("无法定位执行环境：%s" % ex)
+        return 1
+    if action == "check":
+        args = ["--root", root, "--json"] + (["--require-mpi"] if remd else [])
+        script = os.path.join(_HERE, "envcheck.py")
+        try:
+            if isinstance(env, execenv.WslEnvironment):
+                p = env.run_script(script, args, timeout=120)
+            else:
+                p = subprocess.run([_engine_py(root), script] + args,
+                                   capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace",
+                                   timeout=120)
+        except Exception as ex:
+            print(json.dumps({"ok": False, "issues": [str(ex)]},
+                             ensure_ascii=False) if json_out else
+                  "环境检测失败：%s" % ex)
+            return 1
+        out = (p.stdout or "") + (p.stderr or "")
+        if json_out:
+            for line in reversed(out.splitlines()):
+                if line.strip().startswith("{"):
+                    print(line.strip())
+                    return 0 if p.returncode == 0 else 1
+            print(json.dumps({"ok": False, "issues": [out[-600:]]},
+                             ensure_ascii=False))
+            return 1
+        print(out.strip())
+        return p.returncode
+
+    if action == "install":
+        if not isinstance(env, execenv.WslEnvironment):
+            print("当前执行环境不是 WSL2；安装命令只用于 WSL REMD 环境。")
+            return 1
+        argv = env.wrap_install()
+        print("将执行：\n  " + " ".join(argv))
+        if not yes:
+            print("（加 --yes 才会真正安装；约 3–5 GB，10–30 分钟）")
+            return 0
+        return subprocess.run(argv).returncode
+
+    print("env 的子命令只能是 list / check / install")
+    return 2
 
 
 def main():
@@ -127,8 +237,17 @@ def main():
 
     sub.add_parser("doctor", help="环境自检（依赖/GROMACS/GPU/力场/工作区）")
 
+    e = sub.add_parser("env", help="执行环境（本机 / WSL2）")
+    e.add_argument("action", choices=["list", "check", "install"])
+    e.add_argument("--json", action="store_true")
+    e.add_argument("--distro", default="", help="WSL 发行版（默认自动）")
+    e.add_argument("--yes", action="store_true", help="install 时确认执行")
+
     a = ap.parse_args()
     root = resolve_root(a.root)
+
+    if a.cmd == "env":
+        return cmd_env(root, a.action, a.json, a.yes, a.distro)
 
     if a.cmd == "daemon":
         return cmd_daemon(root, a.action, a.json)
@@ -143,13 +262,13 @@ def main():
         for cand in (os.path.join(root, "08_gui", "config.yaml"),
                      os.path.join(root, "config.yaml")):
             if os.path.isfile(cand):
-                return subprocess.run([_engine_py(),
+                return subprocess.run([_engine_py(root),
                                        os.path.join(_HERE, "build_system.py"),
                                        "--config", cand,
                                        "--root", root]).returncode
         raise SystemExit("工作区里找不到 config.yaml（08_gui/config.yaml 或 config.yaml）")
     if a.cmd == "report":
-        return subprocess.run([_engine_py(),
+        return subprocess.run([_engine_py(root),
                                os.path.join(_HERE, "mdreport.py"),
                                "--root", root]).returncode
     if a.cmd == "import-legacy":
@@ -165,7 +284,7 @@ def main():
         return 0
     if a.cmd == "doctor":
         # doctor.py 自带 argparse（--root/--json），用干净子进程跑
-        return subprocess.run([_engine_py(), os.path.join(_HERE, "doctor.py"),
+        return subprocess.run([_engine_py(root), os.path.join(_HERE, "doctor.py"),
                                "--root", root]).returncode
     return 2
 

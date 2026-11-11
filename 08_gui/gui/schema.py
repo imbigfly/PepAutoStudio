@@ -561,9 +561,10 @@ P5 = Page("p5", "生产模拟", "5",
                       "开启后每个（条件 × 重复）变成一组温度副本，而不是一条轨迹。",
                       "副本交换分子动力学：同时跑 N 个不同温度的副本，间隔若干步尝试交换相邻温度的构象。"
                       "高温副本更容易翻越能垒，低温副本因此获得更好的采样。",
-                      "⚠ REMD 需要支持多模拟（-multidir）的 GROMACS：本机若显示“Multi-simulations "
-                      "are only supported ... external MPI library”，说明当前是 nompi 构建，"
-                      "需要安装 MPI 版运行环境。没有 MPI 时软件会明确拒绝，不会假装跑起来。\n"
+                      "⚠ REMD 需要支持多模拟（-multidir）的 GROMACS：Windows 原生"
+                      "只有 thread_mpi，开启后系统会自动把整批任务切到 WSL2 虚拟环境"
+                      "（需要先在第 5 页检测/安装 REMD 环境）。没有可用环境时软件会"
+                      "明确拒绝，不会假装跑起来。\n"
                       "REMD 的算力 = 条件数 × 重复数 × 温度副本数 × 每副本时长，先做小规模试点。",
                       False, "check"),
                 Field("remd.replicas", "温度副本数",
@@ -640,7 +641,50 @@ P5 = Page("p5", "生产模拟", "5",
                       1, "int", unit="组", vmin=1, vmax=4, advanced=True),
             ]),
             Group("运行环境（跨平台）",
-                  "macOS 与 Windows/WSL2 共用同一套参数；下面几项 留空 / 0 = 按平台自动", [
+                  "本机与 WSL2 虚拟环境共用同一套参数；REMD 会自动切到 WSL2。"
+                  "下面几项 留空 / 0 = 按平台自动", [
+                Field("runtime.exec_env", "执行环境",
+                      "自动：普通任务用本机，REMD 自动切到 WSL2 虚拟环境。",
+                      "决定引擎脚本、GROMACS 与后台调度器在哪里执行。\n"
+                      "本机＝Windows 原生（当前安装的计算环境）；"
+                      "WSL2＝Windows 子系统里的 Linux 环境，REMD 必须用它。",
+                      "推荐保持「自动」：\n"
+                      "· 关闭 REMD 时整批任务在本机跑，速度与以前完全一样；\n"
+                      "· 开启 REMD 时整批任务（参数同步、调度、状态、暂停/停止、"
+                      "收尾分析）自动切到 WSL2，界面仍在本机。\n"
+                      "只有明确要固定某一种环境时才改成本机 / WSL2。",
+                      "自动（按任务选择）", "select",
+                      options=["自动（按任务选择）", "本机（Windows 原生）",
+                               "WSL2（REMD 虚拟环境）"],
+                      recommended="自动（按任务选择）"),
+                Field("runtime.wsl_distro", "WSL 发行版",
+                      "留空＝自动选择第一个可用发行版。",
+                      "WSL2 的发行版名称（如 Ubuntu-22.04）。\n"
+                      "一台机器装了多个发行版时，用这里指定 REMD 跑在哪个里面。",
+                      "留空即可；点第 5 页「检测环境」会显示实际使用的发行版。",
+                      "", "text", advanced=True),
+                Field("runtime.wsl_env_root", "WSL 环境目录",
+                      "WSL 内部的安装目录；默认 ~/.pepease/runtime。",
+                      "WSL 的 ext4 文件系统路径（不是 Windows 的 D:\\...）。\n"
+                      "安装/修复 REMD 环境时，Python 分析环境与 MPI 版 GROMACS "
+                      "会放在这里的 envs/ 子目录。",
+                      "保持默认 ~/.pepease/runtime；目录在 WSL 用户家目录下，"
+                      "不需要管理员权限，也不受 /mnt 文件系统性能影响。",
+                      "~/.pepease/runtime", "text", advanced=True),
+                Field("runtime.wsl_env_prefix", "WSL 引擎环境（覆盖）",
+                      "已有环境时填绝对路径；留空自动探测。",
+                      "WSL 里带 Python 分析依赖的环境前缀（含 bin/python）。\n"
+                      "适配层会自动探测 ~/.pepease/runtime、旧项目 "
+                      "~/ITIM2_MD/01_setup 等位置。",
+                      "通常留空。只有环境装在非默认位置，或想复用旧项目环境时，"
+                      "才填如 /home/用户名/ITIM2_MD/01_setup/envs/md。",
+                      "", "text", advanced=True),
+                Field("runtime.wsl_gmx_path", "WSL gmx_mpi 路径（覆盖）",
+                      "已有 MPI 版 GROMACS 时填绝对路径；留空自动探测。",
+                      "WSL 里带外部 MPI 的 gmx_mpi 可执行文件。\n"
+                      "REMD 的 -multidir 只认外部 MPI 构建，thread_mpi 会被拒绝。",
+                      "通常留空。适配层会优先找 .../envs/md_mpi/bin/gmx_mpi。",
+                      "", "text", advanced=True),
                 Field("runtime.device", "计算设备",
                       "自动＝有 GPU 就用；也可强制只用 CPU 或强制必须用 GPU。",
                       "决定 mdrun 要不要把非键相互作用、PME、键合项和积分都卸载到 GPU。\n"
@@ -669,10 +713,11 @@ P5 = Page("p5", "生产模拟", "5",
                       0, "int", unit="条", vmin=0, vmax=32, advanced=True),
                 Field("runtime.gmx_path", "gmx 路径（覆盖）",
                       "留空＝自动定位项目环境里的 gmx；自编译或装在别处时才填。",
-                      "gmx 可执行文件的绝对路径。",
+                      "本机 gmx 可执行文件的绝对路径（Windows 原生）。\n"
+                      "WSL 用的 gmx_mpi 请填上面的「WSL gmx_mpi 路径」。",
                       "默认留空：程序会在 01_setup/envs/md/bin.<SIMD>/gmx 里找架构正确的那一份。\n"
                       "只有你把 GROMACS 装到了别的位置，才需要在这里指定。",
-                      "", "text", advanced=True),
+                      "", "path", path_mode="file", advanced=True),
                 Field("runtime.mdrun_flags", "mdrun 额外参数",
                       "留空＝按上面「计算设备」自动生成；填了就完全用它。",
                       "直接追加到 mdrun 命令行的参数串（空格分隔）。",

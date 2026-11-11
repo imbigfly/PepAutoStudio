@@ -47,10 +47,9 @@ class BuildError(Exception):
 class Gmx:
     def __init__(self, root, nthreads=4):
         self.root = root
-        from mdplatform import runtime_root
-        self.r = runtime_root(root)
+        from mdplatform import mamba_prefix
         self.env = dict(os.environ)
-        self.env["MAMBA_ROOT_PREFIX"] = os.path.join(self.r, "mamba")
+        self.env["MAMBA_ROOT_PREFIX"] = mamba_prefix(root)
         self.env = gmxpick.env_with_gmx(root, self.env)
         from mdplatform import fflib
         fflib = fflib()
@@ -62,6 +61,11 @@ class Gmx:
     def cmd(self, *args):
         # 直接用真实二进制，别走 envs/md/bin/gmx 那个按 uname 猜 SIMD 目录的包装脚本
         return [gmxpick.gmx_bin(self.root)] + [str(a) for a in args]
+
+    @property
+    def is_mpi(self):
+        """外部 MPI 构建不能加 -ntmpi（那是 thread-MPI 专有参数）。"""
+        return "mpi" in os.path.basename(self.cmd()[0]).lower()
 
     def run(self, args, cwd, stdin="", allow_fail=False, quiet=False):
         p = subprocess.run(self.cmd(*args), cwd=cwd, input=stdin,
@@ -170,6 +174,20 @@ class Builder:
         self.md = os.path.join(self.root, "04_md")
         self.mdp = os.path.join(self.md, "mdp")
         self.g = Gmx(self.root, nthreads=int(cfg_engine["run"]["nthreads"]))
+        # 与 mdconfig 选定的指纹路径写法保持一致；老 run_meta 没有这个键时，
+        # 按当前进程所在环境推断（WSL 里用 wsl，其余 native）。
+        self.sig_style = ""
+        try:
+            with open(os.path.join(self.md, "run_meta.json"),
+                      encoding="utf-8") as f:
+                st = (json.load(f) or {}).get("signature_style")
+            if st in ("native", "wsl"):
+                self.sig_style = st
+        except Exception:
+            pass
+        if not self.sig_style:
+            from mdplatform import execenv
+            self.sig_style = "wsl" if execenv.inside_wsl() else "native"
         for d in (self.sys, self.struct, self.md, self.mdp):
             os.makedirs(d, exist_ok=True)
 
@@ -450,8 +468,11 @@ class Builder:
         self.g.run(["grompp", "-f", os.path.join(self.mdp, "em.mdp"),
                     "-c", "ionized.gro", "-p", "topol.top", "-o", "em.tpr",
                     "-maxwarn", "2"], self.sys)
-        self.g.run(["mdrun", "-deffnm", "em", "-ntmpi", "1",
-                    "-ntomp", self.g.nt, "-cpt", "5"], self.sys)
+        em_args = ["mdrun", "-deffnm", "em"]
+        if not self.g.is_mpi:
+            em_args += ["-ntmpi", "1"]
+        em_args += ["-ntomp", self.g.nt, "-cpt", "5"]
+        self.g.run(em_args, self.sys)
         if not os.path.exists(os.path.join(self.sys, "em.gro")):
             raise BuildError("能量最小化没有产出 em.gro")
         log("[EM] 完成 -> 03_system/em.gro")
@@ -522,7 +543,7 @@ class Builder:
                 old_info = json.load(f) or {}
         except Exception:
             old_info = {}
-        need_sys = self.force or _read(os.path.join(self.sys, ".system_sig")) != system_signature(self.e)
+        need_sys = self.force or _read(os.path.join(self.sys, ".system_sig")) != system_signature(self.e, self.sig_style)
         need_em = self.force or _read(os.path.join(self.sys, ".em_sig")) != em_signature(self.e)
 
         if only_structure:
@@ -542,7 +563,7 @@ class Builder:
             self.make_topology(pdb)
             complex_gro = self.apply_copies()
             self.build_box(complex_gro)
-            _write(os.path.join(self.sys, ".system_sig"), system_signature(self.e))
+            _write(os.path.join(self.sys, ".system_sig"), system_signature(self.e, self.sig_style))
             # 体系变了，EM 必然要重做
             _write(os.path.join(self.sys, ".em_sig"), "")
             need_em = True
@@ -564,7 +585,8 @@ class Builder:
                 sys_meta = json.load(f)
         except Exception:
             pass
-        info = {"system_sig": system_signature(self.e), "em_sig": em_signature(self.e),
+        info = {"system_sig": system_signature(self.e, self.sig_style), "em_sig": em_signature(self.e),
+                "signature_style": self.sig_style,
                 "built_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "seq": self.e["seq"]["sequence"], "first_resid": self.e["seq"]["first_resid"],
                 "ff": self.e["forcefield"]["ff"], "water": self.e["forcefield"]["water"],

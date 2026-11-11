@@ -16,7 +16,7 @@
   v2.0 工作区，检查点逐个 `gmx check` 验证后真实续跑（任务零丢失，E2E 已验证）。
 - **路径架构**：安装目录（只读：代码+runtime）与用户工作区（`~/Documents/PepEase`）分离；
   生成物全部相对路径化；`pepease doctor` 内置自检。
-- **回归**：selftest 57/57，functest 92/92（PySide6 6.12.0）。
+- **回归**：selftest 70/70，functest 93/93（PySide6 6.12.0）。
 
 ## v1.7 REMD 副本交换（需要 MPI 版 GROMACS）
 
@@ -27,6 +27,15 @@
 - **交换统计**：解析 GROMACS 的 `Empirical Transition Matrix`（`Accepted Exchanges` 行不是接受次数）；接受率 <20% 时报告给出增加副本/降低 Tmax 的建议。
 - **逐温度分析**：主报告只认最低温副本；REMD 章节列出全部温度的 E/B/B+E 与交换接受率，并明确“温度副本不是独立重复”。
 - **实测**：4 链 × 2 副本 × 5 ps 全流程通过；2 副本 300/300.5 K 接受率 33.3%；macOS 用 osx-64 `gmx_mpi` + OpenMPI + Rosetta 验证。
+
+### v2.0 执行环境联动（本机 ↔ WSL2）
+
+- **自动切换**：Windows 原生 + 启用 REMD 时，整批任务（参数同步、后台调度、状态、暂停/停止、收尾分析）自动进入 WSL2；界面仍在本机运行。
+- **系统操作界面**：第 5 页「运行环境」可选择 `自动 / 本机 / WSL2`；「REMD 运行环境」卡片提供「检测环境」「安装/修复 REMD 环境」。
+- **环境检测**：`tools/envcheck.py` 检查 Python 依赖、GROMACS 版本、外部 MPI、CUDA、`nvidia-smi`、工作区可写；缺失时给出明确项，可一键安装到 WSL 的 `~/.pepease/runtime`。
+- **复用旧环境**：自动探测 `~/ITIM2_MD/01_setup` 的 `envs/md` / `envs/md_mpi`，已有可用环境不重复下载。
+- **工作区**：继续用 Windows 目录，WSL 通过 `/mnt/<盘符>` 访问；不搬数据、不需要 WSLg。
+- **互斥保护**：本机与 WSL 使用不同 pidfile；进程识别按工作区 `cwd` 收窄，不会误伤其他项目的 REMD 任务。
 
 ## v1.7.1 结构模型与 IDP 力场（2026-11-06）
 
@@ -274,7 +283,7 @@ python -m gui.engine --config config.yaml --dry-run    # 只看参数会被翻�
 | **「结果总览（关键数字）」**：帧数 / **Y702 SASA** / RMSD / Rg / 总 SASA / 最大柔性残基 / 二级结构占比 | ✅ 已接通，直接读 `05_analysis/data` |
 | **「交付物清单」**：扫描三个产出目录，双列点开、可在访达中定位 | ✅ 已接通（12 个产物实测） |
 | **「报告预览」**：界面内直接读 Markdown 报告（标题/表格/列表已渲染） | ✅ 已接通 |
-| **`selftest.py` 数据层回归**（57 项：参数回环 / 配置回环 / 三种压力条件 / pull 索引 / 批次 manifest / Excel 导出 / 14 章报告 / 结构诊断计划） | ✅ 全部通过 |
+| **`selftest.py` 数据层回归**（70 项：参数回环 / 配置回环 / 三种压力条件 / pull 索引 / 批次 manifest / Excel 导出 / 14 章报告 / 结构诊断计划） | ✅ 全部通过 |
 | **`functest.py` 界面全功能测试**（85 项：导航 / 93 参数 / 预设管理 / 校验 / 条件表 / 监控 / 批次溯源 / 结果 / 8 张图 / 导出 / 报告 / 布局 / 截图） | ✅ 全部通过 |
 | 生产模拟开跑 | ⬜ 参数确认后由界面「开始运行」执行 |
 
@@ -282,7 +291,7 @@ python -m gui.engine --config config.yaml --dry-run    # 只看参数会被翻�
 
 ```bash
 cd /Users/dafei/ITIM2_MD/08_gui
-./run_selftest.sh                       # 57 项自检（离屏，不开窗口）
+./run_selftest.sh                       # 70 项自检（离屏，不开窗口）
 ./run_functest.sh                       # 85 项界面全功能测试，并生成测试截图
 python make_test_report.py              # 生成桌面 HTML 测试报告
 python -m gui.engine --config config.yaml --dry-run   # 看参数会被翻译成什么

@@ -579,25 +579,26 @@ def last_write_ts(md):
     return newest
 
 
-def mdrun_procs():
-    """正在跑的 mdrun 进程 [(pid, state)]。
+def mdrun_procs(root=None):
+    """正在跑的 mdrun 进程（只统计属于当前工作区的）。
 
     按可执行文件名判断, 不拿命令行做模糊匹配: 否则任何命令行里恰好含
     "gmx mdrun" 字样的进程(例如你正在敲的 pgrep -fl "gmx mdrun")
     都会被误判成"有计算在跑"。实现见 mdplatform.procsig（跨平台）。
     """
-    return procsig.mdrun_procs()
+    return procsig.mdrun_procs(root)
 
 
-def scheduler_active():
-    """后台托管是否还挂着（macOS=launchd / Linux=setsid pidfile）。
+def scheduler_active(root):
+    """后台托管是否还挂着（macOS=launchd / Linux=setsid / Windows=detached）。
 
-    名字沿用旧的 launchd 语义，界面 JSON 里的 "launchd" 字段也照旧，
-    免得把界面和文档一起改乱。
+    root 必须是工作区根：pidfile 在 <root>/logs 下。以前这里传的是代码根，
+    安装布局（代码与工作区分离）下会永远报"未运行"；WSL 模式下同样必须
+    用工作区根，否则看不到 WSL 侧写的 pidfile。
+    名字沿用旧的 launchd 语义，界面 JSON 里的 "launchd" 字段也照旧。
     """
     try:
-        return procman.get_manager(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__)))).is_active()
+        return procman.get_manager(root).is_active()
     except Exception:
         return False
 
@@ -665,7 +666,7 @@ def collect(root, with_speed=True):
     cache_path = cache_file(md, root) if with_speed else ""
     cache = load_cache(cache_path) if with_speed else {}
     now = time.time()
-    procs = mdrun_procs()
+    procs = mdrun_procs(root)
 
     # GPU 探测放在任务扫描之前：全流程估算需要知道当前是 GPU 还是 CPU，
     # 以便在还没测到真实速度时给出合理的预平衡/生产速度默认值。
@@ -825,7 +826,7 @@ def collect(root, with_speed=True):
         save_cache(cache_path, cache)
 
     paused = bool(procs) and all(s.startswith("T") for _, s in procs)
-    sched = scheduler_active()
+    sched = scheduler_active(root)
     active = bool(procs) or sched
     if paused:
         engine = "paused"
@@ -913,9 +914,14 @@ def collect(root, with_speed=True):
     eta_ts = (int(now + remain_s)
               if (remain_s and engine in ("running", "paused")) else None)
 
+    runtime_meta = dict(meta.get("runtime") or {})
     return {
         "root": root, "engine": engine, "launchd": sched,
         "scheduler": sched,
+        "exec_env": runtime_meta.get("exec_env") or "native",
+        "exec_platform": ("wsl" if (runtime_meta.get("exec_env") == "wsl")
+                          else "native"),
+        "gmx_path": runtime_meta.get("gmx_path") or "",
         "mdrun_procs": len(procs), "paused": paused,
         "gpu": gpu_info,
         "pause_accounted": round(paused_s, 1),

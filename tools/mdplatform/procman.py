@@ -26,6 +26,18 @@ except ImportError:                                   # pragma: no cover
     psutil = None
 
 
+def pidfile_name():
+    """按执行环境区分 pidfile。
+
+    Windows 原生与 WSL 是两个 PID 命名空间：共用 mdrun_scheduler.pid 时，
+    WSL 里的 stop() 可能把同号的无关进程当成调度器。分开命名后，
+    原生和 WSL 的 daemon 各自验活、各自停止，不会误杀。
+    """
+    if os.environ.get("PEPEASE_EXEC_ENV", "").strip().lower() == "wsl":
+        return "mdrun_scheduler.wsl.pid"
+    return "mdrun_scheduler.pid"
+
+
 def _xml_escape(s):
     return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
 
@@ -177,7 +189,7 @@ class SetsidManager(Manager):
 
     @property
     def pidfile(self):
-        return os.path.join(self.root, "logs", "mdrun_scheduler.pid")
+        return os.path.join(self.root, "logs", pidfile_name())
 
     def start(self, argv, cwd=None):
         os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
@@ -299,7 +311,7 @@ class WindowsManager(Manager):
 
     @property
     def pidfile(self):
-        return os.path.join(self.root, "logs", "mdrun_scheduler.pid")
+        return os.path.join(self.root, "logs", pidfile_name())
 
     def start(self, argv, cwd=None):
         os.makedirs(os.path.dirname(self.log_path), exist_ok=True)

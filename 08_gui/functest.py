@@ -208,6 +208,13 @@ def main():
     check("顶部操作栏按钮齐全（预设/配置/开始）",
           lambda: (win.preset_btn.menu() is not None
                    and win.btn_run_top.isVisible(), "预设、配置文件、校验、开始运行"))
+    p5 = win.pages.get("p5")
+    check("第 5 页 REMD 运行环境卡片存在",
+          lambda: (p5 is not None
+                   and hasattr(p5, "btn_env_check")
+                   and hasattr(p5, "btn_env_install")
+                   and p5.btn_env_check.text() == "检测环境",
+                   "检测环境 / 安装/修复 REMD 环境"))
 
     def brand_ok():
         name = win.findChild(QtWidgets.QLabel, "BrandName")

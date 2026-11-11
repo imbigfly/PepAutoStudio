@@ -227,14 +227,30 @@ def assets_dir() -> str:
 
 
 def runtime_python() -> str | None:
-    root = project_root()
+    """界面侧引擎解释器。
+
+    统一走 mdplatform.env_dir()：安装布局是 <安装目录>/runtime/envs/md，
+    源码布局是 <仓库>/01_setup/envs/md。以前这里只看 01_setup，安装布局
+    下会静默回落到 sys.executable——能跑只是因为快捷方式恰好用了对的
+    pythonw.exe，换个启动方式就坏。
+    """
+    tools = tools_dir()
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    try:
+        from mdplatform import env_dir
+        envs = [env_dir(workspace_root())]
+    except Exception:
+        envs = [os.path.join(project_root(), "01_setup", "envs", "md")]
+
     candidates = []
-    if sys.platform.startswith("win"):
-        candidates += [os.path.join(root, "01_setup", "envs", "md", "python.exe"),
-                       os.path.join(root, "01_setup", "envs", "md", "Scripts", "python.exe")]
-    else:
-        candidates += [os.path.join(root, "01_setup", "envs", "md", "bin", "python"),
-                       os.path.join(root, "01_setup", "envs", "md", "bin", "python3")]
+    for env in envs:
+        if sys.platform.startswith("win"):
+            candidates += [os.path.join(env, "python.exe"),
+                           os.path.join(env, "Scripts", "python.exe")]
+        else:
+            candidates += [os.path.join(env, "bin", "python"),
+                           os.path.join(env, "bin", "python3")]
     for path in candidates:
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
@@ -282,6 +298,20 @@ def _seed_runtime() -> None:
             fh.write("version: 1\npresets: []\n")
 
 
+def child_env(base=None) -> dict:
+    """给子进程用的环境变量：强制 Python 的 stdin/stdout/stderr 用 UTF-8。
+
+    Windows 中文系统的默认 ANSI 是 GBK。安装版快捷方式用 `-X utf8` 启动界面，
+    但 `-X utf8` 只作用于界面自己，不会传给子进程；子进程（mdstatus.py、
+    build_system.py …）便按 GBK 往管道写中文，界面再按 UTF-8 解码，就成了
+    「14 ��� 0 小时」这种乱码。这里把开关落到环境变量上，子进程及其孙进程都能继承。
+    """
+    env = dict(os.environ if base is None else base)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
 def bootstrap() -> str:
     """冻结程序启动时定位/初始化运行目录，并写入 ITIM2_ROOT。"""
     root = project_root()
@@ -292,6 +322,9 @@ def bootstrap() -> str:
     os.environ["ITIM2_ROOT"] = root
     # 工作区交给引擎（tools/cli.py 的 resolve_root 认它）
     os.environ["PEPEASE_WORKSPACE"] = ensure_workspace()
+    # 界面本体已由 `-X utf8` 保证 UTF-8；子进程（含 QProcess 拉起的分析/建模、
+    # 以及 detach 出去的后台 daemon）只能靠环境变量，统一在这里设一次。
+    os.environ.update(child_env())
     return root
 
 

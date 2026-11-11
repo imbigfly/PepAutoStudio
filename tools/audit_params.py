@@ -172,6 +172,11 @@ PARAM_READ = {
     "system.sheet_spacing_nm": (
         "片层模式相邻链间距",
         [("tools/build_system.py", 'get("sheet_spacing_nm"')]),
+    "runtime.exec_env": (
+        "执行环境适配层：auto/native/wsl 决定本次在本机还是 WSL2 执行",
+        [("tools/mdplatform/execenv.py", "def effective_kind"),
+         ("tools/mdconfig.py", "execenv.resolve_runtime"),
+         ("08_gui/gui/md_bridge.py", "def effective_kind")]),
 }
 # 锁定项（只读展示，不参与运行）——不算摆设
 LOCKED_OK = {"project.workdir": "锁定为自动值（= 本项目文件夹），只读展示，不参与运行"}
@@ -267,9 +272,13 @@ def diff(base, new):
 def verify_param_read(key, cache):
     """对 PARAM_READ 里的条目做 grep 验证，返回 (是否通过, 说明)。"""
     txt, pats = PARAM_READ.get(key, ("", []))
+    # Windows 上 _scan_files() 给的是反斜杠绝对路径，PARAM_READ 里写的是
+    # POSIX 风格相对路径；统一 normcase 后再查，否则整张表都会误报"未验证"。
+    norm = {os.path.normcase(os.path.normpath(k)): v for k, v in cache.items()}
     missing = []
     for rel, needle in pats:
-        content = cache.get(os.path.join(ROOT, rel))
+        full = os.path.normcase(os.path.normpath(os.path.join(ROOT, rel)))
+        content = norm.get(full)
         if content is None or needle not in content:
             missing.append("%s 里找不到 %r" % (rel, needle))
     return (not missing), txt + ("" if not missing else "  [未验证: %s]" % "; ".join(missing))
@@ -394,11 +403,14 @@ def consume_audit():
 # 不对应任何界面参数（第 1 段逐项表已证明没有参数只落在这些键上）。
 META_INFO_OK = {"schema", "config_yaml", "n_tasks", "nvt_ps", "npt_ps",
                 "n_trajectories", "condition_schema", "force_scan",
+                "signature_style",
                 "structure_record.n_residues", "structure_record.missing_residues",
                 "structure_record.coordinate_remap", "structure_record.protonation"}
 ANA_INFO_OK = {"force_scan"}
 # runtime.* 的消费者不是"按名取值"，而是 tools/mdplatform/__init__.py 的 keep 白名单
-RUNTIME_KEEP = ("gmx_path", "device", "gpu_id", "mdrun_flags", "ntomp", "parallel")
+RUNTIME_KEEP = ("gmx_path", "device", "gpu_id", "mdrun_flags", "ntomp", "parallel",
+                "exec_env", "wsl_distro", "wsl_env_root", "wsl_env_prefix",
+                "wsl_gmx_path", "wsl_python", "wsl_micromamba", "wsl_mamba_root")
 RUNTIME_READER = "tools/mdplatform/__init__.py:161 load_profile() keep 白名单"
 
 

@@ -153,9 +153,20 @@ def environment_info(root):
             versions[name] = str(getattr(mod, "__version__", "") or "")
         except Exception:
             versions[name] = ""
+    rt = {}
+    try:
+        with open(os.path.join(root, "04_md", "run_meta.json"),
+                  encoding="utf-8") as f:
+            rt = (json.load(f) or {}).get("runtime") or {}
+    except Exception:
+        rt = {}
     return {"python_executable": sys.executable,
             "python_version": sys.version.split()[0],
             "packages": versions, "environment_locks": locks,
+            "exec_env": rt.get("exec_env") or "native",
+            "wsl_distro": rt.get("wsl_distro") or "",
+            "wsl_env_prefix": rt.get("wsl_env_prefix") or "",
+            "gmx_path": rt.get("gmx_path") or "",
             "gromacs": gromacs_version(root)}
 
 
@@ -375,7 +386,7 @@ def _idle(root):
     try:
         sys.path.insert(0, HERE)
         from mdplatform import procsig
-        if procsig.mdrun_procs():
+        if procsig.mdrun_procs(root):
             return False
     except Exception:
         pass
@@ -384,7 +395,10 @@ def _idle(root):
                            text=True, encoding="utf-8", errors="replace",
                            timeout=10)
         needle = os.path.join("tools", "mdruns.py")
-        if any(needle in l and "dispatch" in l for l in p.stdout.splitlines()):
+        real_root = os.path.normcase(os.path.realpath(root))
+        if any(needle in l and "dispatch" in l
+               and real_root in os.path.normcase(l)
+               for l in p.stdout.splitlines()):
             return False
     except Exception:
         pass

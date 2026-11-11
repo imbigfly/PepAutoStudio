@@ -54,17 +54,31 @@ def runtime_root(root=None):
 
 
 def env_dir(root=None):
-    """conda 环境目录（envs/md）。"""
+    """conda 环境目录（envs/md）。
+
+    PEPEASE_ENV_PREFIX 是执行环境适配层（execenv）注入的显式覆盖：
+    WSL 里引擎环境可能不在代码层 runtime/envs/md 下，必须让所有子进程
+    （mdruns / mdanalysis / mdstatus）看到同一个前缀。
+    """
+    override = os.environ.get("PEPEASE_ENV_PREFIX", "").strip()
+    if override:
+        return override
     return os.path.join(runtime_root(root), "envs", "md")
 
 
 def mamba_prefix(root=None):
     """MAMBA_ROOT_PREFIX（conda 包缓存根）。"""
+    override = os.environ.get("PEPEASE_MAMBA_ROOT", "").strip()
+    if override:
+        return override
     return os.path.join(runtime_root(root), "mamba")
 
 
 def micromamba_bin(root=None):
     """项目自带 micromamba 可执行文件（可能不存在，调用方需判空）。"""
+    override = os.environ.get("PEPEASE_MICROMAMBA", "").strip()
+    if override and os.path.isfile(override):
+        return override
     p = os.path.join(runtime_root(root), "bin", "micromamba")
     return p if os.path.isfile(p) else None
 
@@ -133,7 +147,9 @@ class Profile(object):
     """一个平台档案。字段都能被 config.yaml 的 runtime.* 覆盖。"""
 
     def __init__(self, system=None, gmx_path="", device="自动（有 GPU 就用）",
-                 gpu_id=0, mdrun_flags="", ntomp=0, parallel=0):
+                 gpu_id=0, mdrun_flags="", ntomp=0, parallel=0,
+                 exec_env="native", wsl_distro="", wsl_env_prefix="",
+                 wsl_gmx_path=""):
         self.system = system or system_kind()
         self.gmx_path = (gmx_path or "").strip()
         self.device = device or "自动（有 GPU 就用）"
@@ -141,6 +157,12 @@ class Profile(object):
         self.mdrun_flags = (mdrun_flags or "").strip()
         self.ntomp = int(ntomp or 0)
         self.parallel = int(parallel or 0)
+        # 执行环境：native / wsl。run_meta 里记录本次实际执行环境，
+        # 状态/日志/报告都据此判断，不依赖当前 GUI 所在平台。
+        self.exec_env = (exec_env or "native").strip().lower()
+        self.wsl_distro = (wsl_distro or "").strip()
+        self.wsl_env_prefix = (wsl_env_prefix or "").strip()
+        self.wsl_gmx_path = (wsl_gmx_path or "").strip()
 
     # ---- 平台判定 ----
     @property
@@ -208,8 +230,12 @@ class Profile(object):
         return {"parallel": par, "ntomp": nt, "gpu": gpu}
 
     def describe(self):
-        return ("平台=%s  CPU=%d 物理核/%d 逻辑核  gmx=%s  设备=%s  线程=%d  并发=%d"
-                % (self.system_cn, physical_cores(), logical_cores(),
+        env = "WSL" if self.exec_env == "wsl" else "本机"
+        return ("平台=%s  执行环境=%s%s  CPU=%d 物理核/%d 逻辑核  gmx=%s  "
+                "设备=%s  线程=%d  并发=%d"
+                % (self.system_cn, env,
+                   ("（%s）" % self.wsl_distro) if self.wsl_distro else "",
+                   physical_cores(), logical_cores(),
                    self.gmx_path or "自动定位", self.device,
                    self.ntomp or 0, self.parallel or 0))
 
@@ -217,7 +243,8 @@ class Profile(object):
 def load_profile(runtime_cfg=None, system=None):
     """从 config.yaml 的 runtime.* 字典建 Profile（缺项用默认值）。"""
     d = dict(runtime_cfg or {})
-    keep = ("gmx_path", "device", "gpu_id", "mdrun_flags", "ntomp", "parallel")
+    keep = ("gmx_path", "device", "gpu_id", "mdrun_flags", "ntomp", "parallel",
+            "exec_env", "wsl_distro", "wsl_env_prefix", "wsl_gmx_path")
     kw = {k: d[k] for k in keep if k in d and d[k] is not None}
     return Profile(system=system, **kw)
 

@@ -7,6 +7,7 @@
   · 监控页与结果页用标签页分区，避免一条长页面从头滚到尾。
 """
 import os
+import sys
 
 from .qt_compat import QtCore, QtGui, QtWidgets
 from .qt_compat import Qt
@@ -97,6 +98,9 @@ class ParamPage(QtWidgets.QWidget):
 class ProductionPage(ParamPage):
     """生产模拟页：额外的「压强条件表」与「任务量预估」"""
 
+    env_check_clicked = QtCore.Signal()
+    env_install_clicked = QtCore.Signal()
+
     def __init__(self, page, values, cfg, parent=None):
         self.cfg = cfg
         super().__init__(page, values, parent)
@@ -162,6 +166,52 @@ class ProductionPage(ParamPage):
         est.add(self.est_label)
         lay.insertWidget(lay.count() - 1, est)
         self._refresh_estimate()
+
+        # ---- REMD 运行环境（本机 / WSL2） ----
+        env = Card("REMD 运行环境", "本机普通任务 / WSL2 虚拟环境 REMD；开始前会再次自检")
+        self.env_status = QtWidgets.QLabel(
+            "未检测：点「检测环境」确认本机或 WSL2 里的 GROMACS / MPI 是否就绪。")
+        self.env_status.setObjectName("GroupNote")
+        self.env_status.setWordWrap(True)
+        env.add(self.env_status)
+        env.v.addSpacing(8)
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(8)
+        self.btn_env_check = QtWidgets.QPushButton("检测环境")
+        self.btn_env_check.setToolTip(
+            "检测当前执行环境：Python 依赖、GROMACS 版本、外部 MPI、CUDA、工作区可写")
+        self.btn_env_check.clicked.connect(lambda: self.env_check_clicked.emit())
+        self.btn_env_install = QtWidgets.QPushButton("安装/修复 REMD 环境")
+        self.btn_env_install.setToolTip(
+            "在 WSL2 的 ~/.pepease/runtime 下安装 Python 分析环境与 MPI+CUDA 版 "
+            "GROMACS；约 3–5 GB，需要联网，不改 Windows 原生环境")
+        self.btn_env_install.clicked.connect(lambda: self.env_install_clicked.emit())
+        if not sys.platform.startswith("win"):
+            self.btn_env_install.setEnabled(False)
+        row.addWidget(self.btn_env_check)
+        row.addWidget(self.btn_env_install)
+        row.addStretch(1)
+        env.v.addLayout(row)
+        lay.insertWidget(lay.count() - 1, env)
+        # 参数一改，上次检测结论就可能过期
+        self.changed.connect(self._mark_env_stale)
+
+    def _mark_env_stale(self):
+        if hasattr(self, "env_status"):
+            self.env_status.setText("配置已修改：请重新点「检测环境」。")
+
+    def set_environment_status(self, text, ok=None):
+        """由主窗口在检测/安装后更新状态文字。"""
+        if not hasattr(self, "env_status"):
+            return
+        self.env_status.setText(text)
+        self.env_status.setToolTip(text)
+        if ok is True:
+            self.env_status.setStyleSheet("color: #1b7f3a;")
+        elif ok is False:
+            self.env_status.setStyleSheet("color: #b3261e;")
+        else:
+            self.env_status.setStyleSheet("")
 
     def collect(self, into: dict):
         super().collect(into)

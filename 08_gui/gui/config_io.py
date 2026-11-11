@@ -47,6 +47,30 @@ def _project_root() -> str:
     return runtime.project_root()
 
 
+def _engine_path(value) -> str:
+    """界面选文件得到的是 Windows 绝对路径；在 WSL 里执行时转成 /mnt/...。
+
+    只在 PEPEASE_EXEC_ENV=wsl（适配层注入）时转换；本机路径原样保留。
+    """
+    p = str(value or "").strip()
+    if not p:
+        return p
+    if os.environ.get("PEPEASE_EXEC_ENV", "").strip().lower() != "wsl":
+        return p
+    is_win = (p.startswith("\\\\") or
+              (len(p) > 2 and p[1] == ":" and p[2] in "\\/"))
+    if not is_win:
+        return p
+    try:
+        tools = os.path.join(_project_root(), "tools")
+        if tools not in sys.path:
+            sys.path.insert(0, tools)
+        from mdplatform import execenv
+        return execenv.win_to_wsl(p)
+    except Exception:
+        return p
+
+
 def _gmx_top_dir():
     """本项目自带 GROMACS 的拓扑库目录（力场 .ff 都在这儿）。找不到返回 None。"""
     cands = [
@@ -179,7 +203,7 @@ def to_engine(cfg: dict) -> dict:
         "structure": {
             "source": STRUCTURE_MAP.get(g("structure.source"),
                                          str(g("structure.source", "") or "").strip()),
-            "path": str(g("structure.path", "") or "").strip(),
+            "path": _engine_path(g("structure.path", "")),
             "chain": str(g("structure.chain", "") or "").strip(),
             "role": str(g("structure.role", "production") or "production").strip(),
         },
@@ -286,14 +310,22 @@ def to_engine(cfg: dict) -> dict:
         "runtime": runtime_dict(cfg),
         "experiment_cd": {
             "enabled": bool(g("cd.enabled", False)),
-            "spectrum_path": str(g("cd.spectrum_path", "") or "").strip(),
-            "metadata_path": str(g("cd.metadata_path", "") or "").strip(),
+            "spectrum_path": _engine_path(g("cd.spectrum_path", "")),
+            "metadata_path": _engine_path(g("cd.metadata_path", "")),
             "notes": str(g("cd.notes", "") or "").strip(),
         },
     }
 
 
-RUNTIME_KEYS = ("device", "gpu_id", "ntomp", "parallel", "gmx_path", "mdrun_flags")
+RUNTIME_KEYS = ("device", "gpu_id", "ntomp", "parallel", "gmx_path", "mdrun_flags",
+                "exec_env", "wsl_distro", "wsl_env_root", "wsl_env_prefix",
+                "wsl_gmx_path", "wsl_python", "wsl_micromamba", "wsl_mamba_root")
+
+EXEC_ENV_MAP = {
+    "自动（按任务选择）": "auto",
+    "本机（Windows 原生）": "native",
+    "WSL2（REMD 虚拟环境）": "wsl",
+}
 
 
 def runtime_dict(cfg: dict) -> dict:
@@ -304,7 +336,24 @@ def runtime_dict(cfg: dict) -> dict:
         v = cfg.get("runtime." + k)
         if v is not None:
             out[k] = v
+    # 界面下拉是中文；引擎只认 auto/native/wsl
+    out["exec_env"] = EXEC_ENV_MAP.get(
+        str(out.get("exec_env") or "").strip(),
+        str(out.get("exec_env") or "auto").strip().lower() or "auto")
     return out
+
+
+def effective_exec_env(cfg: dict) -> str:
+    """按当前配置 + 平台推断实际执行环境（与引擎侧 execenv 规则一致）。"""
+    mode = EXEC_ENV_MAP.get(
+        str(cfg.get("runtime.exec_env") or "").strip(),
+        "auto")
+    if mode == "wsl":
+        return "wsl" if sys.platform.startswith("win") else "native"
+    if mode == "native":
+        return "native"
+    return "wsl" if (bool(cfg.get("remd.enabled")) and
+                     sys.platform.startswith("win")) else "native"
 
 
 # ------------------------------------------------------------------ 校验
@@ -543,15 +592,32 @@ def validate(cfg: dict):
 
     # --- 副本交换 REMD ---
     remd_on = bool(val.get("remd.enabled", False))
+    exec_label = str(val.get("runtime.exec_env", "") or "自动（按任务选择）")
+    exec_mode = EXEC_ENV_MAP.get(exec_label, "auto")
+    if exec_mode == "wsl" and not sys.platform.startswith("win"):
+        add("error", "runtime.exec_env",
+            "「WSL2（REMD 虚拟环境）」只在 Windows 上可用；"
+            "当前平台请改回「自动」或「本机」。")
     if remd_on and sys.platform.startswith("win"):
-        # Windows 原生 GROMACS 只有 thread_mpi（微软 MS-MPI 仅 MPI 2.0，
-        # GROMACS 要求 3.0+），-multidir 必然起不来。直接在这里拦住，
-        # 避免「开始运行」后后台静默失败。
-        add("error", "remd.enabled",
-            "Windows 原生不支持 REMD：当前 GROMACS 是 thread_mpi 构建，"
-            "没有外部 MPI（微软 MS-MPI 仅 2.0，GROMACS 要求 3.0+）。"
-            "请关闭 REMD 改用多拷贝模式；确实要做 REMD 请用包内的"
-            "「REMD在WSL里运行.cmd」（WSL 里装 MPI 版 GROMACS）。")
+        if exec_mode == "native":
+            add("error", "runtime.exec_env",
+                "当前执行环境固定为「本机（Windows 原生）」，但 Windows 原生 "
+                "GROMACS 没有外部 MPI（微软 MS-MPI 仅 2.0，GROMACS 要求 3.0+），"
+                "REMD 的 -multidir 无法启动。\n"
+                "请把「执行环境」改为「自动（按任务选择）」或"
+                "「WSL2（REMD 虚拟环境）」，或关闭 REMD。")
+        else:
+            add("info", "remd.enabled",
+                "已启用 REMD：整批任务（参数同步、后台调度、状态、暂停/停止、"
+                "收尾分析）将切换到 WSL2 虚拟环境执行；开始前会自动检测 "
+                "WSL 里的 MPI 版 GROMACS，缺失时可一键安装/修复。")
+    elif remd_on:
+        add("info", "remd.enabled",
+            "已启用 REMD：当前平台需要 MPI 版 GROMACS；"
+            "开始前会用 envcheck 检查外部 MPI 与 mpirun。")
+    elif exec_mode == "wsl" and sys.platform.startswith("win"):
+        add("info", "runtime.exec_env",
+            "已固定使用 WSL2：即使关闭 REMD，整批任务也会在 WSL 里执行。")
     if remd_on:
         nrep = int(val.get("remd.replicas", 8) or 8)
         tmin = float(val.get("remd.tmin", 298.15) or 298.15)
