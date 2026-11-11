@@ -1430,8 +1430,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 "测速中" if t.get("state") == "running" else "—")
             eq = t.get("equil")
             if t["state"] == "equilibration" and eq:
-                # 预平衡阶段生产进度必然是 0，显示 NVT/NPT 的 ps 才有意义
+                # 预平衡阶段生产进度必然是 0，显示 NVT/NPT 的 ps 才有意义；
+                # REMD 再带上当前温度与已准备副本数。
                 prog = f"{eq['phase']} {eq['ps']:.0f} / {eq['total_ps']:.0f} ps"
+                if eq.get("temp"):
+                    prog += (f"（{eq['temp']}，{eq.get('prepared', 0)}/"
+                             f"{eq.get('replicas', 0)} 温度）")
             else:
                 prog = f"{t['ns']:.2f} / {t['total_ns']:g} ns"
             self.monitor.update_task(

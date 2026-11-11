@@ -262,10 +262,14 @@ def render_mdp(kind, eng, ref_p=None):
                       f"compressibility     = {eq['compress']}"]
 
         # --- 输出间隔（界面上的「轨迹保存间隔 / 能量保存间隔 / 日志输出间隔」）---
+        # 平衡段只有 50 ps；nstlog 若仍是 25000，日志只在结束时写一行，
+        # 界面会整段显示 0/50 ps。平衡段统一收紧到 1000 步（2 ps）。
+        log_steps = (int(c['prod']['nstlog']) if kind == "prod"
+                     else min(int(c['prod']['nstlog']), 1000))
         L += ["", "nstcalcenergy       = 100",
               f"nstxout-compressed  = {_steps(c['prod']['nstxout_ps'], dt)}",
               f"nstenergy           = {_steps(c['prod']['nstenergy_ps'], dt)}",
-              f"nstlog              = {c['prod']['nstlog']}"]
+              f"nstlog              = {log_steps}"]
     if kind == "prod":
         # 恒力条件由 conditions.apply_to_mdp() 在这里插入 pull 段；
         # 静水压/单轴条件保持为空。

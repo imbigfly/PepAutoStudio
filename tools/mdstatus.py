@@ -40,6 +40,7 @@ LAUNCHD_LABEL = "com.itim2.md"
 LAUNCH_START_RE = re.compile(r"^=== ITIM2 MD 调度启动\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) ===")
 LAUNCH_DONE_RE = re.compile(r"^=== 全部轨迹完成\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) ===")
 TIMER_NAME = ".run_timer.json"
+_XTC_CACHE = {}
 
 
 def _parse_ts(text):
@@ -102,12 +103,39 @@ def human_dur(sec):
     return f"{sec} 秒"
 
 
+def _xtc_last_time(path):
+    """读取 XTC 最后一帧的模拟时间（ps）。
+
+    GROMACS 的 nstlog 可能比平衡段总步数还大，日志里只有 step 0；
+    这时用轨迹最后一帧的时间补上真实进度。只读一个文件，50 ps 轨迹
+    约 0.1 s；结果按 (size, mtime) 缓存，界面 5 秒轮询不会反复解析。
+    """
+    try:
+        st = os.stat(path)
+        key = (path, st.st_size, getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)))
+        if key in _XTC_CACHE:
+            return _XTC_CACHE[key]
+        from mdtraj.formats import XTCTrajectoryFile
+        last = None
+        with XTCTrajectoryFile(path) as f:
+            while True:
+                _xyz, tm, step, _box = f.read(200)
+                if len(tm) == 0:
+                    break
+                last = (float(tm[-1]), int(step[-1]))
+        _XTC_CACHE[key] = last
+        return last
+    except Exception:
+        return None
+
+
 def _equil_progress(w, meta, dt_ps):
     """当前在 NVT 还是 NPT、跑到多少 ps。
 
     不能只看 "npt.gro 在不在"：目录里可能残留上一次运行的旧产物，
     会把正在跑的预平衡误判成"没开始"。这里用【日志比产物新】来判断
     哪一段正在写，再配合正在运行的 mdrun 进程，基本不会误判。
+    日志只有 step 0 时，退回读 XTC 最后一帧。
     """
     nvt_log = os.path.join(w, "nvt.log")
     npt_log = os.path.join(w, "npt.log")
@@ -128,8 +156,43 @@ def _equil_progress(w, meta, dt_ps):
         return None
     logp = npt_log if phase == "NPT" else nvt_log
     step = last_step(logp) or 0
+    ps = step * dt_ps
+    if ps <= 0:
+        xt = _xtc_last_time(os.path.join(w, phase.lower() + ".xtc"))
+        if xt:
+            ps = xt[0]
     total = float(meta.get("npt_ps" if phase == "NPT" else "nvt_ps") or 0)
-    return {"phase": phase, "ps": round(step * dt_ps, 1), "total_ps": round(total, 1)}
+    return {"phase": phase, "ps": round(ps, 1), "total_ps": round(total, 1)}
+
+
+def _remd_equil_progress(tdirs, remd_meta, dt_ps):
+    """REMD 逐温度预平衡进度：当前温度、NVT/NPT、已跑 ps。
+
+    run_remd_group 是逐温度串行做 NVT/NPT；取最近写入的 nvt.xtc/npt.xtc
+    所在温度作为当前温度。这样界面能看到"第 5/16 个温度 NVT 35/50 ps"，
+    而不是一直 0/100 ns。
+    """
+    cands = []
+    for d in tdirs:
+        for phase, prefix in (("NPT", "npt"), ("NVT", "nvt")):
+            p = os.path.join(d, prefix + ".xtc")
+            try:
+                if os.path.exists(p):
+                    cands.append((os.path.getmtime(p), p, phase, d))
+            except OSError:
+                pass
+    if not cands:
+        return None
+    _mtime, p, phase, d = max(cands)
+    xt = _xtc_last_time(p)
+    ps = xt[0] if xt else 0.0
+    total = float(remd_meta.get("equil_npt_ps" if phase == "NPT"
+                                else "equil_nvt_ps") or 0)
+    if total <= 0:
+        return None
+    return {"phase": phase, "ps": round(ps, 1), "total_ps": round(total, 1),
+            "temp": os.path.basename(d), "prepared": len(tdirs),
+            "replicas": int(remd_meta.get("replicas") or len(tdirs))}
 
 
 def _read_text(path):
@@ -696,35 +759,62 @@ def collect(root, with_speed=True):
                     os.path.join(nested, d) for d in os.listdir(nested)
                     if d.startswith("T") and os.path.isdir(os.path.join(nested, d))
                 ) if os.path.isdir(nested) else []
-                if tdirs:
-                    steps = [last_step(os.path.join(d, "prod.log")) or 0
-                             for d in tdirs]
-                    minstep = min(steps) if steps else 0
-                    all_done = all(s >= total_steps for s in steps)
-                    marker = os.path.exists(os.path.join(nested, "remd.done"))
-                    state = ("done" if (all_done or marker) else
-                             ("running" if any(os.path.exists(
-                                 os.path.join(d, "prod.cpt")) for d in tdirs)
-                              else "pending"))
-                    ns = minstep * dt_ps / 1000.0
+                configured = max(int(remd_meta.get("replicas") or 16), 2)
+                cond_label = (cc.get("display") or f"{label or slug}")
+                if not tdirs:
+                    # REMD 组还没开始建温度目录：不要回退去读旧的非 REMD
+                    # npt.log（同一 rep 的旧产物会被误显示成当前进度）。
                     tasks.append({
                         "rep": rep, "slug": slug, "label": label or slug,
                         "dir": nested, "prefix": os.path.join(nested, "T*", "prod"),
                         "ref_p": c.get("ref_p"), "kind": cc.get("kind"),
                         "force_pN": cc.get("force_pN"),
-                        "cond": ((cc.get("display") or f"{label or slug}")
-                                 + "（REMD %d 副本）" % len(tdirs)),
-                        "state": state, "ns": round(ns, 3), "total_ns": task_ns,
-                        "pct": round(100.0 * ns / task_ns, 2) if task_ns else 0.0,
-                        "speed": None, "speed_src": None, "equil": None,
-                        "eta_h": None, "eta_text": "—",
-                        "remd": True, "remd_temps": len(tdirs),
-                        "remd_replicas": int(remd_meta.get("replicas") or len(tdirs)),
-                        "remd_temperature_K": [
-                            float(os.path.basename(d)[1:].replace("p", "."))
-                            for d in tdirs],
+                        "cond": cond_label + "（REMD %d 副本 · 未开始）" % configured,
+                        "state": "pending", "ns": 0.0, "total_ns": task_ns,
+                        "pct": 0.0, "speed": None, "speed_src": None,
+                        "equil": None, "eta_h": None, "eta_text": "—",
+                        "remd": True, "remd_temps": 0,
+                        "remd_replicas": configured,
+                        "remd_prepared": 0, "remd_temperature_K": [],
                     })
                     continue
+
+                steps = [last_step(os.path.join(d, "prod.log")) or 0
+                         for d in tdirs]
+                minstep = min(steps) if steps else 0
+                all_done = all(s >= total_steps for s in steps)
+                marker = os.path.exists(os.path.join(nested, "remd.done"))
+                prod_started = any(os.path.exists(
+                    os.path.join(d, "prod.cpt")) for d in tdirs)
+                equil = None
+                if all_done or marker:
+                    state, ns = "done", task_ns
+                elif prod_started:
+                    state, ns = "running", minstep * dt_ps / 1000.0
+                else:
+                    # 逐温度 NVT/NPT 预平衡阶段：界面要显示真实进度，
+                    # 否则 16 个温度串行跑完前会一直像"卡住"。
+                    state, ns = "equilibration", 0.0
+                    equil = _remd_equil_progress(tdirs, remd_meta, dt_ps)
+                tasks.append({
+                    "rep": rep, "slug": slug, "label": label or slug,
+                    "dir": nested, "prefix": os.path.join(nested, "T*", "prod"),
+                    "ref_p": c.get("ref_p"), "kind": cc.get("kind"),
+                    "force_pN": cc.get("force_pN"),
+                    "cond": (cond_label + "（REMD %d 副本 · 已准备 %d/%d 温度）"
+                             % (configured, len(tdirs), configured)),
+                    "state": state, "ns": round(ns, 3), "total_ns": task_ns,
+                    "pct": round(100.0 * ns / task_ns, 2) if task_ns else 0.0,
+                    "speed": None, "speed_src": None, "equil": equil,
+                    "eta_h": None, "eta_text": "—",
+                    "remd": True, "remd_temps": configured,
+                    "remd_replicas": configured,
+                    "remd_prepared": len(tdirs),
+                    "remd_temperature_K": [
+                        float(os.path.basename(d)[1:].replace("p", "."))
+                        for d in tdirs],
+                })
+                continue
             # 新布局：rep<N>/<slug>/prod.*；旧布局：rep<N>/prod_<slug>.*。
             # 两者都在就优先新布局（那是当前调度器写出来的）。
             nested = mdlayout.run_dir(md, rep, slug)
