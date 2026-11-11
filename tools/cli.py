@@ -31,6 +31,7 @@ import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _CODE = os.path.dirname(_HERE)                       # 代码层根（tools/ 上一层）
+from mdplatform import hidden_subprocess_kwargs  # noqa: E402
 
 
 def _looks_like_workspace(path):
@@ -73,13 +74,13 @@ def _engine_py(root=None):
 def _run_mdruns(root, *args, timeout=None):
     argv = [_engine_py(root), os.path.join(_HERE, "mdruns.py"), "--root", root] \
         + list(args)
-    return subprocess.run(argv).returncode
+    return subprocess.run(argv, **hidden_subprocess_kwargs()).returncode
 
 
 def _run_status(root, json_out):
     argv = [_engine_py(root), os.path.join(_HERE, "mdstatus.py"),
             "--root", root] + (["--json"] if json_out else [])
-    return subprocess.run(argv).returncode
+    return subprocess.run(argv, **hidden_subprocess_kwargs()).returncode
 
 
 def cmd_daemon(root, action, json_out=False):
@@ -176,7 +177,7 @@ def cmd_env(root, action, json_out=False, yes=False, distro=""):
                 p = subprocess.run([_engine_py(root), script] + args,
                                    capture_output=True, text=True,
                                    encoding="utf-8", errors="replace",
-                                   timeout=120)
+                                   timeout=120, **hidden_subprocess_kwargs())
         except Exception as ex:
             print(json.dumps({"ok": False, "issues": [str(ex)]},
                              ensure_ascii=False) if json_out else
@@ -203,7 +204,7 @@ def cmd_env(root, action, json_out=False, yes=False, distro=""):
         if not yes:
             print("（加 --yes 才会真正安装；约 3–5 GB，10–30 分钟）")
             return 0
-        return subprocess.run(argv).returncode
+        return subprocess.run(argv, **hidden_subprocess_kwargs()).returncode
 
     print("env 的子命令只能是 list / check / install")
     return 2
@@ -265,12 +266,14 @@ def main():
                 return subprocess.run([_engine_py(root),
                                        os.path.join(_HERE, "build_system.py"),
                                        "--config", cand,
-                                       "--root", root]).returncode
+                                       "--root", root],
+                                      **hidden_subprocess_kwargs()).returncode
         raise SystemExit("工作区里找不到 config.yaml（08_gui/config.yaml 或 config.yaml）")
     if a.cmd == "report":
         return subprocess.run([_engine_py(root),
                                os.path.join(_HERE, "mdreport.py"),
-                               "--root", root]).returncode
+                               "--root", root],
+                               **hidden_subprocess_kwargs()).returncode
     if a.cmd == "import-legacy":
         import legacy_import
         if a.scan or not a.src:
@@ -285,7 +288,8 @@ def main():
     if a.cmd == "doctor":
         # doctor.py 自带 argparse（--root/--json），用干净子进程跑
         return subprocess.run([_engine_py(root), os.path.join(_HERE, "doctor.py"),
-                               "--root", root]).returncode
+                               "--root", root],
+                               **hidden_subprocess_kwargs()).returncode
     return 2
 
 

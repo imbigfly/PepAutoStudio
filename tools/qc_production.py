@@ -25,6 +25,7 @@ import gmxpick       # noqa: E402
 import mdlayout      # noqa: E402
 import stats_qc      # noqa: E402
 from qc_balance import parse_energy_menu  # noqa: E402
+from mdplatform import hidden_subprocess_kwargs  # noqa: E402
 
 
 def _env(root: str) -> dict:
@@ -38,7 +39,7 @@ def _gmx(root: str, args, stdin: str, timeout=180):
     cmd = [gmxpick.gmx_bin(root)] + list(args)
     p = subprocess.run(cmd, input=stdin, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", env=_env(root),
-                       timeout=timeout)
+                       timeout=timeout, **hidden_subprocess_kwargs())
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 

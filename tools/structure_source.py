@@ -17,6 +17,7 @@ import tempfile
 from typing import Dict, List, Optional, Tuple
 
 from scientific_models import StructureSourceRecord
+from mdplatform import hidden_subprocess_kwargs
 
 AA3 = {
     "ALA": "A", "ARG": "R", "ASN": "N", "ASP": "D", "CYS": "C", "GLN": "Q",
@@ -166,7 +167,8 @@ def _build_extended(seq: str, first: int, out: str):
         "cmd.save(%r, 'pep')\n" % (seq, first - 1, out)
     )
     p = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                       text=True, encoding="utf-8", errors="replace")
+                       text=True, encoding="utf-8", errors="replace",
+                       **hidden_subprocess_kwargs())
     if p.returncode != 0 or not os.path.exists(out):
         raise StructureSourceError(
             "PyMOL 伸展链建模失败；如果不想使用直链，请把「结构来源」改为 AlphaFold 或上传结构。\n"

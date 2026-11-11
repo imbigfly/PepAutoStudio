@@ -563,6 +563,7 @@ def run_force(sub, ca, dssp_pf, drop, stride, dt_ps, force_pn, out, log=print,
 def run_apbs(sub, ca, out, tag, n_frames=3, cluster_csv=None, log=print):
     """APBS 代表帧严格静电。工具不可用时写 status，绝不静默替代。"""
     import subprocess
+    hide = {"creationflags": 0x08000000} if os.name == "nt" else {}
     import tempfile
     status = {"available": False, "ran": False, "frames": 0,
               "reason": "", "outputs": []}
@@ -601,7 +602,8 @@ def run_apbs(sub, ca, out, tag, n_frames=3, cluster_csv=None, log=print):
             p = subprocess.run([pdb2pqr, "--ff=AMBER", "--with-ph=7.0",
                                 "--apbs-input", inp, pdb, pqr],
                                capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=300)
+                               encoding="utf-8", errors="replace", timeout=300,
+                               **hide)
             if p.returncode != 0 or not os.path.exists(pqr):
                 raise RuntimeError("pdb2pqr 失败：%s" % (p.stderr or p.stdout)[-500:])
             # 用实际 PQR 范围生成 APBS 输入
@@ -652,7 +654,7 @@ quit
 """ % (pqr, glen, glen, cent, cent, dx))
             p = subprocess.run([apbs, inp + ".apbs"], capture_output=True,
                                text=True, encoding="utf-8", errors="replace",
-                               timeout=600)
+                               timeout=600, **hide)
             if p.returncode != 0 or not os.path.exists(dx):
                 raise RuntimeError("apbs 失败：%s" % (p.stderr or p.stdout)[-600:])
             status["outputs"].append(dx)

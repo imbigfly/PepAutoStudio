@@ -36,6 +36,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
 
 from mdplatform import load_profile, physical_cores        # noqa: E402
+from mdplatform import hidden_subprocess_kwargs             # noqa: E402
 from mdplatform import gmx as gmxmod                        # noqa: E402
 from mdplatform import procman, procsig                     # noqa: E402
 import mdlayout                                             # noqa: E402
@@ -296,6 +297,7 @@ def _run_proc(argv, cwd, env, log, echo=True):
     try:
         p = subprocess.Popen(argv, cwd=cwd, env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             **hidden_subprocess_kwargs(),
                              text=True, encoding="utf-8", errors="replace",
                              bufsize=1)
     except OSError as ex:
@@ -640,7 +642,8 @@ def run_remd_group(ctx, rep, slug, log, ntomp, flags):
         # 16 副本 × 1 线程在 8 核上需要超订；OpenMPI 用 --oversubscribe。
         try:
             ver = subprocess.run([launcher, "--version"], capture_output=True,
-                                 text=True, timeout=15).stdout
+                                 text=True, timeout=15,
+                                 **hidden_subprocess_kwargs()).stdout
             if "Open MPI" in ver and len(dirs) > physical_cores():
                 launch_args.append("--oversubscribe")
         except Exception:
@@ -705,7 +708,8 @@ def ensure_system(ctx, log):
     log("--- 体系需要构建/更新，开始重建体系 ---")
     rc = subprocess.run([sys.executable, os.path.join(_HERE, "build_system.py"),
                          "--config", _config_yaml_path(ctx), "--root", ctx.root],
-                        cwd=ctx.root, env=ctx.env).returncode
+                        cwd=ctx.root, env=ctx.env,
+                        **hidden_subprocess_kwargs()).returncode
     if rc != 0:
         log("【失败】体系构建未通过（退出码 %d），已中止" % rc)
         return False
@@ -720,6 +724,7 @@ def _run_stream(argv, cwd, env, log, indent="        "):
     try:
         p = subprocess.Popen(argv, cwd=cwd, env=e, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True,
+                             **hidden_subprocess_kwargs(),
                              encoding="utf-8", errors="replace", bufsize=1)
     except Exception as ex:
         log("[auto  ] 启动失败：%s" % ex)
@@ -819,6 +824,7 @@ def _scheduler_procs(root):
     try:
         text = subprocess.run(["ps", "-Ao", "pid=,command="],
                               capture_output=True, text=True,
+                              **hidden_subprocess_kwargs(),
                               encoding="utf-8", errors="replace",
                               timeout=10).stdout
     except Exception:
@@ -1079,7 +1085,8 @@ def cmd_status(root, as_json=False, args=()):
     argv = [sys.executable, os.path.join(_HERE, "mdstatus.py"), "--root", root] + list(args)
     if as_json:
         argv.append("--json")
-    return subprocess.run(argv, cwd=root).returncode
+    return subprocess.run(argv, cwd=root,
+                          **hidden_subprocess_kwargs()).returncode
 
 
 def cmd_one(root, rep, slug):

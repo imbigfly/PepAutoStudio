@@ -14,13 +14,15 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mdplatform import hidden_subprocess_kwargs
 
 
 def _run_make_ndx(gmx, struct, out, commands, env=None):
     text = "".join(c + "\n" for c in commands) + "q\n"
     p = subprocess.run([gmx, "make_ndx", "-f", struct, "-o", out],
                        input=text, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", env=env)
+                       encoding="utf-8", errors="replace", env=env,
+                       **hidden_subprocess_kwargs())
     if p.returncode != 0 or not os.path.exists(out):
         raise RuntimeError("make_ndx 失败：%s" % ((p.stderr or p.stdout)[-1200:]))
     return p.stdout + p.stderr

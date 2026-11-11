@@ -32,6 +32,7 @@ except Exception:
 # mdconfig 的指纹永远不相等，进而每次开跑都误判"需要重建"并归档掉已有轨迹）。
 sys.path.insert(0, _HERE)                            # noqa: E402
 from signatures import system_signature, em_signature   # noqa: E402,F401
+from mdplatform import hidden_subprocess_kwargs          # noqa: E402
 import gmxpick      # noqa: E402  见 tools/gmxpick.py：绕开会误判 SIMD 目录的 bin/gmx 包装脚本
 
 
@@ -70,7 +71,8 @@ class Gmx:
     def run(self, args, cwd, stdin="", allow_fail=False, quiet=False):
         p = subprocess.run(self.cmd(*args), cwd=cwd, input=stdin,
                            capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", env=self.env)
+                           errors="replace", env=self.env,
+                           **hidden_subprocess_kwargs())
         out = (p.stdout or "") + (p.stderr or "")
         if not quiet:
             for ln in out.splitlines():

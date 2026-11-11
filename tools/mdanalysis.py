@@ -23,6 +23,7 @@ import argparse, glob, json, os, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gmxpick          # 挑对架构的 gmx，别走会误判的 bin/gmx 包装脚本
 import mdlayout         # 生产轨迹目录布局的唯一真相源（新旧布局都认）
+from mdplatform import hidden_subprocess_kwargs
 
 PROTEIN_GROUP = 1          # tpr 默认组里 1 = Protein（187 原子）——实测确认
 
@@ -175,7 +176,8 @@ def strip_protein(root, run, force=False, log=print):
            "-o", out, "-pbc", "mol", "-center"]
     p = subprocess.run(cmd, input=f"{PROTEIN_GROUP}\n{PROTEIN_GROUP}\n",
                        capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", env=env_for(root))
+                       errors="replace", env=env_for(root),
+                       **hidden_subprocess_kwargs())
     if p.returncode != 0 or not os.path.exists(out):
         log(p.stdout[-1500:])
         log(p.stderr[-1500:])
@@ -282,7 +284,8 @@ def run_analyze(root, run, pep, acfg, force=False, log=print):
     if force_pn is not None:
         cmd += ["--force-pn", str(force_pn)]
     p = subprocess.run(cmd, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", env=env_for(root))
+                       encoding="utf-8", errors="replace", env=env_for(root),
+                       **hidden_subprocess_kwargs())
     tail = [l for l in p.stdout.splitlines() if l.strip()][-16:]
     for l in tail:
         log("        " + l)

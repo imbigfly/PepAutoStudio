@@ -37,6 +37,7 @@ import time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
+from mdplatform import hidden_subprocess_kwargs
 
 # v1.x 的数据目录（v2.0 工作区同名沿用）
 DATA_DIRS = ["02_structure", "03_system", "04_md", "05_analysis",
@@ -72,7 +73,8 @@ def _wsl_candidates():
     out = []
     try:
         p = subprocess.run(["wsl", "-l", "-q"], capture_output=True,
-                           text=True, timeout=15)
+                           text=True, timeout=15,
+                           **hidden_subprocess_kwargs())
         names = [ln.strip().strip("\x00") for ln in
                  (p.stdout or "").replace("\r\n", "\n").splitlines()]
         distros = [n for n in names if n and "：" not in n and ":" not in n]
@@ -325,7 +327,7 @@ def _check_checkpoints(dst, log, timeout=90):
         try:
             p = subprocess.run([gmx, "check", "-f", cpt], capture_output=True,
                                text=True, encoding="utf-8", errors="replace",
-                               timeout=timeout)
+                               timeout=timeout, **hidden_subprocess_kwargs())
             ok = (p.returncode == 0)
             detail = ""
             if ok:

@@ -13,6 +13,7 @@
 import argparse, json, os, re, shutil, subprocess, sys, threading, time, math
 from .config_io import load, to_engine, tc_grps as _tc_grps
 from . import runtime
+from mdplatform import hidden_subprocess_kwargs
 
 
 # ------------------------------------------------------------------ 工具
@@ -115,7 +116,8 @@ class Pipeline:
         out_lines = []
         proc = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE if stdin else None,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, encoding="utf-8", errors="replace", bufsize=1)
+                                text=True, encoding="utf-8", errors="replace", bufsize=1,
+                                **hidden_subprocess_kwargs())
         if stdin:
             proc.stdin.write(stdin); proc.stdin.close()
         for raw in proc.stdout:

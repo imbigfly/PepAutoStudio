@@ -24,6 +24,9 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from mdplatform import hidden_subprocess_kwargs
 DIRS = ["03_system", "04_md", "05_analysis", "06_figures", "07_report"]
 # 归档必须连轨迹/检查点一起复制：界面“新建批次”会在归档后清空工作区，
 # 如果这里排除 *.xtc/*.cpt，就等于把用户唯一的一份原始轨迹删掉了。
@@ -80,7 +83,7 @@ def gpu_info(root):
         p = subprocess.run([exe, "--query-gpu=name,driver_version",
                             "--format=csv,noheader"], capture_output=True,
                            text=True, encoding="utf-8", errors="replace",
-                           timeout=10)
+                           timeout=10, **hidden_subprocess_kwargs())
         line = (p.stdout or "").strip().splitlines()[0] if p.stdout else ""
         if line:
             parts = [x.strip() for x in line.split(",")]
@@ -97,7 +100,8 @@ def gromacs_version(root):
         from mdplatform import gmx as gmxmod
         g = gmxmod.gmx_bin(root)
         p = subprocess.run([g, "--version"], capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=20)
+                           encoding="utf-8", errors="replace", timeout=20,
+                           **hidden_subprocess_kwargs())
         for ln in (p.stdout or "").splitlines():
             if "GROMACS version" in ln:
                 return ln.split(":", 1)[1].strip()
@@ -112,15 +116,16 @@ def git_info(root):
     try:
         commit = subprocess.run(
             ["git", "-C", root, "rev-parse", "HEAD"], capture_output=True,
-            text=True, encoding="utf-8", errors="replace", timeout=15)
+            text=True, encoding="utf-8", errors="replace", timeout=15,
+            **hidden_subprocess_kwargs())
         branch = subprocess.run(
             ["git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD"],
             capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=15)
+            errors="replace", timeout=15, **hidden_subprocess_kwargs())
         dirty = subprocess.run(
             ["git", "-C", root, "status", "--porcelain", "--untracked-files=normal"],
             capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=30)
+            errors="replace", timeout=30, **hidden_subprocess_kwargs())
         out["git_commit"] = (commit.stdout or "").strip() if commit.returncode == 0 else ""
         out["git_branch"] = (branch.stdout or "").strip() if branch.returncode == 0 else ""
         out["git_dirty"] = bool((dirty.stdout or "").strip()) if dirty.returncode == 0 else None
@@ -393,7 +398,7 @@ def _idle(root):
     try:
         p = subprocess.run(["ps", "-Ao", "command="], capture_output=True,
                            text=True, encoding="utf-8", errors="replace",
-                           timeout=10)
+                           timeout=10, **hidden_subprocess_kwargs())
         needle = os.path.join("tools", "mdruns.py")
         real_root = os.path.normcase(os.path.realpath(root))
         if any(needle in l and "dispatch" in l

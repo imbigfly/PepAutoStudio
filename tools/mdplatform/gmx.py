@@ -16,7 +16,7 @@ import platform
 import re
 import subprocess
 
-from . import LINUX, WINDOWS
+from . import LINUX, WINDOWS, hidden_subprocess_kwargs
 
 # 本机架构 -> 候选 SIMD 目录，按优先级排列
 _ORDER = {
@@ -225,7 +225,8 @@ def gmx_version(gmx, env=None, timeout=30):
     try:
         p = subprocess.run([gmx, "-version"], capture_output=True, text=True,
                            encoding="utf-8", errors="replace",
-                           env=env, timeout=timeout)
+                           env=env, timeout=timeout,
+                           **hidden_subprocess_kwargs())
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except Exception as ex:
         return 1, "运行 %s -version 失败：%s" % (gmx, ex)
@@ -262,7 +263,7 @@ def nvidia_smi():
         p = subprocess.run([exe, "--query-gpu=name,driver_version,memory.total",
                             "--format=csv,noheader"], capture_output=True,
                            text=True, encoding="utf-8", errors="replace",
-                           timeout=20)
+                           timeout=20, **hidden_subprocess_kwargs())
         out = (p.stdout or "").strip()
         if p.returncode == 0 and out:
             return True, out.splitlines()[0]
@@ -310,7 +311,7 @@ def gpu_usage(gpu_id=0):
              "--query-gpu=name,utilization.gpu,memory.used,memory.total",
              "--format=csv,noheader,nounits"],
             capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=10)
+            errors="replace", timeout=10, **hidden_subprocess_kwargs())
         out = (p.stdout or "").strip().splitlines()
         if p.returncode != 0 or not out:
             return None

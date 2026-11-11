@@ -14,6 +14,7 @@ import argparse, glob, json, os, re, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gmxpick      # 见 tools/gmxpick.py：绕开会误判 SIMD 目录的 bin/gmx 包装脚本
+from mdplatform import hidden_subprocess_kwargs
 
 PICKS = [("Temperature", "温度"), ("Pressure", "压强"), ("Density", "密度")]
 
@@ -29,7 +30,8 @@ def gmx_run(root, args, stdin="", timeout=300):
     cmd = [gmxpick.gmx_bin(root)] + list(args)
     p = subprocess.run(cmd, input=stdin, capture_output=True, text=True,
                        encoding="utf-8", errors="replace",
-                       env=env_for(root), timeout=timeout)
+                       env=env_for(root), timeout=timeout,
+                       **hidden_subprocess_kwargs())
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 

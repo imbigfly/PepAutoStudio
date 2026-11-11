@@ -7,6 +7,8 @@ import math
 import re
 import subprocess
 
+from mdplatform import hidden_subprocess_kwargs
+
 
 class RemdError(RuntimeError):
     pass
@@ -63,7 +65,8 @@ def mpi_support(gmx):
     """
     try:
         p = subprocess.run([gmx, "--version"], capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=20)
+                           encoding="utf-8", errors="replace", timeout=20,
+                           **hidden_subprocess_kwargs())
     except Exception as ex:
         return False, "无法运行 gmx --version：%s" % ex
     text = (p.stdout or "") + (p.stderr or "")
