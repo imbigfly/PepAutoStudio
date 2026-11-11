@@ -1772,7 +1772,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         label = str(self._refresh_validation().get("run.label", "") or "").strip()
         try:
-            tools = os.path.join(md_bridge.root(), "tools")
+            tools = runtime.tools_dir()
             if tools not in sys.path:
                 sys.path.insert(0, tools)
             import runstore
@@ -1807,7 +1807,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         label = str(self._refresh_validation().get("run.label", "") or "").strip()
         try:
-            tools = os.path.join(md_bridge.root(), "tools")
+            tools = runtime.tools_dir()
             if tools not in sys.path:
                 sys.path.insert(0, tools)
             import runstore

@@ -40,7 +40,7 @@ def sync_config(config_path):
         py = runtime.python_or_error()
     except RuntimeError as ex:
         return 2, str(ex)
-    return _run([py, os.path.join(r, "tools", "mdconfig.py"),
+    return _run([py, os.path.join(runtime.tools_dir(), "mdconfig.py"),
                  "--config", config_path, "--root", r])
 
 
@@ -55,7 +55,7 @@ def _cli(*args, timeout=120):
         py = runtime.python_or_error()
     except RuntimeError as ex:
         return 2, str(ex)
-    return _run([py, os.path.join(r, "tools", "cli.py"),
+    return _run([py, os.path.join(runtime.tools_dir(), "cli.py"),
                  "--root", r, *args], timeout=timeout)
 
 
@@ -82,7 +82,7 @@ def status():
         py = runtime.python_or_error()
     except RuntimeError:
         return None
-    code, out = _run([py, os.path.join(r, "tools", "mdstatus.py"),
+    code, out = _run([py, os.path.join(runtime.tools_dir(), "mdstatus.py"),
                       "--root", r, "--json"])
     if code != 0:
         return None

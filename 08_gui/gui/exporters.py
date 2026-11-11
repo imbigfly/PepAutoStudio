@@ -51,7 +51,7 @@ def gmx_exe():
     bin.SSE2，导致 "cannot execute"。
     """
     r = root()
-    tools = os.path.join(r, "tools")
+    tools = runtime.tools_dir()
     if tools not in sys.path:
         sys.path.insert(0, tools)
     import gmxpick
@@ -61,7 +61,7 @@ def gmx_exe():
 def _env_gmx():
     """_env() 基础上再来一层：把正确的 SIMD 目录插到 PATH 最前面。"""
     r = root()
-    tools = os.path.join(r, "tools")
+    tools = runtime.tools_dir()
     if tools not in sys.path:
         sys.path.insert(0, tools)
     import gmxpick
@@ -89,7 +89,7 @@ def iter_runs():
     目录布局由 tools/mdlayout.py 统一决定：新布局 04_md/rep<N>/<slug>/prod.*，
     旧的 04_md/rep<N>/prod_<slug>.* 也继续兼容。
     """
-    tools = os.path.join(root(), "tools")
+    tools = runtime.tools_dir()
     if tools not in sys.path:
         sys.path.insert(0, tools)
     import mdlayout
@@ -121,7 +121,7 @@ def _py():
 
 def analysis_command(force=False):
     """构造「运行分析」的命令行（用界面自己的解释器调 tools/mdanalysis.py）。"""
-    cmd = [_py(), os.path.join(root(), "tools", "mdanalysis.py"),
+    cmd = [_py(), os.path.join(runtime.tools_dir(), "mdanalysis.py"),
            "--root", root()]
     if force:
         cmd.append("--force")
@@ -129,10 +129,14 @@ def analysis_command(force=False):
 
 
 def build_system_command(force=False):
-    """体系构建（界面「重建体系」按钮）——走 04_md/build_system.sh，
-    内部是 tools/build_system.py，幂等：参数没变会直接跳过。"""
+    """体系构建（界面「重建体系」按钮）——v2.0 统一入口 tools/build_system.py。
+
+    v1.x 走的是 04_md/build_system.sh；安装布局下工作区里没有 04_md 脚本，
+    直接调 Python 引擎脚本，源码/安装两种布局一致。
+    """
     r = root()
-    cmd = ["bash", os.path.join(r, "04_md", "build_system.sh")]
+    cmd = [_py(), os.path.join(runtime.tools_dir(), "build_system.py"),
+           "--config", runtime.config_path(), "--root", r]
     if force:
         cmd.append("--force")
     return cmd
@@ -140,7 +144,7 @@ def build_system_command(force=False):
 
 def qc_command():
     """平衡质量检查（gmx energy 读 03_system/npt.edr）。"""
-    return [_py(), os.path.join(root(), "tools", "qc_balance.py"),
+    return [_py(), os.path.join(runtime.tools_dir(), "qc_balance.py"),
             "--root", root(), "--json"]
 
 
@@ -163,7 +167,7 @@ def demo_command():
     """生产轨迹还没跑时，用 NVT/NPT 平衡段的轨迹做一次流程演示，
     让用户在正式开跑前就能确认「轨迹 → 数据 → 图 → 报告」整条链路是通的。"""
     r = root()
-    return [_py(), os.path.join(r, "tools", "mdanalysis.py"), "--root", r,
+    return [_py(), os.path.join(runtime.tools_dir(), "mdanalysis.py"), "--root", r,
             "--trj", os.path.join(r, "03_system", "npt.xtc"),
             "--tpr", os.path.join(r, "03_system", "npt.tpr"),
             "--tag", "demo_equil", "--discard-ns", "0", "--stride", "10",

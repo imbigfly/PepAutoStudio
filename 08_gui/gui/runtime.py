@@ -189,6 +189,17 @@ def gui_dir() -> str:
     return os.path.join(install_root(), "08_gui")
 
 
+def tools_dir() -> str:
+    """代码层 tools/ 目录（引擎脚本、cli.py、mdstatus.py 等）。
+
+    源码布局 = 仓库/tools；安装布局 = 安装目录/tools（工作区里没有 tools/）。
+    界面里所有「找到某个引擎脚本」的地方都必须经这里，
+    不能拿工作区根去拼 tools/——那样安装版点「开始运行」同步参数时
+    会报 No such file: <工作区>/tools/mdconfig.py。
+    """
+    return os.path.join(install_root(), "tools")
+
+
 def config_path() -> str:
     # v2.0：config.yaml 是用户数据，跟工作区走（安装布局下安装目录只读）。
     # 源码开发布局 workspace_root()==project_root()，行为与 v1.x 一致。
@@ -301,9 +312,20 @@ def ensure_workspace() -> str:
     # 分析器脚本：代码层按需播种进工作区（mdanalysis 按 <工作区>/05_analysis/scripts 找）
     src_scripts = os.path.join(source_root(), "05_analysis", "scripts")
     dst_scripts = os.path.join(ws, "05_analysis", "scripts")
-    if os.path.isdir(src_scripts) and not os.path.isdir(dst_scripts):
+    # 注意：上面的骨架已经建了 05_analysis/scripts（空目录）。原来的判据是
+    # 「目标目录不存在才复制」，于是首启永远不播种分析脚本，跑到自动分析时
+    # 才报找不到 analyze.py。改为逐文件补齐缺失项，不覆盖用户改过的脚本。
+    if os.path.isdir(src_scripts):
         try:
-            shutil.copytree(src_scripts, dst_scripts)
+            os.makedirs(dst_scripts, exist_ok=True)
+            for name in os.listdir(src_scripts):
+                src = os.path.join(src_scripts, name)
+                dst = os.path.join(dst_scripts, name)
+                if os.path.isdir(src):
+                    if not os.path.isdir(dst):
+                        shutil.copytree(src, dst)
+                elif not os.path.exists(dst):
+                    shutil.copy2(src, dst)
         except OSError:
             pass
     for name in ("config.yaml", "presets.yaml"):

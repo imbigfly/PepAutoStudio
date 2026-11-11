@@ -976,7 +976,11 @@ def cmd_start(root, foreground=False):
                 return 1
     except Exception:
         pass
-    argv = [sys.executable, os.path.join(_HERE, "mdruns.py"), "dispatch"]
+    # --root 必须显式传给后台进程：安装布局下代码目录 != 工作区，
+    # 后台进程 main() 在缺 --root 时会回落到 _HERE/..（安装目录），
+    # 于是去读 <安装目录>/04_md/run_meta.json 并 FileNotFoundError。
+    argv = [sys.executable, os.path.join(_HERE, "mdruns.py"),
+            "--root", root, "dispatch"]
     if foreground:
         return dispatch(root, echo=True)
     keep = procman.keepawake_prefix()

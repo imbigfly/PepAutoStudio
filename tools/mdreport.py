@@ -15,9 +15,18 @@ import time
 
 
 def _add_gui_path(root):
-    gui_root = os.path.join(root, "08_gui")
-    if gui_root not in sys.path:
-        sys.path.insert(0, gui_root)
+    """把 gui 包所在目录加进 sys.path。
+
+    安装布局下工作区的 08_gui/ 只放 config.yaml，gui 包在安装目录的 08_gui；
+    优先用本文件所在的代码层（tools/..），源码布局两者相同。
+    """
+    code_gui = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "08_gui")
+    for cand in (code_gui, os.path.join(root, "08_gui")):
+        if os.path.isdir(os.path.join(cand, "gui")):
+            if cand not in sys.path:
+                sys.path.insert(0, cand)
+            return
 
 
 def _cond_text(c):

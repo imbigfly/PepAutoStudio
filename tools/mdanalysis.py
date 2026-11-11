@@ -89,9 +89,34 @@ def gmx(root):
 
 
 def mamba(root, *cmd):
+    """在项目运行时环境里执行命令。
+
+    源码布局用 micromamba run（会帮忙设好 PATH/DLL 搜索路径）。
+    安装布局（Windows 原生离线包）不带 micromamba，PATH 上也没有，
+    直接调运行时自己的 python；DLL 搜索路径由 sitecustomize 负责，
+    GMXLIB/GPU 目录由 env_for() 负责。
+    """
     from mdplatform import micromamba_bin, env_dir
-    mb = micromamba_bin(root) or "micromamba"
-    return [mb, "run", "-p", env_dir(root)] + list(cmd)
+    env = env_dir(root)
+    mb = micromamba_bin(root)
+    if mb and os.path.isfile(mb):
+        return [mb, "run", "-p", env] + list(cmd)
+    py = None
+    for cand in (os.path.join(env, "python.exe"),
+                 os.path.join(env, "Scripts", "python.exe"),
+                 os.path.join(env, "bin", "python"),
+                 os.path.join(env, "bin", "python3")):
+        if os.path.isfile(cand):
+            py = cand
+            break
+    if py is None:
+        py = sys.executable
+    head = list(cmd[:1])
+    rest = list(cmd[1:])
+    if head and str(head[0]).lower() in ("python", "python.exe",
+                                        "python3", "python3.exe"):
+        return [py] + rest
+    return list(cmd)
 
 
 def find_runs(root):

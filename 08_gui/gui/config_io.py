@@ -543,6 +543,15 @@ def validate(cfg: dict):
 
     # --- 副本交换 REMD ---
     remd_on = bool(val.get("remd.enabled", False))
+    if remd_on and sys.platform.startswith("win"):
+        # Windows 原生 GROMACS 只有 thread_mpi（微软 MS-MPI 仅 MPI 2.0，
+        # GROMACS 要求 3.0+），-multidir 必然起不来。直接在这里拦住，
+        # 避免「开始运行」后后台静默失败。
+        add("error", "remd.enabled",
+            "Windows 原生不支持 REMD：当前 GROMACS 是 thread_mpi 构建，"
+            "没有外部 MPI（微软 MS-MPI 仅 2.0，GROMACS 要求 3.0+）。"
+            "请关闭 REMD 改用多拷贝模式；确实要做 REMD 请用包内的"
+            "「REMD在WSL里运行.cmd」（WSL 里装 MPI 版 GROMACS）。")
     if remd_on:
         nrep = int(val.get("remd.replicas", 8) or 8)
         tmin = float(val.get("remd.tmin", 298.15) or 298.15)

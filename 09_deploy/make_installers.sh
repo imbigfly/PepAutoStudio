@@ -84,6 +84,14 @@ for f in ITIM2_from_AF.pdb structure_source.json; do
     fi
 done
 
+# 出图脚本（代码层）：gui.engine 按 <安装目录>/06_figures/make_figures.pml 找
+mkdir -p "$PAYLOAD/06_figures"
+for f in make_figures.pml extract_frames.sh; do
+    if [ -f "$ROOT/06_figures/$f" ]; then
+        cp "$ROOT/06_figures/$f" "$PAYLOAD/06_figures/"
+    fi
+done
+
 mkdir -p "$PAYLOAD/08_gui"
 cp -R "$ROOT/08_gui/gui" "$PAYLOAD/08_gui/gui"
 find "$PAYLOAD/08_gui/gui" -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true

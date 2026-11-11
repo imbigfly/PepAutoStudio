@@ -293,6 +293,17 @@ foreach ($f in @("ITIM2_from_AF.pdb", "structure_source.json")) {
 }
 Ok "示例结构已就位：$sampleDir"
 
+# ---- 4.7) 出图脚本（PyMOL 渲染用，代码层）----
+# gui.engine.run_figures() 按 <代码根>/06_figures/make_figures.pml 找脚本；
+# 安装包里没有这个目录时，自动出图会以「未找到出图脚本」告警跳过。
+$figDir = "$InstallDir\06_figures"
+New-Item -ItemType Directory -Force -Path $figDir | Out-Null
+foreach ($f in @("make_figures.pml", "extract_frames.sh")) {
+    $src = Join-Path $RepoDir "06_figures\$f"
+    if (Test-Path $src) { Copy-Item $src $figDir -Force }
+}
+Ok "出图脚本已就位：$figDir"
+
 # ---- 5) 快捷方式 ----
 Info "创建快捷方式（桌面 + 开始菜单）…"
 $wsh = New-Object -ComObject WScript.Shell

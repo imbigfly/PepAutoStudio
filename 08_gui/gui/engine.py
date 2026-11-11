@@ -12,6 +12,7 @@
 """
 import argparse, json, os, re, shutil, subprocess, sys, threading, time, math
 from .config_io import load, to_engine, tc_grps as _tc_grps
+from . import runtime
 
 
 # ------------------------------------------------------------------ 工具
@@ -281,12 +282,12 @@ class Pipeline:
     # ---- 4/5. 平衡 + 生产 ----
     def _tool(self, name):
         """tools/ 下脚本的绝对路径；不存在返回 None。"""
-        p = os.path.join(self.root, "tools", name)
+        p = os.path.join(runtime.tools_dir(), name)
         return p if os.path.exists(p) else None
 
     def _iter_runs(self):
         """所有生产轨迹（新旧布局都认）-> [{rep, slug, tag, dir, xtc, tpr}]"""
-        tools = os.path.join(self.root, "tools")
+        tools = runtime.tools_dir()
         if tools not in sys.path:
             sys.path.insert(0, tools)
         import mdlayout
@@ -338,11 +339,14 @@ class Pipeline:
         if p:
             return p
         if self.gmx:
-            # gmx 在 <env>/bin.<SIMD>/gmx，同一环境下的 pymol 在 <env>/bin/pymol
+            # gmx 在 <env>/bin.<SIMD>/gmx，同一环境下的 pymol：
+            # Linux/macOS 在 <env>/bin/pymol，Windows conda 包在 <env>/Scripts/pymol.exe
             env = os.path.dirname(os.path.dirname(os.path.abspath(self.gmx)))
-            cand = os.path.join(env, "bin", "pymol")
-            if os.path.exists(cand):
-                return cand
+            for rel in (("bin", "pymol"), ("bin", "pymol.exe"),
+                        ("Scripts", "pymol.exe"), ("Scripts", "pymol")):
+                cand = os.path.join(env, *rel)
+                if os.path.exists(cand):
+                    return cand
         return None
 
     def _render(self, pml, pdb, png, title, dpi):

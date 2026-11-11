@@ -6,6 +6,7 @@
 import os
 
 from . import md_bridge
+from . import runtime
 
 _ACTIVE = None          # None = 当前工作区；否则为 runs/<run_id> 的绝对路径
 
@@ -58,7 +59,7 @@ def report_dir():
 
 
 def list_batches():
-    tools = os.path.join(root(), "tools")
+    tools = runtime.tools_dir()
     import sys
     if tools not in sys.path:
         sys.path.insert(0, tools)
