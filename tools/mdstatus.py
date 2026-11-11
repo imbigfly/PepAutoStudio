@@ -784,8 +784,10 @@ def collect(root, with_speed=True):
                 minstep = min(steps) if steps else 0
                 all_done = all(s >= total_steps for s in steps)
                 marker = os.path.exists(os.path.join(nested, "remd.done"))
-                prod_started = any(os.path.exists(
-                    os.path.join(d, "prod.cpt")) for d in tdirs)
+                prod_started = any(
+                    os.path.exists(os.path.join(d, "prod.cpt")) or
+                    os.path.exists(os.path.join(d, "prod.log"))
+                    for d in tdirs)
                 equil = None
                 if all_done or marker:
                     state, ns = "done", task_ns
