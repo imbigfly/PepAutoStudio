@@ -29,6 +29,8 @@ import shutil
 import subprocess
 import sys
 
+from . import hidden_subprocess_kwargs
+
 NATIVE = "native"
 WSL = "wsl"
 AUTO = "auto"
@@ -196,7 +198,7 @@ def list_distros(timeout=20):
         return []
     try:
         p = subprocess.run([exe, "-l", "-q"], capture_output=True,
-                           timeout=timeout)
+                           timeout=timeout, **hidden_subprocess_kwargs())
     except Exception:
         return []
     text = _decode_wsl_output(p.stdout or b"") + "\n" + \
@@ -240,7 +242,7 @@ def wsl_home(distro, timeout=30):
             [exe, "-d", distro, "--", "bash", "-c",
              _dollar_escape('printf %s "$HOME"')],
             capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=timeout)
+            errors="replace", timeout=timeout, **hidden_subprocess_kwargs())
     except Exception as ex:
         raise ExecEnvError("无法连接 WSL 发行版 %s：%s" % (distro, ex))
     home = (p.stdout or "").strip()
@@ -357,7 +359,7 @@ def _run_in_wsl(distro, script, timeout=30):
         p = subprocess.run([exe, "-d", distro, "--", "bash", "-c",
                             _dollar_escape(script)],
                            capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout)
+                           errors="replace", timeout=timeout, **hidden_subprocess_kwargs())
     except Exception as ex:
         raise ExecEnvError("WSL 命令执行失败（%s）：%s" % (distro, ex))
     if p.returncode != 0:
@@ -702,7 +704,8 @@ class NativeEnvironment(object):
         argv = self.wrap_script(script_path, args)
         p = subprocess.run(
             argv, cwd=cwd, env=self._utf8_env(env), capture_output=True,
-            text=True, encoding="utf-8", errors="replace", timeout=timeout)
+            text=True, encoding="utf-8", errors="replace", timeout=timeout,
+            **hidden_subprocess_kwargs())
         if merge:
             p.stdout = p.stdout + p.stderr
         return p
@@ -753,7 +756,8 @@ class WslEnvironment(object):
             raise ExecEnvError("WSL 里没有找到 Python 引擎环境。")
         argv = self.wrap_script(script_path, args, cwd)
         p = subprocess.run(argv, env=env, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=timeout)
+                           encoding="utf-8", errors="replace", timeout=timeout,
+                           **hidden_subprocess_kwargs())
         if merge:
             p.stdout = (p.stdout or "") + (p.stderr or "")
         return p

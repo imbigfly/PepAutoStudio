@@ -18,6 +18,7 @@ import time
 import pandas as pd
 
 from . import md_bridge, paths, runtime
+from mdplatform import hidden_subprocess_kwargs
 
 
 def root():
@@ -169,7 +170,7 @@ def run_qc():
     """同步跑一次质量检查，返回 dict；失败返回 {'ok': False, 'error': ...}。"""
     p = subprocess.run(qc_command(), capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=600,
-                       env=runtime.child_env())
+                       env=runtime.child_env(), **hidden_subprocess_kwargs())
     out = (p.stdout or "").strip()
     for line in reversed(out.splitlines()):
         line = line.strip()
@@ -232,7 +233,8 @@ def _trjconv_last_frame(tpr, xtc, out_pdb, log=print):
     cmd = [gmx_exe(), "trjconv", "-s", tpr, "-f", xtc, "-o", out_pdb,
            "-pbc", "mol", "-center", "-dump", "-1"]
     p = subprocess.run(cmd, input="1\n1\n", capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", env=_env_gmx())
+                       encoding="utf-8", errors="replace", env=_env_gmx(),
+                       **hidden_subprocess_kwargs())
     if p.returncode != 0 or not os.path.exists(out_pdb):
         log((p.stdout or "")[-800:])
         log((p.stderr or "")[-800:])
@@ -273,7 +275,8 @@ def equilibrated_frame(log=print):
     cmd = [gmx_exe(), "trjconv", "-s", tpr, "-f", gro, "-o", out,
            "-pbc", "mol", "-center"]
     p = subprocess.run(cmd, input="1\n1\n", capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", env=_env_gmx())
+                       encoding="utf-8", errors="replace", env=_env_gmx(),
+                       **hidden_subprocess_kwargs())
     if p.returncode != 0 or not os.path.exists(out):
         log((p.stdout or "")[-600:])
         log((p.stderr or "")[-600:])
@@ -306,7 +309,8 @@ def render_figure(pdb, png, log=print):
         raise FileNotFoundError(f"缺少出图脚本：{pml}")
     cmd = mamba("pymol", "-cq", pml, "--", pdb, png, "")
     p = subprocess.run(cmd, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", env=_env(), timeout=600)
+                       encoding="utf-8", errors="replace", env=_env(), timeout=600,
+                       **hidden_subprocess_kwargs())
     if p.returncode != 0 or not os.path.exists(png):
         log((p.stdout or "")[-1200:])
         log((p.stderr or "")[-1200:])

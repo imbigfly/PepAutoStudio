@@ -28,7 +28,7 @@ from . import runtime
 _TOOLS = runtime.tools_dir()
 if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
-from mdplatform import execenv  # noqa: E402
+from mdplatform import execenv, hidden_subprocess_kwargs  # noqa: E402
 
 
 def root():
@@ -91,7 +91,8 @@ def _meta_environment():
 def _run(args, timeout=120, env=None):
     p = subprocess.run(args, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=timeout,
-                       env=runtime.child_env(env))
+                       env=runtime.child_env(env),
+                       **hidden_subprocess_kwargs())
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
@@ -267,7 +268,8 @@ def check_environment(cfg=None, timeout=90):
             p = subprocess.run([py, _script("envcheck.py")] + args,
                                capture_output=True, text=True,
                                encoding="utf-8", errors="replace",
-                               env=runtime.child_env(), timeout=timeout)
+                               env=runtime.child_env(), timeout=timeout,
+                               **hidden_subprocess_kwargs())
     except Exception as ex:
         return {"ok": False, "kind": effective_kind(cfg),
                 "issues": ["环境检测失败：%s" % ex], "warnings": []}

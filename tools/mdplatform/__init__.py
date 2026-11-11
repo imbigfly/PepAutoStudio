@@ -19,6 +19,24 @@ MACOS, LINUX, WINDOWS = "macos", "linux", "windows"
 SYSTEM_CN = {MACOS: "macOS", LINUX: "Linux / WSL2", WINDOWS: "Windows"}
 
 
+def hidden_subprocess_kwargs():
+    """Windows GUI 启动控制台子进程时隐藏黑窗口。
+
+    安装版的界面是 pythonw.exe（没有控制台）。此时再启动 python.exe /
+    wsl.exe / gmx.exe 这类控制台程序，Windows 会给每个子进程新建一个
+    cmd/终端窗口——状态轮询每 5 秒一次，用户就会看到"疯狂弹窗"。
+    CREATE_NO_WINDOW + STARTF_USESHOWWINDOW 让子进程完全无窗口运行。
+    其他平台返回空 dict，调用方直接 ** 展开即可。
+    """
+    if os.name != "nt":
+        return {}
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0x00000001)
+    si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+    return {"creationflags": flags, "startupinfo": si}
+
+
 # ---------------------------------------------------------------- 代码层/运行时定位
 # v2.0 起产品分「安装目录（只读：代码+runtime）」与「用户工作区（数据）」两层。
 # 源码开发布局下两层重合（都在仓库根）；安装布局下 runtime 在安装目录的
