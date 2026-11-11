@@ -78,7 +78,15 @@ if [ -n "$ISCC" ] && [ -f "$ISCC" ]; then
     else
         ISCC_W="$ISCC"; PAYLOAD_W="$PAYLOAD"; DIST_W="$DIST"; ISS_W="$HERE/pepease.iss"
     fi
-    cmd //c "\"$ISCC_W\" /DAppVersion=$VERSION /DPayloadDir=\"$PAYLOAD_W\" /O\"$DIST_W\" \"$ISS_W\""
+    # 写成 .bat 再执行：cmd //c "..." 的嵌套引号会被 bash 吃掉（实测报
+    # '\"C:\...\iscc.exe\"' 不是内部或外部命令），落盘最稳。
+    ISCC_BAT="$DIST/iscc_run.bat"
+    {
+        printf '@echo off\r\n'
+        printf '"%s" /DAppVersion=%s /DPayloadDir="%s" /O"%s" "%s"\r\n' \
+            "$ISCC_W" "$VERSION" "$PAYLOAD_W" "$DIST_W" "$ISS_W"
+    } > "$ISCC_BAT"
+    cmd //c "$(cygpath -w "$ISCC_BAT" 2>/dev/null || echo "$ISCC_BAT")"
     info "安装器：$DIST/PepEase_${VERSION}_Windows.exe"
 else
     info "未找到 Inno Setup 6（可选装后重跑获得单文件安装器）"
