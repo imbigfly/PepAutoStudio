@@ -150,11 +150,26 @@ def save_workspace(path: str) -> None:
     os.replace(tmp, _workspace_pref_path())
 
 
+def is_install_layout() -> bool:
+    """是否「安装布局」（安装目录只读：代码 + runtime；工作区另在 Documents）。
+
+    不能只看 is_frozen()：Windows 原生安装包不是 PyInstaller 冻结程序，
+    安装目录里同样有 08_gui/gui/schema.py、tools/mdconfig.py 这些标记，
+    单靠 _looks_like_root 会把安装目录误判成源码目录，于是把工作区也指向
+    安装目录——相对路径（structure.path 等）就全部落到 Program Files/LocalAppData 下，
+    首启「开始运行」直接报「结构文件不存在」。安装布局的判据是随包的
+    runtime/envs/md（或构建时写入的 BUILD_INFO.json）。
+    """
+    root = project_root()
+    return (os.path.isdir(os.path.join(root, "runtime", "envs", "md"))
+            or os.path.isfile(os.path.join(root, "BUILD_INFO.json")))
+
+
 def workspace_root() -> str:
     """用户工作区根（数据层）。
 
     解析链：PEPEASE_WORKSPACE 环境变量 > 已保存偏好（workspace.json）
-    > 源码开发布局（project_root 标记齐全 → 工作区=代码目录，与 v1.x 行为一致）
+    > 源码开发布局（project_root 标记齐全且不是安装布局 → 工作区=代码目录）
     > 默认 Documents/PepEase（安装布局首启，尚未初始化时）。
     """
     ws = os.environ.get("PEPEASE_WORKSPACE", "").strip()
@@ -163,7 +178,8 @@ def workspace_root() -> str:
     pref = _saved_workspace()
     if pref:
         return os.path.realpath(os.path.expanduser(pref))
-    if not is_frozen() and _looks_like_root(project_root()):
+    if (not is_frozen() and not is_install_layout()
+            and _looks_like_root(project_root())):
         return project_root()
     return _default_workspace()
 
@@ -309,4 +325,21 @@ def ensure_workspace() -> str:
                 f.write("version: 1\npresets: []\n")
         except OSError:
             pass
+    # 首启播种示例结构：安装包默认 config.yaml 指向 02_structure/ITIM2_from_AF.pdb，
+    # 全新工作区里没有这个文件时，「开始运行」会因「结构文件不存在」停下。
+    # 优先用随包的 sample_project/（安装布局），源码布局回退到仓库 02_structure/。
+    seed_dirs = (os.path.join(source_root(), "sample_project", "02_structure"),
+                 os.path.join(source_root(), "02_structure"))
+    for name in ("ITIM2_from_AF.pdb", "structure_source.json"):
+        dst = os.path.join(ws, "02_structure", name)
+        if os.path.exists(dst):
+            continue
+        for seed_dir in seed_dirs:
+            src = os.path.join(seed_dir, name)
+            if os.path.isfile(src):
+                try:
+                    shutil.copy2(src, dst)
+                except OSError:
+                    pass
+                break
     return ws

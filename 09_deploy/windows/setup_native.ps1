@@ -281,6 +281,18 @@ if (Test-Path "$RepoDir\09_deploy\installer\THIRD_PARTY_NOTES.md") {
 }
 Ok "代码载荷就绪"
 
+# ---- 4.6) 示例项目（首启播种到工作区）----
+# 安装包默认 config.yaml 指向 02_structure/ITIM2_from_AF.pdb。工作区首启为空，
+# 没有这个文件时「开始运行」会报「结构文件不存在」。这里随包带一份示例结构，
+# GUI 的 ensure_workspace() 会把它复制到用户工作区。
+$sampleDir = "$InstallDir\sample_project\02_structure"
+New-Item -ItemType Directory -Force -Path $sampleDir | Out-Null
+foreach ($f in @("ITIM2_from_AF.pdb", "structure_source.json")) {
+    $src = Join-Path $RepoDir "02_structure\$f"
+    if (Test-Path $src) { Copy-Item $src $sampleDir -Force }
+}
+Ok "示例结构已就位：$sampleDir"
+
 # ---- 5) 快捷方式 ----
 Info "创建快捷方式（桌面 + 开始菜单）…"
 $wsh = New-Object -ComObject WScript.Shell

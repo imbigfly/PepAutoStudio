@@ -75,6 +75,15 @@ if [ -d "$ROOT/05_analysis/scripts" ]; then
     find "$PAYLOAD/05_analysis" -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true
 fi
 
+# 示例项目：随包一份结构，首启由 ensure_workspace() 播种到用户工作区，
+# 默认 config.yaml（02_structure/ITIM2_from_AF.pdb）才能直接开跑。
+mkdir -p "$PAYLOAD/sample_project/02_structure"
+for f in ITIM2_from_AF.pdb structure_source.json; do
+    if [ -f "$ROOT/02_structure/$f" ]; then
+        cp "$ROOT/02_structure/$f" "$PAYLOAD/sample_project/02_structure/"
+    fi
+done
+
 mkdir -p "$PAYLOAD/08_gui"
 cp -R "$ROOT/08_gui/gui" "$PAYLOAD/08_gui/gui"
 find "$PAYLOAD/08_gui/gui" -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true
