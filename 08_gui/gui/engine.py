@@ -277,8 +277,12 @@ class Pipeline:
         self.log("开始能量最小化")
         self.run([self.gmx, "grompp", "-f", self.mdp("em"), "-c", "ionized.gro",
                   "-p", "topol.top", "-o", "em.tpr", "-maxwarn", "2"], cwd=d, step="em")
-        self.run([self.gmx, "mdrun", "-deffnm", "em",
-                  "-ntmpi", "1", "-ntomp", str(self.c["run"]["nthreads"])], cwd=d, step="em")
+        em_argv = [self.gmx, "mdrun", "-deffnm", "em"]
+        # MPI 构建不接受 -ntmpi（thread-MPI / 单 rank 才用）；REMD 环境会走这里。
+        if "mpi" not in os.path.basename(self.gmx).lower():
+            em_argv += ["-ntmpi", "1"]
+        em_argv += ["-ntomp", str(self.c["run"]["nthreads"])]
+        self.run(em_argv, cwd=d, step="em")
         self.log("能量最小化完成")
 
     # ---- 4/5. 平衡 + 生产 ----

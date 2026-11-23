@@ -229,7 +229,9 @@ class Profile(object):
         唯一的硬约束：一块 GPU 只能喂饱一条轨迹，所以有 GPU 时并发默认压到 1，
         除非用户在 runtime.parallel 里明确要求更多。
         """
-        cores = physical_cores()
+        # 受限登录会话（cgroup cpuset）可能只有 2 个 CPU：物理核数要按
+        # sched_getaffinity 的可用 CPU 封顶，否则 -ntomp 32 会严重过度订阅。
+        cores = max(1, min(physical_cores(), logical_cores()))
         gpu = bool(has_gpu) and not self.forbid_gpu
         if self.parallel > 0:
             par = self.parallel

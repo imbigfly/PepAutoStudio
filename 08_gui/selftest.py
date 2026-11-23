@@ -208,6 +208,9 @@ def main():
     env = _env_with_gmx(ROOT)
     gmx_exe = _gmx_bin(ROOT, required=False) or "gmx"
     pymol_exe = os.path.join(_env_dir(ROOT), "Scripts", "pymol.exe")
+    if not os.path.exists(pymol_exe):
+        # 非 Windows 的 conda 环境把 PyMOL 入口放在 bin/ 下
+        pymol_exe = os.path.join(_env_dir(ROOT), "bin", "pymol")
     for name, exe, extra in [("gmx", gmx_exe, ["--version"]),
                              ("pymol", pymol_exe, ["-cq", "-d", "print('ok')"])]:
         try:
@@ -1039,11 +1042,15 @@ def main():
             got, style = mdconfig_mod._choose_system_sig(eng, td, "wsl")
             check("体系指纹：沿用现有本机写法", got == native and style == "native",
                   "%s/%s" % (got, style))
-            with open(os.path.join(td, "03_system", ".system_sig"), "w") as f:
-                f.write(wsl_sig)
-            got, style = mdconfig_mod._choose_system_sig(eng, td, "native")
-            check("体系指纹：沿用现有 WSL 写法", got == wsl_sig and style == "wsl",
-                  "%s/%s" % (got, style))
+            if wsl_sig == native:
+                # 原生 Linux 上两种路径写法归一化后相同，WSL 用例无从区分
+                print("  [SKIP] 体系指纹：原生 Linux 上 WSL/本机签名相同")
+            else:
+                with open(os.path.join(td, "03_system", ".system_sig"), "w") as f:
+                    f.write(wsl_sig)
+                got, style = mdconfig_mod._choose_system_sig(eng, td, "native")
+                check("体系指纹：沿用现有 WSL 写法", got == wsl_sig and style == "wsl",
+                      "%s/%s" % (got, style))
         finally:
             shutil.rmtree(td, ignore_errors=True)
     except Exception as ex:

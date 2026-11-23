@@ -254,7 +254,7 @@ elif [ "$PLATFORM" = "linux-64" ] || [ "$PLATFORM" = "linux-aarch64" ]; then
     "$MAMBA" create -y -p "$ENV_PREFIX" -c "$CHANNEL" \
       python=3.11 \
       "gromacs=2026.3=nompi_cuda_*" mdanalysis mdtraj dssp pymol-open-source openpyxl pdb2pqr \
-      matplotlib numpy scipy pandas seaborn \
+      matplotlib numpy scipy pandas seaborn psutil \
       pyqt=5 pyyaml
   }
   if ! create_env; then
@@ -269,7 +269,7 @@ else
   "$MAMBA" create -y -p "$ENV_PREFIX" -c "$CHANNEL" \
     python=3.11 \
     gromacs mdanalysis mdtraj dssp pymol-open-source openpyxl pdb2pqr \
-    matplotlib numpy scipy pandas seaborn \
+    matplotlib numpy scipy pandas seaborn psutil \
     pyqt=5 pyyaml
 fi
 
@@ -280,9 +280,14 @@ echo "✓ 环境创建完成"
 # 自带在 site-packages 里，避免与 conda 的 Qt5（pyqt，供 pymol 使用）在
 # $PREFIX/plugins 下同名插件互相覆盖。失败不阻止部署，verify.sh 会报出。
 echo "· 安装 PySide6（GUI 绑定，pip）…"
-if ! "$ENV_PREFIX/bin/python" -m pip install --no-input "PySide6>=6.6"; then
-  echo "  ! PySide6 安装失败：图形界面将无法启动。可重跑本脚本或手动安装：" >&2
-  echo "    $ENV_PREFIX/bin/python -m pip install PySide6" >&2
+if ! "$ENV_PREFIX/bin/python" -m pip install --no-input \
+      -i https://pypi.tuna.tsinghua.edu.cn/simple \
+      --trusted-host pypi.tuna.tsinghua.edu.cn "PySide6>=6.6"; then
+  echo "  ! 清华 PyPI 失败，回退官方源…" >&2
+  if ! "$ENV_PREFIX/bin/python" -m pip install --no-input "PySide6>=6.6"; then
+    echo "  ! PySide6 安装失败：图形界面将无法启动。可重跑本脚本或手动安装：" >&2
+    echo "    $ENV_PREFIX/bin/python -m pip install PySide6" >&2
+  fi
 fi
 
 # v1.1 可选依赖：openpyxl 已随主环境安装；这里补齐 APBS 独立环境（Linux）

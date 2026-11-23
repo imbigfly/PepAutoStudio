@@ -35,7 +35,7 @@ import time
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
 
-from mdplatform import load_profile, physical_cores        # noqa: E402
+from mdplatform import load_profile, physical_cores, logical_cores  # noqa: E402
 from mdplatform import hidden_subprocess_kwargs             # noqa: E402
 from mdplatform import gmx as gmxmod                        # noqa: E402
 from mdplatform import procman, procsig                     # noqa: E402
@@ -644,7 +644,9 @@ def run_remd_group(ctx, rep, slug, log, ntomp, flags):
             ver = subprocess.run([launcher, "--version"], capture_output=True,
                                  text=True, timeout=15,
                                  **hidden_subprocess_kwargs()).stdout
-            if "Open MPI" in ver and len(dirs) > physical_cores():
+            # 受限登录会话的 cpuset 可能只有 2 个 CPU；槽位数应按可用 CPU
+            # （sched_getaffinity）判断，而不是 /proc/cpuinfo 的物理核数。
+            if "Open MPI" in ver and len(dirs) > logical_cores():
                 launch_args.append("--oversubscribe")
         except Exception:
             pass

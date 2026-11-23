@@ -598,7 +598,11 @@ def run_apbs(sub, ca, out, tag, n_frames=3, cluster_csv=None, log=print):
             sub[int(fr)].save_pdb(pdb)
             pqr = os.path.join(tmp, "frame%d.pqr" % k)
             inp = os.path.join(tmp, "frame%d.in" % k)
-            dx = os.path.join(os.path.dirname(out), "%s_apbs_frame%d.dx" % (tag, k + 1))
+            # APBS 的 "write pot dx <prefix>" 会自行追加 .dx；这里传不带扩展名的
+            # 前缀，避免产出 .dx.dx 导致后面 os.path.exists(dx) 误判失败。
+            dx_base = os.path.join(os.path.dirname(out),
+                                   "%s_apbs_frame%d" % (tag, k + 1))
+            dx = dx_base + ".dx"
             p = subprocess.run([pdb2pqr, "--ff=AMBER", "--with-ph=7.0",
                                 "--apbs-input", inp, pdb, pqr],
                                capture_output=True, text=True,
@@ -651,7 +655,7 @@ elec
     write pot dx %s
 end
 quit
-""" % (pqr, glen, glen, cent, cent, dx))
+""" % (pqr, glen, glen, cent, cent, dx_base))
             p = subprocess.run([apbs, inp + ".apbs"], capture_output=True,
                                text=True, encoding="utf-8", errors="replace",
                                timeout=600, **hide)
