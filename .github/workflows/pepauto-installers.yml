@@ -3,7 +3,7 @@
 #
 # 三个 runner 并行：conda-pack 组装自包含 runtime → 平台安装器
 #   Linux   ubuntu-22.04      → PepEase_<版本>_linux_x86_64.tar.gz
-#   macOS   macos-14 (arm64)  → 肽省心_<版本>_macOS.dmg
+#   macOS   macos-15 (arm64)  → 肽省心_<版本>_macOS.dmg
 #   Windows windows-2022      → PepEase_<版本>_Windows.exe（Inno Setup）
 #                               找不到 ISCC 时退化为 portable zip
 #
@@ -55,9 +55,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p 01_setup/bin
-          curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest \
-            | tar -xj -C "$RUNNER_TEMP" bin/micromamba
-          install -m 755 "$RUNNER_TEMP/bin/micromamba" 01_setup/bin/micromamba
+          # 单文件静态二进制，避免在 runner 上解 bz2（Windows 上实测会拿到坏包）
+          curl -fLs https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-linux-64 \
+            -o 01_setup/bin/micromamba
+          chmod +x 01_setup/bin/micromamba
           01_setup/bin/micromamba create -y -p 01_setup/envs/md -c conda-forge \
             python=3.11 gromacs mdanalysis mdtraj dssp \
             matplotlib numpy scipy pandas pyyaml openpyxl
@@ -85,7 +86,7 @@ jobs:
 
   macos:
     if: ${{ inputs.target == 'all' || inputs.target == 'macos' }}
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 120
     env:
       MAMBA_ROOT_PREFIX: ${{ github.workspace }}/.mamba
@@ -96,9 +97,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p 01_setup/bin
-          curl -Ls https://micro.mamba.pm/api/micromamba/osx-arm64/latest \
-            | tar -xj -C "$RUNNER_TEMP" bin/micromamba
-          install -m 755 "$RUNNER_TEMP/bin/micromamba" 01_setup/bin/micromamba
+          curl -fLs https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-osx-arm64 \
+            -o 01_setup/bin/micromamba
+          chmod +x 01_setup/bin/micromamba
           01_setup/bin/micromamba create -y -p 01_setup/envs/md -c conda-forge \
             python=3.11 gromacs mdanalysis mdtraj dssp \
             matplotlib numpy scipy pandas pyyaml openpyxl
@@ -145,14 +146,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p 01_setup/bin
-          TMPD="$(mktemp -d)"
-          curl -Ls https://micro.mamba.pm/api/micromamba/win-64/latest -o "$TMPD/mm.tar.bz2"
-          # Git Bash 的 GNU tar 未必带 bzip2，失败时退回 Python 的 tarfile
-          if ! tar -xjf "$TMPD/mm.tar.bz2" -C "$TMPD" 2>/dev/null; then
-            python -c "import tarfile,sys; tarfile.open(sys.argv[1],'r:bz2').extractall(sys.argv[2])" \
-              "$TMPD/mm.tar.bz2" "$TMPD"
-          fi
-          cp "$TMPD/Library/bin/micromamba.exe" 01_setup/bin/
+          curl -fLs https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-win-64.exe \
+            -o 01_setup/bin/micromamba.exe
           # conda-forge 无 win-64 的 gromacs：Windows 运行时只装 Python 栈，
           # gmx.exe 由 gromacs-win-build 流水线单独编译后注入。
           01_setup/bin/micromamba.exe create -y -p 01_setup/envs/md -c conda-forge \

@@ -7,7 +7,7 @@ set -euo pipefail
 PAYLOAD="$(cd "$1" && pwd -P)"
 VERSION="$2"
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
-BUILD="$(cd "$HERE/.." && pwd -P)"
+BUILD="$(cd "$HERE/../.." && pwd -P)/build/installer"
 DIST="$BUILD/dist"
 ARCH="$(uname -m)"
 mkdir -p "$DIST"
