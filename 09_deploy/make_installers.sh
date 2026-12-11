@@ -14,6 +14,8 @@
 #     --skip-runtime  复用 build/installer/payload 里已有的 runtime（调试代码层）
 # =====================================================================
 set -euo pipefail
+# 内嵌 Python 会 print 中文；Windows 控制台/管道默认 cp1252，必须强制 UTF-8
+export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 ROOT="$(cd "$HERE/.." && pwd -P)"
 BUILD="$ROOT/build/installer"
