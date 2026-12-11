@@ -3,7 +3,7 @@
 #
 # 三个 runner 并行：conda-pack 组装自包含 runtime → 平台安装器
 #   Linux   ubuntu-22.04      → PepEase_<版本>_linux_x86_64.tar.gz
-#   macOS   macos-15 (arm64)  → 肽省心_<版本>_macOS.dmg
+#   macOS   macos-15 / macos-15-intel → 肽省心_<版本>_macOS_{arm64,x86_64}.dmg
 #   Windows windows-2022      → PepEase_<版本>_Windows.exe（Inno Setup）
 #                               找不到 ISCC 时退化为 portable zip
 #
@@ -91,18 +91,28 @@ jobs:
 
   macos:
     if: ${{ inputs.target == 'all' || inputs.target == 'macos' }}
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            micromamba: micromamba-osx-arm64
+          - arch: x86_64
+            runner: macos-15-intel
+            micromamba: micromamba-osx-64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     env:
       MAMBA_ROOT_PREFIX: ${{ github.workspace }}/.mamba
     steps:
       - uses: actions/checkout@v4
 
-      - name: 准备 micromamba 与运行时环境
+      - name: 准备 micromamba 与运行时环境（${{ matrix.arch }}）
         run: |
           set -euo pipefail
           mkdir -p 01_setup/bin
-          curl -fLs https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-osx-arm64 \
+          curl -fLs "https://github.com/mamba-org/micromamba-releases/releases/latest/download/${{ matrix.micromamba }}" \
             -o 01_setup/bin/micromamba
           chmod +x 01_setup/bin/micromamba
           01_setup/bin/micromamba create -y -p 01_setup/envs/md -c conda-forge \
@@ -110,25 +120,37 @@ jobs:
             matplotlib numpy scipy pandas pyyaml openpyxl
           01_setup/envs/md/bin/python -m pip install -q pyside6 psutil conda-pack
 
-      - name: 打包 macOS 安装器（PepEase.app + DMG）
+      - name: 打包 macOS 安装器（PepEase.app + DMG，${{ matrix.arch }}）
         run: bash 09_deploy/make_installers.sh
 
-      - name: 汇总产物（文件名转 ASCII，避免 artifact 上传乱码）
+      - name: 汇总产物（文件名转 ASCII 并标注架构）
         run: |
           set -euo pipefail
+          ARCH="${{ matrix.arch }}"
           mkdir -p upload
           found=0
           for f in build/installer/dist/*_macOS.dmg; do
             [ -f "$f" ] || continue
-            cp "$f" "upload/$(basename "$f" | sed 's/肽省心/PepEase/')"
+            name="$(basename "$f" | sed 's/肽省心/PepEase/; s/\.dmg$/_'"$ARCH"'.dmg/')"
+            cp "$f" "upload/$name"
             found=1
           done
           [ "$found" = 1 ] || { echo "未生成 DMG"; exit 1; }
           ls -lh upload
 
+      - name: 校验架构
+        run: |
+          set -euo pipefail
+          APP="build/installer/PepEase.app/Contents/Resources/product/runtime/envs/md/bin/python"
+          file "$APP"
+          case "${{ matrix.arch }}" in
+            arm64)  file "$APP" | grep -q "arm64" ;;
+            x86_64) file "$APP" | grep -q "x86_64" ;;
+          esac
+
       - uses: actions/upload-artifact@v4
         with:
-          name: pepauto-installer-macos
+          name: pepauto-installer-macos-${{ matrix.arch }}
           path: upload/
           if-no-files-found: error
           retention-days: 14
@@ -205,10 +227,10 @@ jobs:
           set -euo pipefail
           mkdir -p tmp release-assets
           gh run download "$GITHUB_RUN_ID" -n pepauto-installer-linux   -D tmp/linux
-          gh run download "$GITHUB_RUN_ID" -n pepauto-installer-macos   -D tmp/macos
+          gh run download "$GITHUB_RUN_ID" -p 'pepauto-installer-macos-*' -D tmp/macos
           gh run download "$GITHUB_RUN_ID" -n pepauto-installer-windows -D tmp/windows
           cp tmp/linux/*.tar.gz release-assets/
-          cp tmp/macos/*.dmg    release-assets/
+          cp tmp/macos/*/*.dmg  release-assets/
           cp tmp/windows/*.exe  release-assets/
           ls -lh release-assets
 
@@ -230,12 +252,14 @@ jobs:
 
           | 平台 | 文件 |
           | --- | --- |
-          | macOS (arm64) | PepEase_${VERSION}_macOS.dmg |
+          | macOS (Apple 芯片 / arm64) | PepEase_${VERSION}_macOS_arm64.dmg |
+          | macOS (Intel / x86_64) | PepEase_${VERSION}_macOS_x86_64.dmg |
           | Linux (x86_64) | PepEase_${VERSION}_linux_x86_64.tar.gz |
           | Windows | PepEase_${VERSION}_Windows.exe |
 
           说明：
-          - macOS 首次打开若提示未知开发者：右键 → 打开；DMG 为 arm64 构建。
+          - 两种 Mac 请下载对应架构的 DMG（m 系列芯片 = arm64，Intel = x86_64）。
+          - macOS 首次打开若提示未知开发者：右键 → 打开。
           - Windows 包不含 gmx.exe（conda-forge 无 win-64 GROMACS），GUI 与运行时完整；
             需要原生 MD 时可配合 WSL，或注入 gromacs-win-build 的 CUDA 构建。
           - 用户工作区在 ~/Documents/PepEase，升级/卸载不丢数据。
