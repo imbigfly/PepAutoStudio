@@ -27,6 +27,11 @@ on:
         default: "all"
         type: choice
         options: ["all", "linux", "macos", "windows"]
+      publish_release:
+        description: "构建完成后发布到 GitHub Release（tag = v<版本>，已存在则更新资产）"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -180,3 +185,66 @@ jobs:
           path: upload/
           if-no-files-found: error
           retention-days: 14
+
+  # 三平台全部构建成功后发布 Release；只构建单个平台（target != all）时自动跳过。
+  release:
+    needs: [linux, macos, windows]
+    if: ${{ inputs.publish_release }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    permissions:
+      contents: write     # 建 tag / 发布 Release / 上传资产
+      actions: read       # 下载本次运行的 artifact
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载三平台安装包
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p tmp release-assets
+          gh run download "$GITHUB_RUN_ID" -n pepauto-installer-linux   -D tmp/linux
+          gh run download "$GITHUB_RUN_ID" -n pepauto-installer-macos   -D tmp/macos
+          gh run download "$GITHUB_RUN_ID" -n pepauto-installer-windows -D tmp/windows
+          cp tmp/linux/*.tar.gz release-assets/
+          cp tmp/macos/*.dmg    release-assets/
+          cp tmp/windows/*.exe  release-assets/
+          ls -lh release-assets
+
+      - name: 发布 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 - <<'PY'
+          import re
+          src = open("08_gui/gui/__init__.py", encoding="utf-8").read()
+          print(re.search(r'__version__\s*=\s*"([^"]+)"', src).group(1))
+          PY
+          )"
+          TAG="v$VERSION"
+          NOTES="$(mktemp)"
+          cat > "$NOTES" <<EOF
+          肽省心 / PepEase $VERSION 三平台离线安装包。
+
+          | 平台 | 文件 |
+          | --- | --- |
+          | macOS (arm64) | PepEase_${VERSION}_macOS.dmg |
+          | Linux (x86_64) | PepEase_${VERSION}_linux_x86_64.tar.gz |
+          | Windows | PepEase_${VERSION}_Windows.exe |
+
+          说明：
+          - macOS 首次打开若提示未知开发者：右键 → 打开；DMG 为 arm64 构建。
+          - Windows 包不含 gmx.exe（conda-forge 无 win-64 GROMACS），GUI 与运行时完整；
+            需要原生 MD 时可配合 WSL，或注入 gromacs-win-build 的 CUDA 构建。
+          - 用户工作区在 ~/Documents/PepEase，升级/卸载不丢数据。
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "肽省心 / PepEase $VERSION" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" --title "肽省心 / PepEase $VERSION" --notes-file "$NOTES"
+          fi
+          gh release upload "$TAG" release-assets/* --clobber
+          gh release view "$TAG" --json tagName,assets \
+            --jq '"Release \(.tagName): " + ([.assets[].name] | join(", "))'
