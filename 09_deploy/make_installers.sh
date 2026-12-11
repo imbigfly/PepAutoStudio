@@ -52,11 +52,18 @@ else
     "$ROOT/01_setup/bin/micromamba" run -p "$ROOT/01_setup/envs/md" \
         python -m pip install -q conda-pack 2>/dev/null || \
         "$PY" -m pip install -q conda-pack
-    "$ROOT/01_setup/bin/micromamba" run -p "$ROOT/01_setup/envs/md" \
-        conda-pack -p "$ROOT/01_setup/envs/md" \
-        -o "$BUILD/runtime.tar.gz" --n-threads -1 >/dev/null \
-        || "$PY" -m conda-pack -p "$ROOT/01_setup/envs/md" \
-             -o "$BUILD/runtime.tar.gz" --n-threads -1 >/dev/null
+    # 优先用环境内的 conda-pack 可执行文件（Windows 是 Scripts\conda-pack.exe）；
+    # `python -m conda-pack` 不是合法模块名，不能当兜底。
+    PACK="$ROOT/01_setup/envs/md/bin/conda-pack"
+    [ -x "$PACK" ] || PACK="$ROOT/01_setup/envs/md/Scripts/conda-pack.exe"
+    if [ -x "$PACK" ]; then
+        "$PACK" -p "$ROOT/01_setup/envs/md" \
+            -o "$BUILD/runtime.tar.gz" --n-threads -1 >/dev/null
+    else
+        "$ROOT/01_setup/bin/micromamba" run -p "$ROOT/01_setup/envs/md" \
+            conda-pack -p "$ROOT/01_setup/envs/md" \
+            -o "$BUILD/runtime.tar.gz" --n-threads -1 >/dev/null
+    fi
     info "解包 runtime → payload/runtime/envs/md …"
     tar -xzf "$BUILD/runtime.tar.gz" -C "$PAYLOAD/runtime/envs/md"
     rm -f "$BUILD/runtime.tar.gz"
