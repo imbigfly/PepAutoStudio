@@ -1,0 +1,187 @@
+# =====================================================================
+# 肽省心 / PepEase v2.0 多平台安装器构建流水线
+#
+# 三个 runner 并行：conda-pack 组装自包含 runtime → 平台安装器
+#   Linux   ubuntu-22.04      → PepEase_<版本>_linux_x86_64.tar.gz
+#   macOS   macos-14 (arm64)  → 肽省心_<版本>_macOS.dmg
+#   Windows windows-2022      → PepEase_<版本>_Windows.exe（Inno Setup）
+#                               找不到 ISCC 时退化为 portable zip
+#
+# 触发：Actions 页面 Run workflow，`target` 可只构建某一个平台。
+# 复用仓库里同一套脚本（09_deploy/make_installers.sh），CI 只负责
+# 准备 micromamba 环境，不另写一套打包逻辑，避免与本地产物分叉。
+#
+# 注意：conda-forge 没有 win-64 的 GROMACS 构建，Windows runtime 不含
+# gmx.exe；Windows 原生 CUDA GROMACS 由 gromacs-win-build 流水线单独
+# 编译，需要完整的 Windows MD 安装包时把该产物注入
+# envs/md/bin.CUDA_<SIMD>/ 后再打包（见该工作流说明）。
+# =====================================================================
+name: pepauto-installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "要构建的平台"
+        required: true
+        default: "all"
+        type: choice
+        options: ["all", "linux", "macos", "windows"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pepauto-installers
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    if: ${{ inputs.target == 'all' || inputs.target == 'linux' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      MAMBA_ROOT_PREFIX: ${{ github.workspace }}/.mamba
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 系统依赖（PySide6 运行时库）
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgl1 libegl1 libxkbcommon0 libdbus-1-3
+
+      - name: 准备 micromamba 与运行时环境
+        run: |
+          set -euo pipefail
+          mkdir -p 01_setup/bin
+          curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest \
+            | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+          install -m 755 "$RUNNER_TEMP/bin/micromamba" 01_setup/bin/micromamba
+          01_setup/bin/micromamba create -y -p 01_setup/envs/md -c conda-forge \
+            python=3.11 gromacs mdanalysis mdtraj dssp \
+            matplotlib numpy scipy pandas pyyaml openpyxl
+          01_setup/envs/md/bin/python -m pip install -q pyside6 psutil conda-pack
+
+      - name: 打包 Linux 安装器
+        run: bash 09_deploy/make_installers.sh
+
+      - name: 汇总产物
+        run: |
+          set -euo pipefail
+          mkdir -p upload
+          cp build/installer/dist/PepEase_*_linux_*.tar.gz upload/
+          if [ -f build/installer/dist/安装说明_Linux.txt ]; then
+            cp build/installer/dist/安装说明_Linux.txt upload/INSTALL_zh.txt
+          fi
+          ls -lh upload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pepauto-installer-linux
+          path: upload/
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    if: ${{ inputs.target == 'all' || inputs.target == 'macos' }}
+    runs-on: macos-14
+    timeout-minutes: 120
+    env:
+      MAMBA_ROOT_PREFIX: ${{ github.workspace }}/.mamba
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 准备 micromamba 与运行时环境
+        run: |
+          set -euo pipefail
+          mkdir -p 01_setup/bin
+          curl -Ls https://micro.mamba.pm/api/micromamba/osx-arm64/latest \
+            | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+          install -m 755 "$RUNNER_TEMP/bin/micromamba" 01_setup/bin/micromamba
+          01_setup/bin/micromamba create -y -p 01_setup/envs/md -c conda-forge \
+            python=3.11 gromacs mdanalysis mdtraj dssp \
+            matplotlib numpy scipy pandas pyyaml openpyxl
+          01_setup/envs/md/bin/python -m pip install -q pyside6 psutil conda-pack
+
+      - name: 打包 macOS 安装器（PepEase.app + DMG）
+        run: bash 09_deploy/make_installers.sh
+
+      - name: 汇总产物（文件名转 ASCII，避免 artifact 上传乱码）
+        run: |
+          set -euo pipefail
+          mkdir -p upload
+          found=0
+          for f in build/installer/dist/*_macOS.dmg; do
+            [ -f "$f" ] || continue
+            cp "$f" "upload/$(basename "$f" | sed 's/肽省心/PepEase/')"
+            found=1
+          done
+          [ "$found" = 1 ] || { echo "未生成 DMG"; exit 1; }
+          ls -lh upload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pepauto-installer-macos
+          path: upload/
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    if: ${{ inputs.target == 'all' || inputs.target == 'windows' }}
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      MAMBA_ROOT_PREFIX: ${{ github.workspace }}/.mamba
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Inno Setup 6（单文件安装器）
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: 准备 micromamba 与运行时环境
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p 01_setup/bin
+          TMPD="$(mktemp -d)"
+          curl -Ls https://micro.mamba.pm/api/micromamba/win-64/latest -o "$TMPD/mm.tar.bz2"
+          # Git Bash 的 GNU tar 未必带 bzip2，失败时退回 Python 的 tarfile
+          if ! tar -xjf "$TMPD/mm.tar.bz2" -C "$TMPD" 2>/dev/null; then
+            python -c "import tarfile,sys; tarfile.open(sys.argv[1],'r:bz2').extractall(sys.argv[2])" \
+              "$TMPD/mm.tar.bz2" "$TMPD"
+          fi
+          cp "$TMPD/Library/bin/micromamba.exe" 01_setup/bin/
+          # conda-forge 无 win-64 的 gromacs：Windows 运行时只装 Python 栈，
+          # gmx.exe 由 gromacs-win-build 流水线单独编译后注入。
+          01_setup/bin/micromamba.exe create -y -p 01_setup/envs/md -c conda-forge \
+            python=3.11 mdanalysis mdtraj dssp \
+            matplotlib numpy scipy pandas pyyaml openpyxl
+          01_setup/envs/md/python.exe -m pip install -q pyside6 psutil conda-pack
+
+      - name: 打包 Windows 安装器
+        shell: bash
+        run: bash 09_deploy/make_installers.sh
+
+      - name: 汇总产物
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p upload
+          found=0
+          for f in build/installer/dist/PepEase_*_Windows*.exe \
+                   build/installer/dist/PepEase_*_Windows*.zip; do
+            [ -f "$f" ] || continue
+            cp "$f" upload/
+            found=1
+          done
+          [ "$found" = 1 ] || { echo "未生成 Windows 安装器"; exit 1; }
+          ls -lh upload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pepauto-installer-windows
+          path: upload/
+          if-no-files-found: error
+          retention-days: 14
