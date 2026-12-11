@@ -42,6 +42,7 @@ _upgrade_backup_*/
 03_system/_legacy_from_manual_build/
 05_analysis/data/_archive_*/
 08_gui/ui_settings.json
+08_gui/presets.yaml
 08_gui/_test_run_done/
 08_gui/_backup/
 08_gui/build/*
