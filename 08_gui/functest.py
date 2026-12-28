@@ -246,11 +246,12 @@ def main():
         d.setParent(None)
         d.close()
         d.deleteLater()
+        from gui import build_stamp
         ok = (labels["AboutName"] == APP_NAME
               and labels["AboutSlogan"] == APP_SLOGAN
-              and labels["AboutVer"] == "v" + __version__)
+              and labels["AboutVer"] == build_stamp.version_label())
         return (ok, " / ".join(labels.values()))
-    check("「关于」菜单弹窗含系统名、标语与版本号", about_ok)
+    check("「关于」菜单弹窗含系统名、标语、版本号与打包时间", about_ok)
 
     def glossary_ok():
         acts = [a.text() for a in win.about_menu.actions() if a.text()]

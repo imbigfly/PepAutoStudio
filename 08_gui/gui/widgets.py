@@ -2,7 +2,7 @@
 """可复用控件：ⓘ 提示图标、参数行、卡片、可增删表格、校验面板"""
 from .qt_compat import QtCore, QtGui, QtWidgets
 from .qt_compat import Qt
-from . import schema, APP_NAME, APP_CATEGORY, APP_SLOGAN, __version__
+from . import schema, APP_NAME, APP_CATEGORY, APP_SLOGAN, build_stamp
 from .theme import LEVEL_COLOR, scaled_px, scaled_qss, scaled_row_px
 from .titlefix import safe_title
 
@@ -201,7 +201,7 @@ class InfoDialog(QtWidgets.QDialog):
 
 
 class AboutDialog(QtWidgets.QDialog):
-    """「关于」弹窗：系统名称、标语、版本号。"""
+    """「关于」弹窗：系统名称、标语、版本号与打包时间。"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -257,7 +257,7 @@ class AboutDialog(QtWidgets.QDialog):
         meta = QtWidgets.QHBoxLayout()
         key = QtWidgets.QLabel("版本号")
         key.setObjectName("AboutKey")
-        ver = QtWidgets.QLabel("v" + __version__)
+        ver = QtWidgets.QLabel(build_stamp.version_label())
         ver.setObjectName("AboutVer")
         ver.setTextInteractionFlags(Qt.TextSelectableByMouse)
         meta.addWidget(key)
