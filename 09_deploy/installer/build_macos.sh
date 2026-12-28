@@ -15,11 +15,17 @@ mkdir -p "$DIST"
 
 info() { printf '\033[36m[macOS]\033[0m %s\n' "$*"; }
 
+# APFS 克隆复制：共享数据块，几乎不占额外磁盘。GitHub runner 空间有限，
+# 3.6GB 的 runtime 若按普通方式复制三份（payload/app/stage）会撑爆磁盘。
+copy_tree() {
+    cp -cR "$1/." "$2/" 2>/dev/null || cp -R "$1/." "$2/"
+}
+
 # ---- 骨架 ----
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 mkdir -p "$APP/Contents/Resources/product"
-cp -R "$PAYLOAD/." "$APP/Contents/Resources/product/"
+copy_tree "$PAYLOAD" "$APP/Contents/Resources/product"
 
 # ---- 图标 ----
 ICON_SRC="$(cd "$HERE/../.." && pwd -P)/08_gui/build/icon/AppIcon.icns"
@@ -95,14 +101,40 @@ fi
 if [ "$MAKE_DMG" = 1 ]; then
     info "打 DMG（约 1-3 分钟）…"
     STAGE="$BUILD/dmg_stage"
-    rm -rf "$STAGE" "$DIST/肽省心_${VERSION}_macOS.dmg"
+    DMG="$DIST/肽省心_${VERSION}_macOS.dmg"
+    # 先写 ASCII 临时路径，成功后再改名，避免中文路径与残留文件干扰
+    TMP_DMG="$BUILD/PepEase_${VERSION}_macOS.tmp.dmg"
+    LOG="$(mktemp "${TMPDIR:-/tmp}/pepease-hdiutil.XXXXXX")"
+    rm -rf "$STAGE" "$TMP_DMG" "$DMG"
     mkdir -p "$STAGE"
-    cp -R "$APP" "$STAGE/PepEase.app"
+    # 直接移动 APP 而非复制，省掉一份 3.6GB 副本
+    mv "$APP" "$STAGE/PepEase.app"
     ln -s /Applications "$STAGE/Applications"
     printf '把「PepEase」拖进右边 Applications 文件夹即完成安装。\n首次打开若提示未知开发者：右键 → 打开。\n首次启动会自动创建用户工作区（~/Documents/PepEase）。\n老版本（v1.x）项目请在 界面 → 关于 → 「导入旧版项目…」 里一键迁移。\n' \
         > "$STAGE/安装说明.txt"
-    hdiutil create -volname "PepEase $VERSION" -srcfolder "$STAGE" \
-        -ov -format UDZO "$DIST/肽省心_${VERSION}_macOS.dmg" | tail -1
-    info "DMG：$DIST/肽省心_${VERSION}_macOS.dmg"
+
+    # hdiutil 在 macOS runner 上偶发 "Resource busy"（残留挂载卷 / Spotlight /
+    # 瞬时 IO 占用），清理同名卷后重试
+    ok=0
+    for attempt in 1 2 3; do
+        for vol in /Volumes/PepEase*; do
+            [ -e "$vol" ] || continue
+            hdiutil detach "$vol" -force >/dev/null 2>&1 || true
+        done
+        rm -f "$TMP_DMG"
+        if hdiutil create -volname "PepEase $VERSION" -srcfolder "$STAGE" \
+            -ov -format UDZO "$TMP_DMG" >"$LOG" 2>&1; then
+            mv "$TMP_DMG" "$DMG"
+            ok=1
+            break
+        fi
+        info "hdiutil 第 $attempt 次失败：$(tail -2 "$LOG" | tr '\n' ' ')"
+        sleep $((attempt * 15))
+    done
+    rm -f "$LOG" "$TMP_DMG"
+    if [ -d "$STAGE/PepEase.app" ]; then mv "$STAGE/PepEase.app" "$APP"; fi
+    rm -rf "$STAGE"
+    [ "$ok" = 1 ] || { printf '\033[31m[失败]\033[0m hdiutil 连续 3 次创建 DMG 失败\n' >&2; exit 1; }
+    info "DMG：$DMG"
 fi
 info "macOS 安装器完成：$APP"
