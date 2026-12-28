@@ -555,6 +555,114 @@ def main():
     except Exception as ex:
         check("run_meta/analysis.json 记录三类条件与力扫描开关", False, str(ex))
 
+    # ---- 9.8b 重复数 3 vs run_meta 旧快照：必须标 stale，同步后按 3 次估算 ----
+    try:
+        import mdstatus as _ms2
+        tmp = tempfile.mkdtemp(prefix="itim2_sync3_")
+        for d in ("04_md", "03_system", "08_gui"):
+            os.makedirs(os.path.join(tmp, d), exist_ok=True)
+        cfg = schema.default_config()
+        cfg["pressure_conditions"] = [
+            {"kind": "hydrostatic", "tag": "常压", "ref_p": 1.0, "duration_ns": 100.0}]
+        cfg["prod.time"] = 100.0
+        cfg["run.replicas"] = 2
+        cfg["run.parallel"] = 1
+        cfg["run.nthreads"] = 8
+        cf = os.path.join(tmp, "08_gui", "config.yaml")
+        config_io.save(cfg, cf)
+
+        def _sync():
+            return subprocess.run(
+                [sys.executable, os.path.join(ROOT, "tools", "mdconfig.py"),
+                 "--config", cf, "--root", tmp, "--quiet"],
+                capture_output=True, text=True, timeout=120)
+
+        p1 = _sync()
+        meta = json.load(open(os.path.join(tmp, "04_md", "run_meta.json"),
+                              encoding="utf-8")) if p1.returncode == 0 else {}
+        open(os.path.join(tmp, "03_system", "em.gro"), "w").write("x")
+        open(os.path.join(tmp, "03_system", ".system_sig"), "w").write(
+            meta.get("system_sig", ""))
+        open(os.path.join(tmp, "03_system", ".em_sig"), "w").write(
+            meta.get("em_sig", ""))
+        old = (_ms2.gmxmod.gpu_status, _ms2.mdrun_procs, _ms2.scheduler_active)
+        _ms2.gmxmod.gpu_status = lambda *a, **k: {"available": False, "device": "CPU"}
+        _ms2.mdrun_procs = lambda *a, **k: []
+        _ms2.scheduler_active = lambda *a, **k: False
+        try:
+            st2 = _ms2.collect(tmp, with_speed=False)
+            cfg["run.replicas"] = 3
+            config_io.save(cfg, cf)
+            st_stale = _ms2.collect(tmp, with_speed=False)
+            p3 = _sync()
+            meta3 = json.load(open(os.path.join(tmp, "04_md", "run_meta.json"),
+                                   encoding="utf-8")) if p3.returncode == 0 else {}
+            open(os.path.join(tmp, "03_system", ".system_sig"), "w").write(
+                meta3.get("system_sig", ""))
+            open(os.path.join(tmp, "03_system", ".em_sig"), "w").write(
+                meta3.get("em_sig", ""))
+            st3 = _ms2.collect(tmp, with_speed=False)
+            ok = (p1.returncode == 0 and p3.returncode == 0 and
+                  len(st2.get("tasks") or []) == 2 and
+                  st_stale.get("config_stale") is True and
+                  int(st_stale.get("config_replicas") or 0) == 3 and
+                  any("3" in x and "2" in x for x in
+                      (st_stale.get("config_stale_reasons") or [])) and
+                  len(st3.get("tasks") or []) == 3 and
+                  st3.get("config_stale") is False and
+                  (st3["summary"].get("remain_prod_s") or 0) >
+                  (st2["summary"].get("remain_prod_s") or 0))
+            check("3 次重复：旧 run_meta 标 stale，同步后按 3 次重复估算", ok,
+                  "tasks 2→%d, prod_s %.0f→%.0f, reasons=%s" % (
+                      len(st3.get("tasks") or []),
+                      st2["summary"].get("remain_prod_s") or 0,
+                      st3["summary"].get("remain_prod_s") or 0,
+                      st_stale.get("config_stale_reasons")))
+        finally:
+            _ms2.gmxmod.gpu_status, _ms2.mdrun_procs, _ms2.scheduler_active = old
+            import shutil as _sh
+            _sh.rmtree(tmp, ignore_errors=True)
+    except Exception as ex:
+        check("3 次重复：旧 run_meta 标 stale，同步后按 3 次重复估算", False, str(ex))
+
+    # ---- 9.8c analysis_finalize 前只刷新 analysis.json，不动 run_meta ----
+    try:
+        tmp = tempfile.mkdtemp(prefix="itim2_anaonly_")
+        for d in ("04_md", "08_gui"):
+            os.makedirs(os.path.join(tmp, d), exist_ok=True)
+        cfg = schema.default_config()
+        cfg["pressure_conditions"] = [
+            {"kind": "hydrostatic", "tag": "常压", "ref_p": 1.0, "duration_ns": 100.0}]
+        cfg["run.replicas"] = 3
+        cf = os.path.join(tmp, "08_gui", "config.yaml")
+        config_io.save(cfg, cf)
+        p0 = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "tools", "mdconfig.py"),
+             "--config", cf, "--root", tmp, "--quiet"],
+            capture_output=True, text=True, timeout=120)
+        meta_path = os.path.join(tmp, "04_md", "run_meta.json")
+        meta0 = open(meta_path, encoding="utf-8").read()
+        cfg["ana.stride"] = 25
+        cfg["ana.discard_ns"] = 7.5
+        config_io.save(cfg, cf)
+        p1 = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "tools", "mdconfig.py"),
+             "--config", cf, "--root", tmp, "--analysis-only", "--quiet"],
+            capture_output=True, text=True, timeout=120)
+        ana = json.load(open(os.path.join(tmp, "04_md", "analysis.json"),
+                             encoding="utf-8"))
+        meta1 = open(meta_path, encoding="utf-8").read()
+        ok = (p0.returncode == 0 and p1.returncode == 0 and
+              int(ana.get("stride")) == 25 and
+              abs(float(ana.get("discard_ns")) - 7.5) < 1e-9 and
+              meta0 == meta1)
+        check("收尾前仅刷新 analysis.json（不碰 run_meta）", ok,
+              "stride=%s discard=%s" % (ana.get("stride"), ana.get("discard_ns")))
+        import shutil as _sh
+        _sh.rmtree(tmp, ignore_errors=True)
+    except Exception as ex:
+        check("收尾前仅刷新 analysis.json（不碰 run_meta）", False, str(ex))
+
     # ---- 9.9 校验：力扫描缺 0 pN 对照 ----
     try:
         cfg = config_io.load(cfgpath)
@@ -700,6 +808,80 @@ def main():
               "缺章 %s" % missing if missing else "12/12")
     except Exception as ex:
         check("报告：1–12 章齐全且压力/力学口径明确", False, str(ex))
+
+    # ---- 9.14b 报告拒绝旧格式/异批次 QC，且不因旧结构崩溃 ----
+    try:
+        tmp = tempfile.mkdtemp(prefix="itim2_oldqc_")
+        ad = os.path.join(tmp, "05_analysis", "data")
+        os.makedirs(os.path.join(tmp, "04_md"), exist_ok=True)
+        os.makedirs(ad, exist_ok=True)
+        with open(os.path.join(ad, "demo_dssp_summary.csv"), "w") as f:
+            f.write("H,G,I,E,B,T,S,C\n0.1,0,0,0.1,0,0.2,0.1,0.5\n")
+        with open(os.path.join(ad, "qc_production.json"), "w", encoding="utf-8") as f:
+            json.dump({"schema": 1, "root": tmp, "runs": [
+                {"tag": "rep1_p1", "energy": {"series": {
+                    "temperature_K": {"mean": 300, "sd": None}}}}]}, f)
+        data = report.collect(ad)
+        ok1 = (data.get("qc") == {} and "旧版格式" in (data.get("qc_issue") or ""))
+        out = os.path.join(tmp, "oldqc_report.md")
+        report.build_report(ad, {"序列": "TVYSEIRKVDP"}, out)
+        text = open(out, encoding="utf-8").read()
+        ok2 = ("QC 数据不可用" in text and "rep1_p1" not in text)
+        # schema 2 但 root 指向别的批次 -> 也必须拒绝
+        with open(os.path.join(ad, "qc_production.json"), "w", encoding="utf-8") as f:
+            json.dump({"schema": 2, "complete": True, "root": "/other/batch",
+                       "runs": [{"tag": "demo_equil"}]}, f)
+        data2 = report.collect(ad)
+        ok3 = (data2.get("qc") == {} and
+               "其他批次" in (data2.get("qc_issue") or ""))
+        check("报告拒绝旧格式/异批次 QC 且不崩溃", ok1 and ok2 and ok3,
+              data.get("qc_issue", "") + " / " + data2.get("qc_issue", ""))
+        import shutil as _sh
+        _sh.rmtree(tmp, ignore_errors=True)
+    except Exception as ex:
+        check("报告拒绝旧格式/异批次 QC 且不崩溃", False, str(ex))
+
+    # ---- 9.14c qc_production 启动清理旧输出并原子写 schema 2 ----
+    try:
+        import qc_production
+        tmp = tempfile.mkdtemp(prefix="itim2_qcpurge_")
+        os.makedirs(os.path.join(tmp, "04_md"), exist_ok=True)
+        data_dir = os.path.join(tmp, "05_analysis", "data")
+        os.makedirs(data_dir, exist_ok=True)
+        for name in ("qc_production.json", "qc_production.csv",
+                     "replicate_statistics.json"):
+            with open(os.path.join(data_dir, name), "w", encoding="utf-8") as f:
+                f.write('{"schema": 1, "stale": true}')
+        out = qc_production.run(tmp, log=lambda *a, **k: None)
+        rs = json.load(open(os.path.join(data_dir, "replicate_statistics.json"),
+                            encoding="utf-8"))
+        ok = (out.get("schema") == 2 and out.get("complete") is True and
+              out.get("n_runs") == 0 and out.get("runs") == [] and
+              rs.get("schema") == 2 and
+              os.path.exists(os.path.join(data_dir, "qc_production.csv")) and
+              json.load(open(os.path.join(data_dir, "qc_production.json"),
+                             encoding="utf-8")).get("stale") is None)
+        check("生产段 QC 清理旧输出并写 schema 2（空批次也有完整状态）", ok,
+              "schema=%s n_runs=%s" % (out.get("schema"), out.get("n_runs")))
+        import shutil as _sh
+        _sh.rmtree(tmp, ignore_errors=True)
+    except Exception as ex:
+        check("生产段 QC 清理旧输出并写 schema 2（空批次也有完整状态）", False, str(ex))
+
+    # ---- 9.14d GUI 一键收尾流水线包含生产段 QC ----
+    try:
+        import analysis_finalize
+        steps = analysis_finalize.pipeline_steps(ROOT)
+        titles = [t for t, _ in steps]
+        has_qc = any("qc_production.py" in " ".join(str(x) for x in argv)
+                     for _, argv in steps)
+        cmd = exporters.analysis_command()
+        cmd_txt = " ".join(str(x) for x in cmd)
+        ok = ("生产段 QC" in titles and has_qc and
+              "analysis_finalize.py" in cmd_txt)
+        check("一键收尾：轨迹分析后必经生产段 QC", ok, "、".join(titles))
+    except Exception as ex:
+        check("一键收尾：轨迹分析后必经生产段 QC", False, str(ex))
 
     # ---- 9.15 力扫描 go/no-go：不足 2 档不得强行 Bell ----
     try:

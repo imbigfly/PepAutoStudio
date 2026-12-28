@@ -45,6 +45,85 @@ def _base(analysis_dir):
     return os.path.dirname(os.path.dirname(os.path.abspath(analysis_dir)))
 
 
+def _root_matches(qc_root, analysis_dir):
+    """QC 里记录的 root 是否属于当前工作区（含归档历史批次 runs/<id>）。"""
+    if not qc_root:
+        return True
+    try:
+        base = os.path.realpath(_base(analysis_dir))
+        qr = os.path.realpath(str(qc_root))
+    except Exception:
+        return False
+    if base == qr:
+        return True
+    # 历史批次归档后数据位于 <原工作区>/runs/<id>/05_analysis/data，
+    # QC 的 root 仍是归档前的工作区根，这是合法的。
+    return base.startswith(qr + os.sep + "runs" + os.sep)
+
+
+def _validate_qc(qc, analysis_dir, tags):
+    """校验 qc_production.json 是否属于当前批次且为新版格式。
+
+    返回 (qc, issue)。有 issue 时报告明确写出“QC 已过期/不可用”，绝不把
+    旧 QC 静默当成当前结果，也不让旧结构把报告格式化打崩。
+    """
+    if not qc:
+        return {}, ""
+    if not isinstance(qc, dict) or not isinstance(qc.get("runs"), list):
+        return {}, "qc_production.json 格式无效（请重新运行生产段 QC）"
+    try:
+        schema = int(qc.get("schema") or 0)
+    except (TypeError, ValueError):
+        schema = 0
+    if schema < 2:
+        return {}, "qc_production.json 是旧版格式（schema=%s），请重新运行生产段 QC" % schema
+    if not qc.get("complete"):
+        return {}, "qc_production.json 未完整生成，请重新运行生产段 QC"
+    if not _root_matches(qc.get("root"), analysis_dir):
+        return {}, "qc_production.json 属于其他批次（root=%s）" % qc.get("root")
+    runs = [r for r in qc.get("runs") or [] if isinstance(r, dict)]
+    qt = {str(r.get("tag")) for r in runs if r.get("tag")}
+    if runs and tags:
+        missing = sorted(qt - set(tags))
+        if missing:
+            return {}, ("qc_production.json 包含当前分析批次不存在的轨迹："
+                        + "、".join(missing[:5]))
+    try:
+        qp = os.path.join(analysis_dir, "qc_production.json")
+        if os.path.exists(qp) and tags:
+            qm = os.path.getmtime(qp)
+            newest = max(
+                [os.path.getmtime(os.path.join(analysis_dir, t + "_dssp_summary.csv"))
+                 for t in tags
+                 if os.path.exists(os.path.join(analysis_dir, t + "_dssp_summary.csv"))]
+                or [0.0])
+            if newest and qm + 1.0 < newest:
+                return {}, "qc_production.json 早于当前分析结果，请重新运行生产段 QC"
+    except OSError:
+        pass
+    out = dict(qc)
+    out["runs"] = runs
+    return out, ""
+
+
+def _validate_rep_stats(rs, analysis_dir, tags, qc_issue):
+    if not rs or not isinstance(rs, dict) or qc_issue:
+        return {}
+    try:
+        if int(rs.get("schema") or 0) < 2:
+            return {}
+    except (TypeError, ValueError):
+        return {}
+    if not rs.get("complete", True):
+        return {}
+    if not _root_matches(rs.get("root"), analysis_dir):
+        return {}
+    qt = set(rs.get("tags") or [])
+    if qt and tags and not qt <= set(tags):
+        return {}
+    return rs
+
+
 def collect(analysis_dir: str):
     out = {"tags": _tags(analysis_dir), "dssp": {}, "dist": {},
            "rmsd": {}, "rmsf": {}, "rg": {}, "sasa": {}, "sasa_res": {},
@@ -88,8 +167,10 @@ def collect(analysis_dir: str):
     out["survival"] = _read_csv(os.path.join(analysis_dir, "force_scan_survival.csv"))
     out["bell"] = _read_json(os.path.join(analysis_dir, "force_scan_bell.json"), {})
     out["fits"] = (out["bell"].get("fits") or {}) if isinstance(out["bell"], dict) else {}
-    out["qc"] = _read_json(os.path.join(analysis_dir, "qc_production.json"), {})
-    out["rep_stats"] = _read_json(os.path.join(analysis_dir, "replicate_statistics.json"), {})
+    raw_qc = _read_json(os.path.join(analysis_dir, "qc_production.json"), {})
+    out["qc"], out["qc_issue"] = _validate_qc(raw_qc, analysis_dir, tags)
+    raw_rs = _read_json(os.path.join(analysis_dir, "replicate_statistics.json"), {})
+    out["rep_stats"] = _validate_rep_stats(raw_rs, analysis_dir, tags, out["qc_issue"])
     base = _base(analysis_dir)
     out["manifest"] = _read_json(os.path.join(base, "04_md", "run_manifest.json"), {})
     out["structure"] = _read_json(os.path.join(base, "02_structure", "structure_source.json"), {})
@@ -441,38 +522,76 @@ def build_report(analysis_dir: str, config_summary: dict, out_path: str,
     # 2
     L.append("## 2. 生产段质控（温度 / 压强 / 密度 / 能量 / 收敛）\n")
     qc = data.get("qc") or {}
+    qc_issue = data.get("qc_issue") or ""
     qruns = qc.get("runs") or []
+    if qc_issue:
+        L.append("> ⚠ **生产段 QC 数据不可用**：%s。本次报告不会使用旧 QC 数据。\n\n"
+                 % qc_issue)
+
+    def _fmt_ms(d, fmt):
+        d = d if isinstance(d, dict) else {}
+        m = d.get("mean")
+        if m is None:
+            return "—"
+        try:
+            out = fmt % float(m)
+        except (TypeError, ValueError):
+            return "—"
+        sd = d.get("sd")
+        if sd is not None:
+            try:
+                out += " ± " + fmt % float(sd)
+            except (TypeError, ValueError):
+                pass
+        return out
+
     if qruns:
         L.append("| 轨迹 | .edr | 温度 (K) | 压强 (bar) | 密度 (kg/m³) | 温度漂移 (K/ns) | RMSD 收敛 |\n")
         L.append("|---|---|---|---|---|---|---|\n")
         for q in qruns:
-            e = q.get("energy") or {}
-            s = e.get("series") or {}
-            tt, pp, dd = s.get("temperature_K") or {}, s.get("pressure_bar") or {}, s.get("density_kg_m3") or {}
-            conv = q.get("rmsd_convergence") or {}
+            e = q.get("energy") if isinstance(q.get("energy"), dict) else {}
+            s = e.get("series") if isinstance(e.get("series"), dict) else {}
+            tt = s.get("temperature_K") if isinstance(s.get("temperature_K"), dict) else {}
+            pp = s.get("pressure_bar") if isinstance(s.get("pressure_bar"), dict) else {}
+            dd = s.get("density_kg_m3") if isinstance(s.get("density_kg_m3"), dict) else {}
+            conv = q.get("rmsd_convergence") if isinstance(q.get("rmsd_convergence"), dict) else {}
+            drift = tt.get("drift") if isinstance(tt.get("drift"), dict) else {}
+            drift_s = drift.get("slope_per_ns")
+            try:
+                drift_txt = "%.3g" % float(drift_s) if drift_s is not None else "—"
+            except (TypeError, ValueError):
+                drift_txt = "—"
+            conv_txt = (("是" if conv.get("converged") else "否/不可判定")
+                        if conv.get("available") else (conv.get("reason") or "不可用"))
             L.append("| %s | %s | %s | %s | %s | %s | %s |\n" % (
-                q.get("tag"), "OK" if e.get("ok") else (e.get("error") or "失败"),
-                ("%.2f ± %.2f" % (tt.get("mean"), tt.get("sd"))) if tt.get("mean") is not None else "—",
-                ("%.2f ± %.2f" % (pp.get("mean"), pp.get("sd"))) if pp.get("mean") is not None else "—",
-                ("%.1f ± %.1f" % (dd.get("mean"), dd.get("sd"))) if dd.get("mean") is not None else "—",
-                ("%.3g" % (tt.get("drift") or {}).get("slope_per_ns")) if (tt.get("drift") or {}).get("slope_per_ns") is not None else "—",
-                ("是" if conv.get("converged") else "否/不可判定") if conv.get("available") else (conv.get("reason") or "不可用")))
+                q.get("tag") or "—",
+                "OK" if e.get("ok") else (e.get("error") or "失败"),
+                _fmt_ms(tt, "%.2f"), _fmt_ms(pp, "%.2f"),
+                _fmt_ms(dd, "%.1f"), drift_txt, conv_txt))
         L.append("")
         # 选第一条成功读取 .edr 的轨迹展示自相关与 block averaging
-        sample = next((q for q in qruns if (q.get("energy") or {}).get("ok")), None)
+        sample = next((q for q in qruns
+                       if isinstance(q.get("energy"), dict) and q["energy"].get("ok")), None)
         if sample:
-            s = ((sample.get("energy") or {}).get("series") or {}).get("temperature_K") or {}
-            ac = s.get("autocorrelation") or {}
-            ba = s.get("block_average") or {}
+            s = (sample.get("energy") or {}).get("series") or {}
+            s = s.get("temperature_K") if isinstance(s, dict) else {}
+            s = s if isinstance(s, dict) else {}
+            ac = s.get("autocorrelation") if isinstance(s.get("autocorrelation"), dict) else {}
+            ba = s.get("block_average") if isinstance(s.get("block_average"), dict) else {}
+            def _fnum(v):
+                try:
+                    return float(v) if v is not None else float("nan")
+                except (TypeError, ValueError):
+                    return float("nan")
             L.append("示例轨迹 **%s** 的温度统计：自相关时间 τ=%.2f ps，有效样本量≈%.1f；"
                      "naive SEM=%.4g，block SEM=%.4g，膨胀 %.2f×。\n" % (
-                         sample.get("tag"), ac.get("tau_ps") or float("nan"),
-                         ac.get("effective_sample_size") or float("nan"),
-                         ba.get("naive_sem") or float("nan"), ba.get("block_sem") or float("nan"),
-                         ba.get("sem_inflation") or float("nan")))
+                         sample.get("tag") or "—",
+                         _fnum(ac.get("tau_ps")), _fnum(ac.get("effective_sample_size")),
+                         _fnum(ba.get("naive_sem")), _fnum(ba.get("block_sem")),
+                         _fnum(ba.get("sem_inflation"))))
         L.append("> 压强瞬时涨落很大；判断控压是否正常应同时看均值、SD 与目标值。"
                  "生产段 QC 已从 `.edr` 自动读取，不再要求手工运行 `gmx energy`。\n")
-    else:
+    elif not qc_issue:
         L.append("_未找到 `qc_production.json` 或没有可读取的生产 `.edr`。缺数据时明确列为不可用。_\n")
         L.append("| 轨迹 | 分析帧数 | 备注 |\n|---|---|---|\n")
         for t in tags:

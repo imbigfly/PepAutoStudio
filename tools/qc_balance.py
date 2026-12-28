@@ -65,21 +65,23 @@ def parse_energy_menu(out):
 def analyze(root, edr):
     # 注意：gmx energy 的 -o 会自动补 .xvg 后缀，所以不能写 /dev/null
     # （会变成 /dev/null.xvg 而报 "File input/output error"）。
-    tmp = os.path.join(tempfile.gettempdir(), "itim2_qc.xvg")
-    # 第一次只为了拿菜单（喂空行让它直接报"没选项"并退出）
-    rc, out = gmx_run(root, ["energy", "-f", edr, "-o", tmp], stdin="\n")
-    menu = parse_energy_menu(out)
-    idxs, names = [], []
-    for key, cn in PICKS:
-        hit = [v for k, v in menu.items() if k.lower().startswith(key.lower())]
-        if hit:
-            idxs.append(hit[0])
-            names.append(cn)
-    if not idxs:
-        return {"ok": False, "error": "gmx energy 菜单里找不到 Temperature/Pressure/Density",
-                "raw_tail": out[-500:]}
-    stdin = "\n".join(str(i) for i in idxs) + "\n0\n"
-    rc, out = gmx_run(root, ["energy", "-f", edr, "-o", tmp], stdin=stdin)
+    # 每次调用用独立临时目录，避免并发检查时报文/文件互相覆盖。
+    with tempfile.TemporaryDirectory(prefix="itim2_qcbal_") as td:
+        tmp = os.path.join(td, "qc.xvg")
+        # 第一次只为了拿菜单（喂空行让它直接报"没选项"并退出）
+        rc, out = gmx_run(root, ["energy", "-f", edr, "-o", tmp], stdin="\n")
+        menu = parse_energy_menu(out)
+        idxs, names = [], []
+        for key, cn in PICKS:
+            hit = [v for k, v in menu.items() if k.lower().startswith(key.lower())]
+            if hit:
+                idxs.append(hit[0])
+                names.append(cn)
+        if not idxs:
+            return {"ok": False, "error": "gmx energy 菜单里找不到 Temperature/Pressure/Density",
+                    "raw_tail": out[-500:]}
+        stdin = "\n".join(str(i) for i in idxs) + "\n0\n"
+        rc, out = gmx_run(root, ["energy", "-f", edr, "-o", tmp], stdin=stdin)
     vals = {}
     # GROMACS 输出形如:  Temperature   298.1 (K)  或  Density  996.6 (kg/m^3)
     back = {"温度": "Temperature", "压强": "Pressure", "密度": "Density"}
@@ -127,9 +129,13 @@ def main():
 
     edr = a.edr
     if not edr:
-        cands = ([os.path.join(root, "03_system", "npt.edr")]
-                 + sorted(glob.glob(os.path.join(root, "04_md", "rep*", "npt.edr"))))
-        edr = next((c for c in cands if os.path.exists(c)), "")
+        # 优先用最新的预平衡 .edr；旧工程残留的 03_system/npt.edr 不能盖过
+        # 当前 04_md/rep*/npt.edr，否则「平衡质量检查」会读到旧体系的数据。
+        cands = [p for p in (
+            [os.path.join(root, "03_system", "npt.edr")]
+            + glob.glob(os.path.join(root, "04_md", "rep*", "npt.edr")))
+            if os.path.exists(p)]
+        edr = max(cands, key=lambda p: os.path.getmtime(p)) if cands else ""
     if not edr or not os.path.exists(edr):
         res = {"ok": False, "error": "找不到预平衡能量文件（03_system/npt.edr 或 04_md/rep*/npt.edr）。"
                                      "先跑完 NPT 预平衡再检查。",

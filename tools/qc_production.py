@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -164,10 +165,65 @@ def _condition_for_slug(meta: Dict, slug: str) -> Dict:
     return {}
 
 
+def _atomic_write_json(path: str, obj):
+    d = os.path.dirname(os.path.abspath(path))
+    tmp = os.path.join(d, ".%s.tmp.%d" % (os.path.basename(path), os.getpid()))
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _atomic_write_csv(path: str, df):
+    d = os.path.dirname(os.path.abspath(path))
+    tmp = os.path.join(d, ".%s.tmp.%d" % (os.path.basename(path), os.getpid()))
+    try:
+        df.to_csv(tmp, index=False)
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+
+
+QC_CSV_COLUMNS = [
+    "tag", "rep", "slug", "energy_ok", "n_samples",
+    "temperature_mean_K", "temperature_sd_K",
+    "pressure_mean_bar", "pressure_sd_bar",
+    "density_mean_kg_m3", "density_sd_kg_m3",
+    "temperature_drift_per_ns", "rmsd_converged", "error",
+]
+
+
+def _purge_old_outputs(data: str, log=print):
+    """QC 开始前让旧输出失效：任何中途失败都不能留下可被报告误用的旧 QC。"""
+    removed = []
+    for name in ("qc_production.json", "qc_production.csv",
+                 "replicate_statistics.json"):
+        p = os.path.join(data, name)
+        if os.path.exists(p):
+            try:
+                os.remove(p)
+                removed.append(name)
+            except OSError:
+                pass
+    if removed:
+        log("[qc_production] 已清除旧 QC 输出：%s" % "、".join(removed))
+
+
 def run(root: str, log=print) -> Dict:
     root = os.path.realpath(root)
     data = os.path.join(root, "05_analysis", "data")
     os.makedirs(data, exist_ok=True)
+    _purge_old_outputs(data, log=log)
     try:
         with open(os.path.join(root, "04_md", "run_meta.json"), encoding="utf-8") as f:
             meta = json.load(f)
@@ -198,23 +254,35 @@ def run(root: str, log=print) -> Dict:
             "rmsd_converged": item["rmsd_convergence"].get("converged"),
             "error": "" if e.get("ok") else e.get("error", ""),
         })
-    df = pd.DataFrame(rows)
-    if len(df):
-        df.to_csv(os.path.join(data, "qc_production.csv"), index=False)
+    df = pd.DataFrame(rows, columns=QC_CSV_COLUMNS)
+    _atomic_write_csv(os.path.join(data, "qc_production.csv"), df)
     rep_stats = stats_qc.build_replicate_statistics(data, meta)
-    with open(os.path.join(data, "replicate_statistics.json"), "w", encoding="utf-8") as f:
-        json.dump(rep_stats, f, ensure_ascii=False, indent=2)
-    out = {"schema": 1, "root": root, "n_runs": len(per_run),
+    if not isinstance(rep_stats, dict):
+        rep_stats = {}
+    rep_stats = dict(rep_stats)
+    rep_stats.update({
+        "schema": 2,
+        "root": root,
+        "generated_at": time.time(),
+        "generated_at_text": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "tags": [x["tag"] for x in per_run],
+    })
+    _atomic_write_json(os.path.join(data, "replicate_statistics.json"), rep_stats)
+    out = {"schema": 2, "root": root, "n_runs": len(per_run),
            "n_energy_ok": sum(1 for x in per_run if x["energy"].get("ok")),
+           "generated_at": time.time(),
+           "generated_at_text": time.strftime("%Y-%m-%d %H:%M:%S"),
+           "run_meta_replicas": meta.get("replicas"),
+           "tags": [x["tag"] for x in per_run],
            "runs": per_run, "replicate_statistics": rep_stats,
+           "complete": True,
            "limitations": [
                "温度/压强/密度的自相关时间与有效样本量按每个 .edr 单独估计。",
                "RMSD 收敛判据是经验阈值，不替代自由能/构象空间收敛检验。",
                "只有 2 条重复时只报均值和离散度，不计算 95% CI。",
            ]}
     p = os.path.join(data, "qc_production.json")
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump(out, f, ensure_ascii=False, indent=2)
+    _atomic_write_json(p, out)
     log("[qc_production] %d 条轨迹，%d 条成功读取 .edr -> %s"
         % (len(per_run), out["n_energy_ok"], p))
     return out
@@ -224,7 +292,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
     a = ap.parse_args()
-    run(a.root)
+    try:
+        run(a.root)
+    except Exception as ex:
+        print("[qc_production] 失败：%s" % ex, file=sys.stderr)
+        return 1
     return 0
 
 

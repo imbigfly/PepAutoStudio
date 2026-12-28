@@ -969,6 +969,13 @@ class MainWindow(QtWidgets.QMainWindow):
         # 不需要用户再手动点「刷新清单」。
         if idx == len(schema.ALL_PAGES) + 1:
             self._refresh_results()
+        # 进入运行监控页时立即拉一次状态：在参数页改了重复次数/时长后，
+        # 进度条要马上反映配置与已同步批次的差异，而不是等 5 秒轮询。
+        elif idx == len(schema.ALL_PAGES):
+            try:
+                self._poll()
+            except Exception:
+                pass
 
     # ---------------------------------------------------------- 配置收集
     def collect(self):
@@ -1203,6 +1210,18 @@ class MainWindow(QtWidgets.QMainWindow):
         if ok != 0:
             QtWidgets.QMessageBox.critical(self, "参数同步失败", msg or "未知错误")
             return
+        # 同步成功后再核对一次：极少数情况下（切错执行环境/工作区）mdconfig
+        # 写出的 run_meta 仍是旧值，如果不提示，进度条会继续按旧重复数估算。
+        try:
+            meta_now = md_bridge.read_meta() or {}
+            want_reps = int(cfg.get("run.replicas") or 1)
+            got_reps = int(meta_now.get("replicas") or 0)
+            if got_reps != want_reps:
+                self.monitor.append_log(
+                    "[配置] ⚠ 同步后 run_meta.replicas=%s，界面为 %s；"
+                    "请检查执行环境与工作区是否指向同一目录" % (got_reps, want_reps))
+        except Exception:
+            pass
 
         self._build_task_rows()
         code, out = md_bridge.start()
@@ -1554,6 +1573,29 @@ class MainWindow(QtWidgets.QMainWindow):
             return f"{m} 分"
         return f"{sec} 秒"
 
+    def _config_sync_note(self, st):
+        """界面当前参数与进度快照不一致时，明确提示用户尚未同步。"""
+        s = st.get("summary", {}) or {}
+        try:
+            ui_reps = int(self.collect().get("run.replicas", 0) or 0)
+        except Exception:
+            ui_reps = 0
+        try:
+            meta_reps = int(s.get("replicas")) if s.get("replicas") is not None else 0
+        except (TypeError, ValueError):
+            meta_reps = 0
+        reasons = list(st.get("config_stale_reasons") or [])
+        if (not reasons and s.get("n_total") and ui_reps and meta_reps
+                and ui_reps != meta_reps):
+            reasons.append("重复次数：界面当前 %d，进度快照 %d" % (ui_reps, meta_reps))
+        if not reasons:
+            return ""
+        extra = ""
+        if meta_reps:
+            extra = "（当前进度按已同步批次 %d 次重复估算）" % meta_reps
+        return ("⚠ 参数已修改、尚未同步到运行批次：" + "；".join(str(x) for x in reasons[:2])
+                + extra + "；点「开始运行」后更新")
+
     def _time_line(self, st):
         """「已运行 / 预计剩余」那一行的文案"""
         s = st.get("summary", {}) or {}
@@ -1585,6 +1627,9 @@ class MainWindow(QtWidgets.QMainWindow):
                     bits.append(s["estimate_note"])
             elif eng == "running":
                 bits.append("预计剩余 正在估算…")
+        note = self._config_sync_note(st)
+        if note:
+            bits.append(note)
         return " · ".join(bits)
 
     def _time_tooltip(self, st):
@@ -1699,10 +1744,26 @@ class MainWindow(QtWidgets.QMainWindow):
                                    for k in ("H", "G", "I", "E", "B", "T", "S", "C")])
 
     def run_analysis(self):
-        """后台跑 tools/mdanalysis.py，输出实时回显到监控页日志。"""
+        """后台跑收尾流水线（分析 + 生产段 QC + 附属产物），回显到监控页日志。"""
         if self._busy():
             QtWidgets.QMessageBox.information(self, "分析进行中",
                                               "上一轮分析还没结束，请稍候。")
+            return
+        if paths.is_historical():
+            QtWidgets.QMessageBox.information(
+                self, "当前在看历史批次",
+                "历史批次是只读归档结果；请先在「结果与报告」页切回"
+                "「当前工作区（实时）」，再运行分析/一键收尾。")
+            return
+        # 分析参数（丢弃平衡段/抽帧步长/原子对/开关）存在 config.yaml 里，
+        # 收尾流水线会把它刷新到 04_md/analysis.json；这里先确保界面当前值落盘，
+        # 否则改了第 6 页参数直接点一键收尾仍会用旧 analysis.json。
+        try:
+            cfg = self._refresh_validation()
+            config_io.save(cfg, runtime.config_path())
+        except Exception as ex:
+            QtWidgets.QMessageBox.critical(
+                self, "保存分析参数失败", "无法写入 config.yaml：\n%s" % ex)
             return
         if not exporters.has_production():
             r = QtWidgets.QMessageBox.question(
@@ -1773,9 +1834,15 @@ class MainWindow(QtWidgets.QMainWindow):
                 "这样不会把正在使用的轨迹归档掉。")
             return
         cfg = self._refresh_validation()
-        if self._boot_loaded is not None:
-            config_io.save(cfg, self.current_cfg_path)
-            md_bridge.sync_config(self.current_cfg_path)
+        path = self.current_cfg_path or runtime.config_path()
+        self.current_cfg_path = path
+        config_io.save(cfg, path)
+        ok, msg = md_bridge.sync_config(path)
+        for ln in (msg or "").splitlines():
+            self.monitor.append_log("[参数] " + ln)
+        if ok != 0:
+            QtWidgets.QMessageBox.critical(self, "参数同步失败", msg or "未知错误")
+            return
         box = QtWidgets.QMessageBox(self)
         box.setWindowTitle(safe_title("重建任务"))
         box.setIcon(QtWidgets.QMessageBox.Question)
@@ -1884,9 +1951,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 return None
             cfg = self._refresh_validation()
             eng0 = config_io.to_engine(cfg)
-            adir = os.path.join(cfg.get("project.workdir") or ".", "05_analysis", "data")
+            # 用 paths.base() 统一当前工作区/历史批次；不能拿 project.workdir
+            # 拼路径，否则切到历史批次后报告会读当前工作区的旧 QC。
+            adir = exporters.data_dir()
             proj, summary = report_mod.actual_summary(adir, current_engine=eng0)
-            out = os.path.join(cfg.get("project.workdir") or ".", "07_report",
+            out = os.path.join(paths.report_dir(),
                                f"{proj}_分析报告_{time.strftime('%Y%m%d_%H%M%S')}.md")
             os.makedirs(os.path.dirname(out), exist_ok=True)
             report_mod.build_report(adir, summary, out, title=f"{proj} · 分子动力学模拟分析报告")
@@ -2063,7 +2132,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if r == QtWidgets.QMessageBox.Yes:
                 self.run_analysis()
             return
-        default = os.path.join(exporters.root(), "07_report",
+        default = os.path.join(exporters.paths.report_dir(),
                                f"ITIM2_距离时间序列_{time.strftime('%Y%m%d_%H%M')}.csv")
         p, _ = QtWidgets.QFileDialog.getSaveFileName(
             self, "导出距离时间序列", default, "CSV (*.csv)")
@@ -2108,9 +2177,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def export_report(self):
         cfg = self._refresh_validation()
         eng0 = config_io.to_engine(cfg)
-        adir = os.path.join(cfg.get("project.workdir") or ".", "05_analysis", "data")
+        adir = exporters.data_dir()
         proj, summary = report_mod.actual_summary(adir, current_engine=eng0)
-        out = os.path.join(cfg.get("project.workdir") or ".", "07_report",
+        out = os.path.join(paths.report_dir(),
                            f"{proj}_分析报告_{time.strftime('%Y%m%d_%H%M')}.md")
         os.makedirs(os.path.dirname(out), exist_ok=True)
         if not exporters.analysis_tags():
@@ -2125,6 +2194,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
         report_mod.build_report(adir, summary, out, title=f"{proj} · 分子动力学模拟分析报告")
         self.monitor.append_log(f"[报告] 已生成 {out}")
+        try:
+            self._refresh_results()
+        except Exception:
+            pass
         QtWidgets.QMessageBox.information(self, "报告已生成", out)
 
 

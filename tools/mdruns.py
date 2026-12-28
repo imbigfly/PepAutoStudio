@@ -771,12 +771,13 @@ def _figures_step(ctx):
 
 
 def finalize(ctx, log):
-    """全部生产轨迹完成后的自动收尾：出图 -> 分析 -> 报告。
+    """全部生产轨迹完成后的自动收尾：出图 -> 分析 -> 生产段 QC -> 报告。
 
-    这一段放在调度器里做，不依赖图形界面是否还开着。任何一步失败都只记录
-    日志，不回滚已经完成的模拟数据；下次运行 finalize 会继续补做。
+    这一段放在调度器里做，不依赖图形界面是否还开着。任一前置步骤失败都
+    立即停止后续步骤（尤其是不能带着旧 qc_production.json 生成报告）；
+    模拟数据本身不回滚，下次运行 finalize 会继续补做。
     """
-    log("[auto  ] 全部轨迹完成，开始自动收尾（出图 → 分析 → 报告）…")
+    log("[auto  ] 全部轨迹完成，开始自动收尾（出图 → 分析 → QC → 报告）…")
     fig, note = _figures_step(ctx)
     steps = []
     if fig is None:
@@ -784,20 +785,11 @@ def finalize(ctx, log):
             log("[auto  ] 自动出图：%s" % note)
     else:
         steps.append(("自动出图", fig[0], fig[1]))
-    steps += [
-        ("自动分析", [sys.executable, os.path.join(_HERE, "mdanalysis.py"),
-                      "--root", ctx.root], None),
-        ("CD 实验口径", [sys.executable, os.path.join(_HERE, "cd_experiment.py"),
-                          "--root", ctx.root, "--from-run-meta"], None),
-        ("生产段 QC", [sys.executable, os.path.join(_HERE, "qc_production.py"),
-                        "--root", ctx.root], None),
-        ("力扫描判定", [sys.executable, os.path.join(_HERE, "forcescan.py"),
-                        "--root", ctx.root], None),
-        ("批次清单", [sys.executable, os.path.join(_HERE, "runstore.py"),
-                      "--root", ctx.root, "manifest"], None),
-        ("自动报告", [sys.executable, os.path.join(_HERE, "mdreport.py"),
-                      "--root", ctx.root], None),
-    ]
+    import analysis_finalize
+    for title, argv in analysis_finalize.pipeline_steps(ctx.root):
+        steps.append((title, argv, None))
+    steps.append(("自动报告", [sys.executable, os.path.join(_HERE, "mdreport.py"),
+                               "--root", ctx.root], None))
     ok_all = True
     for title, argv, extra_env in steps:
         log("[auto  ] %s 开始…" % title)
@@ -810,11 +802,13 @@ def finalize(ctx, log):
             log("[auto  ] %s 完成" % title)
         else:
             ok_all = False
-            log("[auto  ] %s 失败（退出码 %d），继续后面的步骤" % (title, rc))
+            log("[auto  ] %s 失败（退出码 %d），停止后续收尾步骤"
+                "（不会用旧 QC/旧分析结果生成报告）" % (title, rc))
+            break
     if ok_all:
         log("[auto  ] 收尾完成：05_analysis/data、06_figures、07_report 已更新")
     else:
-        log("[auto  ] 收尾有失败项，请查看上面的 [auto] 日志；模拟数据未受影响")
+        log("[auto  ] 收尾中止：请先修复上面的 [auto] 错误，再运行 finalize 重试；模拟数据未受影响")
     return ok_all
 
 
@@ -963,8 +957,7 @@ def dispatch(root, echo=True):
 
     if state["failed"] == 0:
         log.banner(DONE_BANNER)
-        finalize(ctx, log)
-        return 0
+        return 0 if finalize(ctx, log) else 1
     log("=== 本轮结束（有未完成轨迹）  %s ===" % _now())
     return 1
 

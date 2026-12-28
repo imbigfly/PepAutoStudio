@@ -167,8 +167,14 @@ def strip_protein(root, run, force=False, log=print):
     """去水去离子，抽成只含肽段的轨迹。返回 pep.xtc 路径。"""
     out = os.path.join(datadir(root), f"{run['tag']}_pep.xtc")
     if os.path.exists(out) and not force:
-        log(f"[skip] {run['tag']} 肽段轨迹已存在")
-        return out
+        try:
+            src_m = max(os.path.getmtime(run["xtc"]), os.path.getmtime(run["tpr"]))
+            if os.path.getmtime(out) >= src_m:
+                log(f"[skip] {run['tag']} 肽段轨迹已存在且不早于原始轨迹")
+                return out
+            log(f"[redo] {run['tag']} 肽段轨迹早于原始轨迹，重新提取")
+        except OSError:
+            pass
     log(f"[strip] {run['tag']} 去水去离子中 ...")
     # 直接用真实二进制，不用 micromamba run gmx：包装脚本会按 uname 猜 SIMD
     # 目录，猜错就 exec 一个不存在的 bin.SSE2/gmx。
@@ -219,6 +225,41 @@ def purge_outputs(prefix, log=print):
         log(f"[clean] 已清理 {n} 个旧分析产物")
 
 
+def purge_aggregate_outputs(root, log=print):
+    """强制重算全部轨迹前，清掉聚合 QC；它们必须随本次分析一起重建。
+    否则旧的 qc_production.json / replicate_statistics.json 会被报告继续读取。"""
+    data = datadir(root)
+    removed = []
+    for name in ("qc_production.json", "qc_production.csv",
+                 "replicate_statistics.json"):
+        p = os.path.join(data, name)
+        if os.path.exists(p):
+            try:
+                os.remove(p)
+                removed.append(name)
+            except OSError:
+                pass
+    if removed:
+        log("[clean] 已清理旧聚合 QC：%s" % "、".join(removed))
+
+
+_ITEM_SUFFIX = {
+    "RMSD": "_rmsd.csv", "RMSF": "_rmsf.csv", "SASA": "_sasa_total.csv",
+    "回转半径": "_rg.csv", "Rg": "_rg.csv",
+    "原子距离": "_distances.csv", "DIST": "_distances.csv",
+    "二级结构": "_dssp_summary.csv", "SS": "_dssp_summary.csv",
+}
+
+
+def _required_suffixes(items):
+    out = []
+    for it in items or []:
+        suf = _ITEM_SUFFIX.get(str(it).strip())
+        if suf and suf not in out:
+            out.append(suf)
+    return out
+
+
 def run_analyze(root, run, pep, acfg, force=False, log=print):
     """调用 analyze.py，产出 <tag>_*.csv。
     "要不要重算"用 <tag>_meta.json 里的参数指纹判断——
@@ -250,9 +291,14 @@ def run_analyze(root, run, pep, acfg, force=False, log=print):
             with open(meta_p, encoding="utf-8") as f:
                 got = json.load(f)
             if all(got.get(k) == want[k] for k in want):
-                log(f"[skip] {run['tag']} 分析结果已存在且参数未变")
-                return prefix
-            log(f"[redo] {run['tag']} 分析参数已变，重新计算")
+                missing = [suf for suf in _required_suffixes(items)
+                           if not os.path.exists(prefix + suf)]
+                if not missing:
+                    log(f"[skip] {run['tag']} 分析结果已存在且参数未变")
+                    return prefix
+                log(f"[redo] {run['tag']} 缺少分析输出 {','.join(missing)}，重新计算")
+            else:
+                log(f"[redo] {run['tag']} 分析参数已变，重新计算")
         except Exception:
             pass
 
@@ -309,6 +355,8 @@ def main():
     a = ap.parse_args()
 
     root = os.path.realpath(a.root)
+    if a.force and not a.trj:
+        purge_aggregate_outputs(root)
     acfg = load_analysis_cfg(root)
     if a.discard_ns is not None:
         acfg["discard_ns"] = a.discard_ns

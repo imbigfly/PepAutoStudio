@@ -327,11 +327,53 @@ def _choose_system_sig(eng, root, target_style):
     return native, "native"
 
 
+def _atomic_write_text(path, text):
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, ".%s.tmp.%d" % (os.path.basename(path), os.getpid()))
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+
+
+def build_analysis_json(cfg, eng, meta_conds):
+    """从 config.yaml 生成 analysis.json 内容（mdanalysis/qc/summary 的唯一口径）。"""
+    ana = dict(eng["analysis"])
+    ana["pairs"] = [
+        {"name": str(p.get("name", "")).strip(),
+         "res1": p.get("res1"), "atom1": str(p.get("atom1", "")).strip(),
+         "res2": p.get("res2"), "atom2": str(p.get("atom2", "")).strip()}
+        for p in (cfg.get("dist_pairs") or [])
+        if str(p.get("name", "")).strip()
+    ]
+    ana["fig"] = dict(eng["figure"])
+    # v1.1 新增分析开关（界面第 ⑥ 页）；缺省全开，旧 analysis.json 仍能跑。
+    ana.update({
+        "hbond": bool(cfg.get("ana.hbond", True)),
+        "saltbridge": bool(cfg.get("ana.saltbridge", True)),
+        "cluster": bool(cfg.get("ana.cluster", True)),
+        "electrostatics": bool(cfg.get("ana.electrostatics", True)),
+        "apbs_frames": int(cfg.get("ana.apbs_frames", 3) or 0),
+        "conditions": meta_conds,
+        "force_scan": bool(any(c.get("kind") == "constant_force" for c in meta_conds)),
+    })
+    return ana
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True, help="config.yaml 路径")
     ap.add_argument("--root", required=True, help="项目根目录")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--analysis-only", action="store_true",
+                    help="只重新渲染 04_md/analysis.json（不改 run_meta/mdp，可安全用于收尾前刷新分析参数）")
     a = ap.parse_args()
 
     root = os.path.realpath(a.root)
@@ -367,6 +409,14 @@ def main():
         seen[s_] = True
         entries.append(c)
         meta_conds.append(dict(c))
+
+    if a.analysis_only:
+        ana = build_analysis_json(cfg, eng, meta_conds)
+        _atomic_write_text(os.path.join(md, "analysis.json"),
+                           json.dumps(ana, ensure_ascii=False, indent=2))
+        if not a.quiet:
+            print("[mdconfig] 已仅刷新 analysis.json（run_meta / mdp 未改动）")
+        return 0
 
     # ---- 随机种子 ----
     manual_seed = "手动" in str(eng["run"]["seed_mode"])
@@ -474,39 +524,25 @@ def main():
         f"RUNTIME_GMX_PATH={_sh(rt.get('gmx_path', ''))}",
         "",
     ]
-    with open(os.path.join(md, "config.sh"), "w", encoding="utf-8") as f:
-        f.write("\n".join(L))
+    _atomic_write_text(os.path.join(md, "config.sh"), "\n".join(L))
 
     # ---- mdp ----
     written = write_mdp(md, eng)
 
     # ---- analysis.json（mdanalysis.py 读它）----
-    ana = dict(eng["analysis"])
-    ana["pairs"] = [
-        {"name": str(p.get("name", "")).strip(),
-         "res1": p.get("res1"), "atom1": str(p.get("atom1", "")).strip(),
-         "res2": p.get("res2"), "atom2": str(p.get("atom2", "")).strip()}
-        for p in (cfg.get("dist_pairs") or [])
-        if str(p.get("name", "")).strip()
-    ]
-    ana["fig"] = dict(eng["figure"])
-    # v1.1 新增分析开关（界面第 ⑥ 页）；缺省全开，旧 analysis.json 仍能跑。
-    ana.update({
-        "hbond": bool(cfg.get("ana.hbond", True)),
-        "saltbridge": bool(cfg.get("ana.saltbridge", True)),
-        "cluster": bool(cfg.get("ana.cluster", True)),
-        "electrostatics": bool(cfg.get("ana.electrostatics", True)),
-        "apbs_frames": int(cfg.get("ana.apbs_frames", 3) or 0),
-        "conditions": meta_conds,
-        "force_scan": bool(any(c.get("kind") == "constant_force" for c in meta_conds)),
-    })
-    with open(os.path.join(md, "analysis.json"), "w", encoding="utf-8") as f:
-        json.dump(ana, f, ensure_ascii=False, indent=2)
+    ana = build_analysis_json(cfg, eng, meta_conds)
+    _atomic_write_text(os.path.join(md, "analysis.json"),
+                       json.dumps(ana, ensure_ascii=False, indent=2))
 
     # ---- run_meta.json ----
     # 界面读它；tools/mdruns.py（跨平台调度器）也读它。
     # 原先调度全靠 bash `source config.sh`，Python 侧没法复用；现在把调度
     # 真正需要的标量都放进来，mdruns.py 就不用再去解析 bash 文件了。
+    try:
+        with open(a.config, "rb") as _cf:
+            config_sha = hashlib.sha256(_cf.read()).hexdigest()
+    except OSError:
+        config_sha = ""
     meta = {"schema": 3,
             "project_name": str(eng["project"]["name"] or "ITIM2_MD"),
             "sequence": str(eng["seq"]["sequence"] or ""),
@@ -533,6 +569,7 @@ def main():
             "nvt_ps": float(eng["equil"]["nvt_time"]),
             "npt_ps": float(eng["equil"]["npt_time"]),
             "config_yaml": rel_under_root(a.config, root),
+            "config_sha256": config_sha,
             "runtime": rt,
             "conditions": meta_conds,
             "condition_schema": 3,
@@ -551,8 +588,8 @@ def main():
         meta["structure_record"] = rec
     except Exception:
         meta["structure_record"] = {}
-    with open(os.path.join(md, "run_meta.json"), "w", encoding="utf-8") as f:
-        json.dump(meta, f, ensure_ascii=False, indent=2)
+    _atomic_write_text(os.path.join(md, "run_meta.json"),
+                       json.dumps(meta, ensure_ascii=False, indent=2))
 
     if not a.quiet:
         print(f"[mdconfig] 条件 {len(meta_conds)} 个 x 重复 {reps} = "

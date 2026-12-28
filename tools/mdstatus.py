@@ -711,6 +711,93 @@ def save_cache(path, data):
             pass
 
 
+def _cfg_get(cfg, key, default=None):
+    """支持扁平键（run.replicas）和嵌套 YAML 两种写法。"""
+    if not isinstance(cfg, dict):
+        return default
+    if key in cfg:
+        return cfg[key]
+    cur = cfg
+    for part in key.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return default
+        cur = cur[part]
+    return cur
+
+
+def _config_stale_reasons(root, meta):
+    """比较 04_md/run_meta.json 快照与当前 config.yaml 的关键运行参数。
+
+    进度条 ETA 只能按已同步的 run_meta 计算；如果用户改了界面参数但还没
+    点「开始运行」同步，必须明确告诉用户当前显示的是旧批次口径。
+    返回 (config_path, config_replicas, reasons)。
+    """
+    if not meta:
+        return "", None, []
+    rel = str(meta.get("config_yaml") or "08_gui/config.yaml")
+    cands = []
+    if os.path.isabs(rel):
+        cands.append(rel)
+    else:
+        cands.append(os.path.join(root, *rel.split("/")))
+    cands += [os.path.join(root, "08_gui", "config.yaml"),
+              os.path.join(root, "config.yaml")]
+    cfg_path = next((p for p in cands if os.path.isfile(p)), "")
+    if not cfg_path:
+        return "", None, []
+    try:
+        import yaml
+        with open(cfg_path, encoding="utf-8") as f:
+            cfg = yaml.safe_load(f) or {}
+    except Exception:
+        return cfg_path, None, []
+    reasons = []
+    cfg_reps = None
+    c_reps = _cfg_get(cfg, "run.replicas")
+    m_reps = meta.get("replicas")
+    if c_reps is not None:
+        try:
+            cfg_reps = int(float(c_reps))
+        except (TypeError, ValueError):
+            cfg_reps = None
+        if cfg_reps is not None and m_reps is not None:
+            try:
+                if int(m_reps) != cfg_reps:
+                    reasons.append("重复次数：当前配置 %d，进度快照 %d" % (cfg_reps, int(m_reps)))
+            except (TypeError, ValueError):
+                pass
+    c_par = _cfg_get(cfg, "run.parallel")
+    m_par = meta.get("parallel")
+    try:
+        if c_par is not None and m_par is not None and int(float(c_par)) != int(m_par):
+            reasons.append("同时运行条数：当前配置 %d，进度快照 %d"
+                           % (int(float(c_par)), int(m_par)))
+    except (TypeError, ValueError):
+        pass
+    c_prod = _cfg_get(cfg, "prod.time")
+    m_prod = meta.get("prod_ns")
+    try:
+        if (c_prod is not None and m_prod is not None
+                and abs(float(c_prod) - float(m_prod)) > 1e-9):
+            reasons.append("生产时长：当前配置 %g ns，进度快照 %g ns"
+                           % (float(c_prod), float(m_prod)))
+    except (TypeError, ValueError):
+        pass
+    rows = cfg.get("pressure_conditions") or []
+    try:
+        if rows:
+            prod_default = float(c_prod if c_prod is not None
+                                 else (m_prod if m_prod is not None else 100.0))
+            c_slugs = [condmod.normalize(r, prod_default).get("slug")
+                       for r in rows if isinstance(r, dict) and str(r.get("tag", "")).strip()]
+            m_slugs = [c.get("slug") for c in (meta.get("conditions") or [])]
+            if c_slugs != m_slugs:
+                reasons.append("压强/力学条件表与进度快照不一致")
+    except Exception:
+        pass
+    return cfg_path, cfg_reps, reasons
+
+
 def collect(root, with_speed=True):
     root = os.path.realpath(root)
     md = os.path.join(root, "04_md")
@@ -720,6 +807,7 @@ def collect(root, with_speed=True):
         with open(mp, encoding="utf-8") as f:
             meta = json.load(f)
 
+    cfg_path, cfg_reps, stale_reasons = _config_stale_reasons(root, meta)
     conds = meta.get("conditions") or []
     reps = int(meta.get("replicas", 1) or 1)
     prod_ns = float(meta.get("prod_ns", 50.0) or 50.0)
@@ -1023,6 +1111,10 @@ def collect(root, with_speed=True):
     return {
         "root": root, "engine": engine, "launchd": sched,
         "scheduler": sched,
+        "config_stale": bool(stale_reasons),
+        "config_stale_reasons": stale_reasons,
+        "config_replicas": cfg_reps,
+        "config_path_checked": cfg_path,
         "exec_env": runtime_meta.get("exec_env") or "native",
         "exec_platform": ("wsl" if (runtime_meta.get("exec_env") == "wsl")
                           else "native"),
@@ -1039,6 +1131,8 @@ def collect(root, with_speed=True):
             "pct": round(100.0 * total_ns_done / total_ns_all, 2) if total_ns_all else 0.0,
             "speed_sum_ns_day": round(sum(speeds), 1) if speeds else None,
             "prod_ns": prod_ns, "replicas": reps,
+            "config_stale": bool(stale_reasons),
+            "config_replicas": cfg_reps,
             # ---- 时间轴 ----
             "started_at": int(started_at) if started_at else None,
             "started_text": (time.strftime("%m-%d %H:%M", time.localtime(started_at))
@@ -1114,6 +1208,8 @@ def print_table(st):
         print("  " + "    ".join(line))
     if s.get("estimate_note"):
         print("  " + s["estimate_note"])
+    if s.get("config_stale"):
+        print("  ⚠ 当前配置尚未同步到运行批次：" + "；".join(st.get("config_stale_reasons") or []))
     print("=" * 84)
     print(f"{'轨迹':<22}{'已跑(ns)':>10}{'进度':>9}{'状态':>10}{'速度(ns/d)':>12}{'预计剩余':>12}")
     print("-" * 84)

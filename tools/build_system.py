@@ -19,7 +19,7 @@
   python tools/build_system.py --config 08_gui/config.yaml --root <项目根> [--force]
   python tools/build_system.py ... --only-structure     # 只建模，不跑 MD 前的准备
 """
-import argparse, glob, hashlib, json, os, re, shutil, subprocess, sys, time
+import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(_HERE), "08_gui"))
@@ -197,17 +197,48 @@ class Builder:
     def archive_old_runs(self, why):
         reps = [d for d in os.listdir(self.md)
                 if d.startswith("rep") and os.path.isdir(os.path.join(self.md, d))]
-        if not reps:
-            return None
         ts = time.strftime("%Y%m%d_%H%M%S")
         dst = os.path.join(self.md, f"_archive_{ts}")
+        moved = []
+        if reps:
+            os.makedirs(dst, exist_ok=True)
+            for d in reps:
+                shutil.move(os.path.join(self.md, d), os.path.join(dst, d))
+                moved.append(d)
+        # 旧体系的分析数据/图/报告同样已失效，跟着轨迹一起移入归档，
+        # 避免重建后、重算前结果页仍展示旧体系的结果。
+        def _move_matching(sub, patterns, keep=()):
+            src = os.path.join(self.root, sub)
+            if not os.path.isdir(src):
+                return 0
+            n = 0
+            for name in os.listdir(src):
+                if name in keep or name.startswith("_archive") or name == ".gitkeep":
+                    continue
+                p = os.path.join(src, name)
+                if not any(fnmatch.fnmatch(name, pat) for pat in patterns):
+                    continue
+                dpath = os.path.join(dst, sub, name)
+                os.makedirs(os.path.dirname(dpath), exist_ok=True)
+                try:
+                    shutil.move(p, dpath)
+                    n += 1
+                except Exception:
+                    pass
+            return n
+
+        n_data = _move_matching("05_analysis/data", ("*",))
+        n_fig = _move_matching("06_figures", ("*.png", "*.pdb", "*_electrostatics.pml", "#*#"),
+                               keep=("make_figures.pml", "extract_frames.sh"))
+        n_rep = _move_matching("07_report", ("*.md", "diagnostic_plan.json"))
+        if not moved and not (n_data or n_fig or n_rep):
+            return None
         os.makedirs(dst, exist_ok=True)
-        for d in reps:
-            shutil.move(os.path.join(self.md, d), os.path.join(dst, d))
         note = os.path.join(dst, "README.txt")
-        _write(note, f"这些轨迹是在体系参数变化前跑的，已自动归档。\n原因：{why}\n"
-                     f"若要恢复：把它们移回 04_md/ 即可（脚本会按 .done 标记续跑/跳过）。\n")
-        log(f"[归档] {len(reps)} 个旧轨迹目录 -> {dst}（{why}）")
+        _write(note, f"这些轨迹/分析结果是在体系参数变化前跑的，已自动归档。\n原因：{why}\n"
+                     f"若要恢复：把对应文件移回原目录即可（脚本会按 .done 标记续跑/跳过）。\n")
+        log(f"[归档] {len(moved)} 个旧轨迹目录 + {n_data} 个分析文件 / {n_fig} 个图 / "
+            f"{n_rep} 个报告 -> {dst}（{why}）")
         return dst
 
     # ---- 1. 建模 ----

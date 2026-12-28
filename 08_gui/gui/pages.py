@@ -824,6 +824,7 @@ class ResultPage(QtWidgets.QWidget):
         results.open_path(results.report_dir())
 
     def set_reports(self, paths):
+        old = list(getattr(self, "_report_paths", []) or [])
         cur = self.report_combo.currentText()
         self.report_combo.blockSignals(True)
         self.report_combo.clear()
@@ -833,6 +834,10 @@ class ResultPage(QtWidgets.QWidget):
             i = self.report_combo.findText(cur)
             if i >= 0:
                 self.report_combo.setCurrentIndex(i)
+        # 有新报告生成时自动切到最新的一份（paths 已按 mtime 倒序），
+        # 否则预览会停留在旧报告，看起来像“新报告还是旧内容”。
+        if paths and any(p not in old for p in paths):
+            self.report_combo.setCurrentIndex(0)
         self.report_combo.blockSignals(False)
         self._load_report()
 

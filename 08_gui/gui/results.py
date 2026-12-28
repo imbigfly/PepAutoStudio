@@ -177,7 +177,14 @@ def human_size(n):
 
 # ------------------------------------------------------------------ 报告预览
 def reports():
-    return sorted(glob.glob(os.path.join(report_dir(), "*.md")))
+    """报告按修改时间倒序（最新在前），避免列表默认选中最老的旧报告。"""
+    paths = glob.glob(os.path.join(report_dir(), "*.md"))
+    def _key(p):
+        try:
+            return (os.path.getmtime(p), os.path.basename(p))
+        except OSError:
+            return (0.0, os.path.basename(p))
+    return sorted(paths, key=_key, reverse=True)
 
 
 def md_to_html(text):

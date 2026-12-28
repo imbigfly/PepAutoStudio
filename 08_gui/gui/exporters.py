@@ -140,11 +140,16 @@ def _py():
 
 
 def analysis_command(force=False):
-    """构造「运行分析」的命令行（按 run_meta 选择本机/WSL 引擎）。"""
+    """构造「运行分析 / 一键收尾」的命令行（按 run_meta 选择本机/WSL 引擎）。
+
+    统一走 analysis_finalize.py：轨迹分析 → CD 口径 → 生产段 QC →
+    力扫描 → 批次清单。只跑 mdanalysis 会让后续报告继续读旧的
+    qc_production.json，这是客户反馈报告报错的根因。
+    """
     args = ["--root", root()]
     if force:
         args.append("--force")
-    return md_bridge.wrap_command("mdanalysis.py", args)
+    return md_bridge.wrap_command("analysis_finalize.py", args)
 
 
 def build_system_command(force=False):
@@ -184,9 +189,10 @@ def run_qc():
 
 def demo_command():
     """生产轨迹还没跑时，用 NVT/NPT 平衡段的轨迹做一次流程演示，
-    让用户在正式开跑前就能确认「轨迹 → 数据 → 图 → 报告」整条链路是通的。"""
+    让用户在正式开跑前就能确认「轨迹 → 数据 → 图 → 报告」整条链路是通的。
+    同样经过收尾流水线，避免演示报告沿用旧的生产段 QC。"""
     r = root()
-    return md_bridge.wrap_command("mdanalysis.py", [
+    return md_bridge.wrap_command("analysis_finalize.py", [
         "--root", r,
         "--trj", os.path.join(r, "03_system", "npt.xtc"),
         "--tpr", os.path.join(r, "03_system", "npt.tpr"),
@@ -248,9 +254,18 @@ def extract_frames(log=print):
         if not (os.path.exists(r["xtc"]) and os.path.exists(r["tpr"])):
             continue
         out = os.path.join(figures_dir(), r["tag"] + "_last.pdb")
+        fresh = False
         if os.path.exists(out):
+            try:
+                src_m = max(os.path.getmtime(r["xtc"]), os.path.getmtime(r["tpr"]))
+                fresh = os.path.getmtime(out) >= src_m
+            except OSError:
+                fresh = False
+        if fresh:
             got.append(out)
             continue
+        if os.path.exists(out):
+            log(f"[刷新] {r['tag']} 结构帧早于轨迹，重新提取")
         log(f"[提取] {r['rep']}/{r['slug']} 末帧 ...")
         try:
             _trjconv_last_frame(r["tpr"], r["xtc"], out, log=log)
@@ -291,10 +306,8 @@ def prepare_frames(log=print):
        2) 现场从各条生产轨迹（04_md/rep<N>/<压强>/prod.xtc）提取
        3) 都还没有 —— 回退到已平衡好的 NPT 末帧（先让你看到效果）
     """
-    frames = [f for f in available_frames()
-              if os.path.basename(f) != "equilibrated_last.pdb"]
-    if frames:
-        return frames
+    # 不再无条件拿 06_figures 里已有的 pdb（可能是上一批/旧轨迹的图）；
+    # extract_frames 会按当前轨迹 tag + mtime 判断哪些帧仍然有效。
     frames = extract_frames(log=log)
     if frames:
         return frames
@@ -368,12 +381,22 @@ def _stack(tags, suffix):
 
 def _params_flat():
     import yaml
-    p = os.path.join(root(), "08_gui", "config.yaml")
-    try:
-        with open(p, encoding="utf-8") as f:
-            cfg = yaml.safe_load(f) or {}
-    except Exception:
-        cfg = {}
+    cfg = {}
+    if paths.is_historical():
+        # 历史批次用归档时写进 manifest 的参数快照，不能拿当前工作区配置冒充
+        try:
+            with open(os.path.join(paths.base(), "manifest.json"),
+                      encoding="utf-8") as f:
+                cfg = (json.load(f) or {}).get("config") or {}
+        except Exception:
+            cfg = {}
+    else:
+        p = os.path.join(root(), "08_gui", "config.yaml")
+        try:
+            with open(p, encoding="utf-8") as f:
+                cfg = yaml.safe_load(f) or {}
+        except Exception:
+            cfg = {}
     rows = []
     for k, v in cfg.items():
         if k in ("pressure_conditions", "dist_pairs"):
@@ -494,18 +517,27 @@ def export_bundle(out_path, tags=None):
             for pat in pats:
                 for p in glob.glob(os.path.join(d, pat)):
                     z.write(p, os.path.join(sub, os.path.basename(p)))
-        for p in (os.path.join(root(), "08_gui", "config.yaml"),
-                  os.path.join(base, "04_md", "run_meta.json"),
+        packed = [os.path.join(base, "04_md", "run_meta.json"),
                   os.path.join(base, "04_md", "analysis.json"),
-                  os.path.join(base, "manifest.json")):
+                  os.path.join(base, "manifest.json")]
+        if not paths.is_historical():
+            packed.append(os.path.join(root(), "08_gui", "config.yaml"))
+        for p in packed:
             if os.path.exists(p):
                 z.write(p, os.path.basename(p))
-        # 自动生成一份 Excel 一起带走
+        # 自动生成一份 Excel 一起带走（用独立临时文件，避免并发/残留旧表）
         try:
             import tempfile
-            tmp = os.path.join(tempfile.gettempdir(), "ITIM2_结果表.xlsx")
-            export_excel(tmp, tags)
-            z.write(tmp, "ITIM2_结果表.xlsx")
+            fd, tmp = tempfile.mkstemp(prefix="itim2_bundle_", suffix=".xlsx")
+            os.close(fd)
+            try:
+                export_excel(tmp, tags)
+                z.write(tmp, "ITIM2_结果表.xlsx")
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
         except Exception:
             pass
     return out_path
