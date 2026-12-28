@@ -128,6 +128,13 @@ with open(path, "w", encoding="utf-8") as fh:
 print("[安装器] BUILD_INFO 已写入（v%s）" % version)
 PYEOF
 
+# CI 的 macOS runner 磁盘只有 ~14GB：runtime 已完整解包进 payload，源环境
+# 后面不再用到；保留它会让 hdiutil 打 DMG 时空间不足（报 Resource busy）。
+if [ "${CI:-}" = "true" ] && [ "$SKIP_RUNTIME" != 1 ]; then
+    info "CI 环境：清理已打包的源环境，释放磁盘 …"
+    rm -rf "$ROOT/01_setup/envs/md"
+fi
+
 # ---------------------------------------------------------------- 3. 平台安装器
 OS="$(uname -s)"
 case "$OS" in
